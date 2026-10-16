@@ -1,4 +1,4 @@
-# Unified CTest entry (P0009–P0028): build baseline, quant and core suites.
+# Unified CTest entry (P0009–P0029): build baseline, quant and core suites.
 # Sanitizer scopes register only their selected subtree and compile-flag check.
 
 function(df_add_python_test name script)
@@ -32,6 +32,8 @@ df_add_python_test(quant.compute "${PROJECT_SOURCE_DIR}/tests/quant/test_compute
 df_add_python_test(quant.fp8_compute "${PROJECT_SOURCE_DIR}/tests/quant/test_fp8_compute.py")
 df_add_python_test(quant.act_quant "${PROJECT_SOURCE_DIR}/tests/quant/test_act_quant.py")
 df_add_python_test(quant.expert "${PROJECT_SOURCE_DIR}/tests/quant/test_expert.py")
+df_add_python_test(quant.shared_expert "${PROJECT_SOURCE_DIR}/tests/quant/test_shared_expert.py")
+df_add_python_test(quant.shared_expert.sensitivity "${PROJECT_SOURCE_DIR}/tests/quant/shared_expert_sensitivity.py")
 df_add_python_test(core.router "${PROJECT_SOURCE_DIR}/tests/core/test_router.py")
 df_add_python_test(core.moe "${PROJECT_SOURCE_DIR}/tests/core/test_moe.py")
 df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_router_expert.py"
