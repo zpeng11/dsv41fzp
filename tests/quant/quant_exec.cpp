@@ -33,6 +33,11 @@
 //             [trace_alias=<buffer>,<buffer>] [trace_shape=<five lengths>] [poison]
 //             : <gate BF16 bits> ... ; <up BF16 bits> ...
 //   P0021 counts: swiglu_counts[_trace] cap=<element count> : (empty payload)
+//   P0030: shared_expert_bf16|shared_expert_trace use the expert shape/work_shape,
+//             seven payload sections and buffer names, but FP8 weights and no route=.
+//             Responses are uint32 words: input_codes,input_scales,gate,up,
+//             [five bridge traces],hidden,hidden_codes,hidden_scales,out (full capacities).
+//             shared_expert_counts[_trace] and shared_expert_storage use expert probe fields.
 //   Linear buffers are input,w,sb,a,sa,out. Defaults are exact workspace sizes;
 //   workspace responses are uint32 words: full out, full a, full sa capacities.
 //   poison makes inputs unreadable; poison_writes makes destinations inaccessible.
@@ -106,6 +111,7 @@
 #include "df/quant/dequant.h"
 #include "df/quant/expert.h"
 #include "df/quant/linear.h"
+#include "df/quant/shared_expert.h"
 #include "df/quant/swiglu.h"
 
 namespace {
@@ -191,6 +197,18 @@ bool is_expert(const Request& req) {
   return req.op == "expert_bf16" || req.op == "expert_trace";
 }
 
+bool is_shared_expert(const Request& req) {
+  return req.op == "shared_expert_bf16" || req.op == "shared_expert_trace";
+}
+
+bool is_expert_entry(const Request& req) {
+  return is_expert(req) || is_shared_expert(req);
+}
+
+bool is_expert_storage(const Request& req) {
+  return req.op == "expert_storage" || req.op == "shared_expert_storage";
+}
+
 bool is_fp8_trace(const Request& req) {
   return req.op == "fp8_grouped_dot_trace_fp32" || req.op == "fp8_grouped_dot_trace_bf16";
 }
@@ -267,13 +285,14 @@ Request parse_request(std::string_view line) {
       if (!is_linear(req) || req.workspace) die("invalid or duplicate workspace");
       req.workspace = true;
     } else if (field == "poison_writes") {
-      if ((!is_linear(req) && !is_expert(req)) || req.poison_writes) die("invalid or duplicate poison_writes");
+      if ((!is_linear(req) && !is_expert_entry(req)) || req.poison_writes) die("invalid or duplicate poison_writes");
       req.poison_writes = true;
     } else if (field == "runtime_failure") {
-      if (!is_expert(req) || req.runtime_failure) die("invalid or duplicate runtime_failure");
+      if (!is_expert_entry(req) || req.runtime_failure) die("invalid or duplicate runtime_failure");
       req.runtime_failure = true;
     } else if (field.starts_with("input_count=")) {
-      if (!req.op.starts_with("expert_counts") || req.has_input_count)
+      if ((!req.op.starts_with("expert_counts") && !req.op.starts_with("shared_expert_counts")) ||
+          req.has_input_count)
         die("invalid or duplicate input_count");
       req.input_count = parse_number(field.substr(12), 10);
       req.has_input_count = true;
@@ -286,7 +305,7 @@ Request parse_request(std::string_view line) {
       req.out_cap = parse_number(field.substr(8), 10);
       req.has_out_cap = true;
     } else if (field.starts_with("work_shape=")) {
-      if ((!is_expert(req) && req.op != "expert_storage") || req.has_work_shape)
+      if ((!is_expert_entry(req) && !is_expert_storage(req)) || req.has_work_shape)
         die("invalid or duplicate work_shape");
       req.work_shape = parse_shape(field.substr(11));
       req.has_work_shape = true;
@@ -315,8 +334,8 @@ Request parse_request(std::string_view line) {
     } else if (field.starts_with("overlap=")) {
       if (req.has_overlap) die("duplicate overlap field");
       const auto name = field.substr(8);
-      if (is_linear(req) || is_swiglu(req) || is_expert(req) || is_fp8_trace(req) ||
-          req.op == "expert_storage") {
+      if (is_linear(req) || is_swiglu(req) || is_expert_entry(req) || is_fp8_trace(req) ||
+          is_expert_storage(req)) {
         const auto comma = name.find(',');
         if (comma == std::string_view::npos) die("overlap needs two buffers");
         const auto index = [&](std::string_view value) {
@@ -325,12 +344,12 @@ Request parse_request(std::string_view line) {
             if (hit == std::end(kLinearBuffers)) die("unknown linear buffer");
             return static_cast<std::size_t>(hit - std::begin(kLinearBuffers));
           }
-          if (is_expert(req)) {
+          if (is_expert_entry(req)) {
             const auto* hit = std::find(std::begin(kExpertBuffers), std::end(kExpertBuffers), value);
             if (hit == std::end(kExpertBuffers)) die("unknown expert buffer");
             return static_cast<std::size_t>(hit - std::begin(kExpertBuffers));
           }
-          if (req.op == "expert_storage") {
+          if (is_expert_storage(req)) {
             const auto* hit = std::find(std::begin(kExpertStorageBuffers),
                                         std::end(kExpertStorageBuffers), value);
             if (hit == std::end(kExpertStorageBuffers)) die("unknown expert storage buffer");
@@ -1642,6 +1661,7 @@ std::string run_expert_storage(const Request& req) {
   return "ok";
 }
 
+template <bool Shared = false>
 std::string run_expert_counts(const Request& req, bool traced) {
   if (!req.has_cap || !req.has_input_count || !req.has_shape || req.shape.size() != 6 || req.has_work_shape ||
       req.has_scale_shape || req.has_scale_cap || req.has_a_cap || req.workspace || req.alias ||
@@ -1652,25 +1672,33 @@ std::string run_expert_counts(const Request& req, bool traced) {
   }
   require_sections(req, 1, "expert_counts");
   if (!req.sections[0].empty()) die("expert_counts takes no payload");
-  q::detail::ExpertCounts counts{};
+  std::array<std::size_t, 8> values{};
+  const auto record = [&](const auto& counts) {
+    values = {counts.input_groups, counts.hidden_groups,
+        counts.w1_weight_bytes, counts.w1_scale_bytes, counts.w2_weight_bytes,
+        counts.w2_scale_bytes, counts.w3_weight_bytes, counts.w3_scale_bytes};
+  };
   const int outcome = call_guarded([&] {
-    counts = q::detail::check_expert_counts(req.input_count, req.shape[0], req.shape[1],
-                                            req.shape[2], req.shape[3], req.shape[4],
-                                            req.shape[5], req.cap, traced);
+    if constexpr (Shared) {
+      record(q::detail::check_shared_expert_counts(req.input_count, req.shape[0], req.shape[1],
+          req.shape[2], req.shape[3], req.shape[4], req.shape[5], req.cap, traced));
+    } else {
+      record(q::detail::check_expert_counts(req.input_count, req.shape[0], req.shape[1],
+          req.shape[2], req.shape[3], req.shape[4], req.shape[5], req.cap, traced));
+    }
   });
   if (outcome != kOk) return err_response(outcome, false);
-  const std::size_t values[] = {counts.input_groups, counts.hidden_groups,
-      counts.w1_weight_bytes, counts.w1_scale_bytes, counts.w2_weight_bytes,
-      counts.w2_scale_bytes, counts.w3_weight_bytes, counts.w3_scale_bytes};
-  return ok_response(values, std::size(values));
+  return ok_response(values.data(), values.size());
 }
 
+// P0030 shares the expert wire format and storage probes, not its matrix encoding.
+template <bool Shared = false>
 std::string run_expert(const Request& req, std::string_view fault) {
-  const bool traced = req.op == "expert_trace";
+  const bool traced = req.op == (Shared ? "shared_expert_trace" : "expert_trace");
   if (!req.has_cap || !req.has_shape || req.shape.size() != 6 || !req.has_work_shape ||
       req.work_shape.size() != 7 || req.has_scale_shape || req.has_scale_cap || req.has_a_cap ||
       req.workspace || req.alias || req.scale_alias || req.has_trace_alias ||
-      req.trace_object_alias || (!traced && req.has_trace_shape)) {
+      req.trace_object_alias || (!traced && req.has_trace_shape) || (Shared && req.has_route)) {
     die("expert requires six matrix dimensions, seven workspace capacities and no foreign fields");
   }
   require_sections(req, 7, "expert");
@@ -1764,11 +1792,13 @@ std::string run_expert(const Request& req, std::string_view fault) {
   std::vector<unsigned char> before_shared;
   if (req.has_overlap) before_shared.assign(shared_base, shared_base + shared_size);
 
-  q::ExpertMatrix matrices[] = {
+  using Matrix = std::conditional_t<Shared, q::SharedExpertMatrix, q::ExpertMatrix>;
+  using Workspace = std::conditional_t<Shared, q::SharedExpertWorkspace, q::ExpertWorkspace>;
+  Matrix matrices[] = {
       {req.shape[0], req.shape[1], {buffers[1], sizes[1]}, {buffers[2], sizes[2]}},
       {req.shape[2], req.shape[3], {buffers[3], sizes[3]}, {buffers[4], sizes[4]}},
       {req.shape[4], req.shape[5], {buffers[5], sizes[5]}, {buffers[6], sizes[6]}}};
-  q::ExpertWorkspace work{{buffers[7], req.work_shape[0]}, {buffers[8], req.work_shape[1]},
+  Workspace work{{buffers[7], req.work_shape[0]}, {buffers[8], req.work_shape[1]},
       {reinterpret_cast<std::uint16_t*>(buffers[9]), req.work_shape[2]},
       {reinterpret_cast<std::uint16_t*>(buffers[10]), req.work_shape[3]},
       {reinterpret_cast<std::uint16_t*>(buffers[11]), req.work_shape[4]},
@@ -1810,14 +1840,22 @@ std::string run_expert(const Request& req, std::string_view fault) {
   };
   const int outcome = call_guarded([&] {
     if (fault == "expert-early-reject") throw std::invalid_argument("injected early expert rejection");
-    if (traced) {
-      if (req.has_route) q::detail::trace_expert(input, matrices[0], matrices[1], matrices[2],
-                                                 req.route, work, output, trace);
-      else q::detail::trace_expert(input, matrices[0], matrices[1], matrices[2], work, output, trace);
-    } else if (req.has_route) {
-      q::expert(input, matrices[0], matrices[1], matrices[2], req.route, work, output);
+    if constexpr (Shared) {
+      if (traced) {
+        q::detail::trace_shared_expert(input, matrices[0], matrices[1], matrices[2], work, output, trace);
+      } else {
+        q::shared_expert(input, matrices[0], matrices[1], matrices[2], work, output);
+      }
     } else {
-      q::expert(input, matrices[0], matrices[1], matrices[2], work, output);
+      if (traced) {
+        if (req.has_route) q::detail::trace_expert(input, matrices[0], matrices[1], matrices[2],
+                                                   req.route, work, output, trace);
+        else q::detail::trace_expert(input, matrices[0], matrices[1], matrices[2], work, output, trace);
+      } else if (req.has_route) {
+        q::expert(input, matrices[0], matrices[1], matrices[2], req.route, work, output);
+      } else {
+        q::expert(input, matrices[0], matrices[1], matrices[2], work, output);
+      }
     }
   });
 #if defined(__SANITIZE_ADDRESS__)
@@ -1859,13 +1897,14 @@ std::string run_expert(const Request& req, std::string_view fault) {
         for (std::size_t index = 15; index < count; ++index)
           if (!prefix_changed(index)) die("runtime expert rejection did not populate trace stages");
       }
-      bool hidden_all_nan = true;
+      bool hidden_invalid = !Shared;
       for (std::size_t i = 0; i < req.shape[0]; ++i) {
         std::uint16_t value = 0;
         std::memcpy(&value, buffers[11] + 2 * i, 2);
-        hidden_all_nan &= (value & 0x7FFFu) > 0x7F80u;
+        if constexpr (Shared) hidden_invalid |= (value & 0x7FFFu) >= 0x7F80u;
+        else hidden_invalid &= (value & 0x7FFFu) > 0x7F80u;
       }
-      if (!hidden_all_nan || prefix_changed(12) || prefix_changed(13))
+      if (!hidden_invalid || prefix_changed(12) || prefix_changed(13))
         die("runtime expert rejection was not the expected hidden quantization boundary");
     } else {
       for (std::size_t i = 0; i < count; ++i)
@@ -1946,6 +1985,11 @@ std::string dispatch(const Request& req, std::string_view fault) {
   if (req.op == "expert_counts") return run_expert_counts(req, false);
   if (req.op == "expert_counts_trace") return run_expert_counts(req, true);
   if (req.op == "expert_storage") return run_expert_storage(req);
+  if (req.op == "shared_expert_bf16" || req.op == "shared_expert_trace")
+    return run_expert<true>(req, fault);
+  if (req.op == "shared_expert_counts") return run_expert_counts<true>(req, false);
+  if (req.op == "shared_expert_counts_trace") return run_expert_counts<true>(req, true);
+  if (req.op == "shared_expert_storage") return run_expert_storage(req);
   if (req.has_input_count || req.has_work_shape || req.runtime_failure)
     die("expert fields on another request family");
   if (req.op == "expert_linear_fp32") return run_linear<u32>(req, fault);

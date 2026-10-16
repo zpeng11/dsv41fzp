@@ -249,6 +249,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | `df_quant` 单行激活量化 | [ACTQUANT §7](ACTQUANT.md#7-生产-c-scalarsrcquant) | 同契约激活量化快路径 | 上一行除 K-X1 kernel 外的边界同样适用；单行入口不单独验收完整线性层 |
 | `ref/expert.py` | [EXPERT §1～§4](EXPERT.md#1-接口与输入)；复用激活量化、逐行点积并独立验证非线性 | 同契约生产 SwiGLU bridge 与单 token FP4 专家生产实现 | batch、路由选择/多专家聚合、共享专家、生产加载器、真实完整三矩阵与真实模型激活、模型质量；合成逐阶段验证不替代这些证据 |
 | `ref/shared_expert.py` | [EXPERT §7](EXPERT.md#7-单-token-fp8-共享专家)；复用既有量化、FP8 单输出点积和无权重桥，证据归 [P0029](../plan/p0029-shared-expert-oracle.md) | 同契约单 token FP8 共享专家生产实现的参照 | 生产共享专家、通用 FP8 linear/矩阵 API、routed/shared 合流及最终 MoE 转换、注意力投影、真实 checkpoint/模型激活、生产加载器、batch、官方 GPU 等价与模型质量 |
+| `df_quant` FP8 共享专家 | [EXPERT §7.3](EXPERT.md#73-生产-cpu-scalar)，上一级为 `ref/shared_expert.py::shared_expert/trace_shared_expert`，实施与验收证据归 [P0030](../plan/p0030-shared-expert-scalar.md) | 同契约单 token FP8 共享专家快路径 | 同 `ref/shared_expert.py` 行除生产共享专家外的边界；合成逐阶段生产组合不替代真实共享权重三矩阵、完整 MoE 或上游组件验收 |
 | `df_quant` SwiGLU bridge | [EXPERT §5](EXPERT.md#5-生产-swiglu-bridge)；上一级为 `ref/expert.py::swiglu` 及独立区间边界期望 | 同契约完整专家生产实现的非线性桥 | W1/W3 双投影、共享输入量化、第二次激活量化、W2、完整专家统一失败原子性、路由权重生成、多专家/共享专家、SIMD/CUDA 与融合 |
 | `df_quant` 专家线性层 | [COMPUTE §7](COMPUTE.md#7-单-token-专家线性层)；上一级为 Python 激活量化与逐行点积参照组合 | 同契约单 token 完整线性快路径 | batch、非线性与专家串接、路由和共享专家、K-E1/K-E2；不能由组件已验收替代矩阵级验收 |
 | `df_quant` 完整 FP4 专家 | [EXPERT §6](EXPERT.md#6-生产完整专家)；上一级为 `ref/expert.py::expert/trace_expert`，证据归 [P0022](../plan/p0022-expert-scalar.md) | 同契约单 token 单专家快路径 | router/权重生成、多专家聚合、共享 FP8 专家、batch、生产加载器、真实模型激活和质量 |
