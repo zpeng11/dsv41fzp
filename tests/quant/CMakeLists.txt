@@ -41,6 +41,15 @@ foreach(_suite IN ITEMS parity contract environment harness)
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
 endforeach()
 
+add_executable(df_shared_expert_consumer shared_expert_consumer.cpp)
+target_link_libraries(df_shared_expert_consumer PRIVATE df_quant df_cxx_baseline df_sanitize)
+add_test(NAME quant.shared_expert.consumer COMMAND df_shared_expert_consumer)
+
+foreach(_suite IN ITEMS parity contract environment harness)
+  df_add_python_test(quant.shared_expert.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_shared_expert_parity.py"
+    --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
+endforeach()
+
 foreach(_suite IN ITEMS parity contract harness)
   df_add_python_test(quant.linear.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_linear_parity.py"
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})

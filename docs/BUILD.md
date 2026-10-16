@@ -131,6 +131,9 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `quant.expert.contract` | 三矩阵与工作区预检、输出尾部别名、计数/字节存储探针；区分参数错误全存储不变与 hidden 非有限拒绝的完整 out 不变 |
 | `quant.expert.harness` | 完整专家协议、执行器故障、存储快照及 ASan 加毒有效性均传播到驱动失败 |
 | `quant.expert.consumer` | 仅使用公共头和 df_quant 的完整专家普通/加权入口、手算结果及拒绝边界 |
+| `quant.shared_expert.parity` / `quant.shared_expert.contract` | `tests/quant/test_shared_expert_parity.py`：生产共享专家逐阶段对照 `ref/shared_expert.py`，二维 scale 与三矩阵组合、预检、别名及分层失败保证 |
+| `quant.shared_expert.environment` / `quant.shared_expert.harness` | 同驱动检查普通/观测、成功/拒绝的完整 MXCSR、阶段结果及协议/执行器故障传播 |
+| `quant.shared_expert.consumer` | 仅使用公共头和 df_quant 的共享专家调用、手写结果、成功无分配与有效写范围 |
 | `tools.check_repo` | `tests/tools/test_check_repo.py` |
 | `tools.ckpt_inventory` | `tests/tools/test_ckpt_inventory.py`：合成 safetensors 上的每类结构与 index 拒绝、预期比对的缺失/多余/dtype/shape 检出、小配置的手算张量计数与 shape 抽查、扫描计数与逐元素朴素计数一致且不随分块与进程数变化 |
 | `tools.ckpt_expert` | `tests/tools/test_ckpt_expert.py`：合成 safetensors 的独立行字节与读取区间期望、权重/scale 配对、错误拒绝、生产组合 parity 和故障传播；通过 `df_quant_exec` 消费原始编码，不依赖真实 checkpoint |
@@ -234,12 +237,14 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/quant/expert_sensitivity.py
 
 `quant.compute`、`quant.fp8_compute`、`quant.act_quant`、`quant.expert` 与 `quant.shared_expert{,.sensitivity}` 注册在 quant 专用 scope 返回之后，只进入全量 CPU Debug/Release，不扩大 sanitizer 范围。生产 `quant.swiglu.*` 位于 quant 子树，进入三种 CPU preset；全域 gate 穷举仅在 parity 的默认 MXCSR 子步骤执行一次。`quant.act_quant` 的浮点环境探针用标准库 `ctypes` 调用 glibc `fegetenv`/`fesetenv`，按 Linux x86_64 的 `fenv_t` 布局设置并核对 MXCSR；该主机探针不宣称支持其他平台，不 skip 或要求临时编译辅助库。[代码]
 
-`cpu-asan` 只注册 `quant.codec.*`、`quant.dequant.*`、`quant.compute.{parity,contract,add,harness}`、`quant.act_quant.{parity,contract,combination,harness}`、`quant.linear.{parity,contract,harness,consumer}`、`quant.swiglu.{parity,contract,harness,consumer}`、`quant.expert.{parity,contract,harness,consumer}` 与 `quant.compile_flags`（验证 df_quant、df_quant_exec 及 linear/swiglu/expert 三个 consumer 均带 sanitizer 选项）；Python oracle 的 `quant.compute` 与 `quant.act_quant` 不在其中。经协议调用的 quant 套件通过 `$<TARGET_FILE:df_quant_exec>` 定位执行器，非共享缓冲区按精确长度分配，使越界访问对 ASan 可见；私有乘法、加法、SwiGLU 计数与逐阶段观测探针直接调用库中同一 helper 或计算核心，不将其加入公共 API。该执行器以十六进制逐行承载 shape 与各份原始编码，只是测试连接，不是生产序列化或 pack 格式。[代码][实测]
+`cpu-asan` 注册 quant 子树的生产套件及 `quant.compile_flags`，包括 FP8 点积和共享专家的 consumer/parity/contract/environment/harness；编译选项检查覆盖 df_quant、df_quant_exec 与该 scope 的全部公共 consumer。Python oracle 的 `quant.compute` 与 `quant.act_quant` 不在其中。经协议调用的 quant 套件通过 `$<TARGET_FILE:df_quant_exec>` 定位执行器，非共享缓冲区按精确长度分配，使越界访问对 ASan 可见；私有乘法、加法、SwiGLU 计数与逐阶段观测探针直接调用库中同一 helper 或计算核心，不将其加入公共 API。该执行器以十六进制逐行承载 shape 与各份原始编码，只是测试连接，不是生产序列化或 pack 格式。[代码][实测]
 
 SwiGLU 与完整专家的同类型别名由公共入口或同核心 trace 入口验证；无法合法同时构造 BF16/FP32 数组的混型交叠，仅调用生产共用的私有 byte-range 存储校验。该探针要求其他元数据合法，否则按协议错误退出，不把非法 typed span 或响应解析失败作为拒绝证据；完整专家的阶段拒绝与存储负控证据见 P0022。[代码]
 
 **八模式 MXCSR**（各契约页以此名引用）：默认、向上、向下、向零舍入、FTZ、DAZ、FTZ+DAZ 与解除溢出掩码。执行器或探针回报设置，并在每次被测调用前后核对完整 MXCSR，包含拒绝与异常路径，stdio 在核对窗口外；声明"状态位预置"的套件另在每种模式下分别预置状态位清空与置满。生产 `core.router.parity` 的定向集合也覆盖上述控制模式及两种状态位初值。`quant.dequant.{parity,multiply}`、`quant.compute.parity`、`quant.act_quant`、生产 `quant.act_quant.{parity,contract,combination}`、`quant.linear.{parity,contract}`、`quant.swiglu.{parity,contract}` 与 `quant.expert.{parity,contract}` 的定向集合使用八模式，`quant.codec.parity` 只用默认、向上舍入、FTZ、DAZ 四种。量化库和捕获其异常的执行器不得带 `-fno-exceptions`，两个编译选项检查 profile 按 target 检查此项，不将其扩为全仓规则或约束未来 SIMD/CUDA 热路径。[D][代码][实测]
 
 共享专家参照用 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/quant/test_shared_expert.py` 独立运行；`--suite` 可选 `numeric`、`validation`、`environment`、`harness` 或默认 `all`，仅收集本文件测试，缺依赖、错误与 skip 非零退出。配置后以 `ctest --test-dir <build> -R '^quant\.shared_expert(\.sensitivity)?$' --verbose --output-on-failure --no-tests=error` 仅执行新增两入口，无需 C++ 构建、权重或网络。敏感性也可单独运行 `python3 <repo>/tests/quant/shared_expert_sensitivity.py`，在临时源码副本注错并输出 JSON 差异，正式源码不变。环境探针限 ENV-A，按 [EXPERT §3/§7](EXPERT.md#7-单-token-fp8-共享专家) 的异常屏蔽前提使用四种舍入与四种 FTZ/DAZ 组合、两种 sticky 初值；允许 Decimal 新增状态，不使用解除溢出掩码模式。契约只见 EXPERT §7，覆盖只见 MODEL §4，证据归 [P0029](../plan/p0029-shared-expert-oracle.md)。[代码]
+
+生产共享专家构建 `df_quant_exec df_shared_expert_consumer` 后，以 `ctest --test-dir <build> -R '^(quant\.shared_expert\.(consumer|parity|contract|environment|harness)|(bb|quant)\.compile_flags)$' --verbose --output-on-failure --no-tests=error` 执行 P0030 增量验证；`cpu-asan` 沿用 §3 的 quant-only scope 与 sanitizer 环境。驱动可用 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/quant/test_shared_expert_parity.py --exe <build>/tests/quant/df_quant_exec --suite parity|contract|environment|harness` 单跑（取一项），仅收集新增测试；`python3 <repo>/tests/quant/shared_expert_scalar_sensitivity.py` 单独编译临时生产变体，不进入 CTest、不修改工作树。参照敏感性与生产敏感性为不同入口；生产契约只见 [EXPERT §7.3](EXPERT.md#73-生产-cpu-scalar)，覆盖归 MODEL §4，证据归 P0030。[代码]
 
 `bb.*` 工件只在 `tests/cpu/build_baseline/`，是构建基线的测试件，不是引擎模块。[代码] 仓库检查 `tools/check_repo.py` 仍按 AGENTS.md 工作流独立执行，不由 CTest 替代。

@@ -115,8 +115,8 @@ def build(directory, cxx):
                  '-I' + str(directory / 'src/quant'), '-I' + str(directory / 'generated'),
                  str(directory / 'quant_exec.cpp'),
                  *[str(directory / 'src/quant' / name) for name in
-                   ('codec.cpp', 'dequant.cpp', 'compute.cpp', 'act_quant.cpp', 'linear.cpp',
-                    'swiglu.cpp', 'expert.cpp')], '-o', str(executable)])
+                   ('codec.cpp', 'dequant.cpp', 'compute.cpp', 'fp8_compute.cpp', 'act_quant.cpp', 'linear.cpp',
+                    'swiglu.cpp', 'expert.cpp', 'shared_expert.cpp')], '-o', str(executable)])
     return executable
 
 

@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0030 — 单 token FP8 共享专家生产 CPU scalar](p0030-shared-expert-scalar.md) | active | 实现方式已获用户审议同意，P0029 已人工验收；推进生产组合与增量验证 |
+| [P0030 — 单 token FP8 共享专家生产 CPU scalar](p0030-shared-expert-scalar.md) | active | 生产组合与三配置新增验证已完成，独立审阅及干净检出证据收敛中；保留人工实现验收 |
 
 ## 已验收入口
 

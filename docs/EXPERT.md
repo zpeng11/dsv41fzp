@@ -76,3 +76,13 @@ SiLU 是实数函数一次正确舍入 FP32，**不是 exp/add/div 各自 FP32 �
 - 执行 §2 中 `route_weight_bits=None` 的专家流水，但各线性阶段改用 COMPUTE §8 的 FP8 单输出点积及 §7.1 的 scale 行映射。第一次 ACTQUANT 的实际编码与 scale 供 W1/W3 共同消费，投影分别落 BF16；桥接直接复用公开 `swiglu`/`trace_swiglu` 的无权重入口，完全省略权重乘法，不传值为 1 的权重。BF16 hidden 经第二次 ACTQUANT 后供 W2 消费，结果仍为 BF16。普通与观测入口共用执行核心。[官方共享][共享契约]
 - 钳位、正确舍入 SiLU、特殊值、量化边界有限性与环境完整沿用 §2～§3；不提前拒绝可被钳位恢复的投影 Inf，hidden 非有限在第二次量化边界拒绝，最终 W2 Inf/NaN 合法。类型错误抛 `TypeError`，形状、长度、编码或有限性错误抛 `ValueError`；上游认证失败的 `ArithmeticError` 原样传播。不返回部分结果或部分 trace。[共享契约]
 - `trace_shared_expert` 返回不可变 `SharedExpertTrace`，字段为 `input_codes`、`input_scales`、`gate_bf16`、`up_bf16`、`bridge`、`hidden_codes`、`hidden_scales`、`output_bf16`；`bridge` 复用既有 `BridgeTrace`，其无权重 `weighted_bits` 与 `gated_bits` 相同。不复制整矩阵点积内部轨迹，也不新增舍入或宿主浮点路线。[共享契约]
+
+### 7.3 生产 CPU scalar
+
+本节承接用户审议通过的 [P0030](../plan/p0030-shared-expert-scalar.md) 实现方式，数值与布局沿用 §7.1～§7.2；生产存储与分层失败沿用 §6 的方式，不新增数值选择。来源为 `include/df/quant/shared_expert.h`、`src/quant/shared_expert.cpp`；环境限 BUILD 的 ENV-A，验收证据与状态以 P0030 为准。[实现]
+
+- `df::quant::shared_expert(input, w1, w2, w3, workspace, out)` 仅输出 BF16 raw bits，没有 route weight 参数。`SharedExpertMatrix` 含 N/K、行主序 FP8 `w_codes` 与二维 `scale_b` span；`SharedExpertWorkspace` 含独立的 input/hidden codes、scales 与 gate/up/hidden BF16 span，容量及有效前缀同 §6。描述符按值快照，调用方持有全部存储，无动态分配，不复制整份权重。[实现]
+- 全部形状、精确载荷长度、容量、计数/字节溢出、区间和观测形状检查先于元素读取；输入 BF16 有限性及三矩阵全部权重/scale 合法域检查先于第一处写入，包含 W2 的晚位置错误。约定拒绝抛 `std::invalid_argument`，参数拒绝时完整 out、工作区与观测缓冲不变。[实现]
+- 别名规则与不变区域判定直接沿用 §6：有效工作区/观测写前缀互不重叠并与全部读取区间及完整 out span 分离，正式输出前缀与全部读区分离；只读内容可共享，精确相邻允许。调用方须提供合法对象/span，不保证并发修改的一致性。[实现]
+- hidden 非有限只在第二次激活量化边界拒绝，此时工作区/观测有效前缀可变，完整 out 与只读输入不变；最终 W2 Inf/NaN 合法。W2 是唯一正式输出写入阶段，完整外部预检与内部量化编码保证排除后续行的约定拒绝。[实现]
+- 两次量化、逐行 BF16 FP8 点积与无权重桥均调用既有公开生产入口；普通与私有观测共用核心，工作区保留边界张量，额外观测只复用桥的 FP32 阶段。成功、观测与拒绝均不读写宿主浮点环境，完整 MXCSR 不变；不增加矩阵内部点积 trace。[实现]
