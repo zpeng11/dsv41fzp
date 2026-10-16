@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0029 — 单 token FP8 共享专家 CPU 参照](p0029-shared-expert-oracle.md) | active | 实现及新增验证到位；提交后干净复现与人工实现验收待完成，知识处置 pending |
 
 ## 已验收入口
 
