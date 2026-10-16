@@ -38,9 +38,10 @@ followups: []
 
 ### 最终证据
 
-- ENV-A；当前候选树从 `/tmp` 执行外置 Debug/Release 新增两项 CTest，各 2/2；组合套件各 25/25，无 skip。独立期望覆盖三矩阵边界与实际量化组合；四种舍入 × 四种 FTZ/DAZ × 两种 sticky 初值 × 普通/trace × 成功/输入拒绝/hidden 拒绝，共 192 次环境调用，控制不变且已有 sticky 不清除。
+- ENV-A；实现提交 `465e95a7a63c359282fa7879c77910a830320b24`，VERSION 0.1.26。`git clone --no-local --single-branch --branch p0029-shared-expert-oracle` 至 `/tmp/p0029-clean-krqsfn4m/repo`，起止 dirty=false，参照/测试/接线及三页知识指纹与提交一致，全部命令从 `/tmp` 执行。
+- 同一干净检出独立脚本 25/25，外置 Debug/Release 新增两项 CTest 各 2/2，内部各 25/25，无 skip；无需 C++ build。独立期望覆盖三矩阵边界与实际量化组合；四种舍入 × 四种 FTZ/DAZ × 两种 sticky 初值 × 普通/trace × 成功/输入拒绝/hidden 拒绝，共 192 次环境调用，控制不变且已有 sticky 不清除。
 - 四个临时源码变体均完成普通/trace，正式输出各 64 项不同；首项 BF16 正确→错误：scale 错行 `3f03→3e45`，W1/W3 接错 `3f03→3f99`，投影截断 `3f03→3f09`，漏第二量化 `3f03→3f66`。原源码指纹与模块身份不变。
-- Debug/Release 注册新增两入口；quant/core sanitizer scope 均未新增。当前严格审计 E=0 W=0 I=0，本地引用 broken=0；日志在 `scratch/p0029-shared-expert-oracle/validation/`。提交后干净检出增量复现待补，不重跑旧全量。
+- Debug/Release 注册新增两入口；quant/core sanitizer scope 均未新增。干净检出 `check_repo.py --audit --range 05eb3f7..465e95a --strict` 为 E=0 W=0 I=0，本地引用 broken=0，差异格式检查通过；最终日志与身份在 `scratch/p0029-shared-expert-oracle/closure/`，不重跑旧全量。
 
 ### 评审处置
 
@@ -51,10 +52,11 @@ followups: []
 
 ### 提交
 
-- 尚未提交。
+- `465e95a`：参照、独立组合与敏感性验证、CTest 及单一来源归档，携带 `Oracle: tests/quant/test_shared_expert.py`。
+- 后续记录提交仅补已提交干净检出最终证据并同步 STATUS；本项仍待人工实现验收，不将提交或合入记为结项。
 
 ## 收尾
 
-- 验收或停止依据：用户已批准 P 与 D0022，当前为 active；待实现、增量证据及用户人工验收。
+- 验收或停止依据：用户已批准 P 与 D0022 并授权提交合入；实现、独立审阅及提交后干净检出增量证据已到位，当前 active，待新增实现及知识处置的用户人工验收。
 - 知识处置：pending；契约归 EXPERT §7，覆盖与操作入口已分别更新 MODEL §4/BUILD §7，理由归 D0022；待用户审议新增实现、证据及完整知识处置，不以契约审议替代。
 - 剩余义务：待验收时确认；followups 当前为空，后续生产实现与完整 MoE 不作为本项已承接义务。
