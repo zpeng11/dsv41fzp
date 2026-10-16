@@ -92,6 +92,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.router` | `tests/core/test_router.py`：投影、softplus/sqrt、选择及权重的独立阶段期望、定向错误链、输入和环境；契约见 [ROUTER](ROUTER.md) |
 | `core.router.expert` | `tests/core/test_router_expert.py`：合成路由编号/权重映射至既有专家普通与 trace 入口，不依赖 checkpoint |
 | `core.moe` | `tests/core/test_moe.py`：routed 分支的独立聚合、实际路由/专家组合、输入与环境及错误链；契约见 [MOE](MOE.md) |
+| `core.full_moe` | `tests/core/test_full_moe.py`：完整 MoE 的实际两支路组合、独立合流与最终转换期望、并集预检、失败及环境；契约见 [MOE §6](MOE.md#6-单-token-完整-moe-参照) |
+| `core.full_moe.sensitivity` | `tests/core/full_moe_sensitivity.py`：临时参照源码变体的同例基线与完成调用后的数值检出，区分真实组合和支路输出注入 |
 | `core.router.parity` | `tests/core/test_router_parity.py`：生产普通/观测逐阶段对照路由参照与独立边界期望，含除法/sqrt、认证区间与 MXCSR 控制/状态 |
 | `core.router.contract` / `core.router.harness` | 同驱动检查预检、容量、别名、失败原子性与认证耗尽，以及执行器/响应故障和 ASan 加毒有效性 |
 | `core.router.consumer` / `core.compile_flags` | 公共头独立 C++ 调用、手写结果及成功路径无动态数值存储；按当前 scope 核对 target 编译选项 |
@@ -164,6 +166,8 @@ P0027 FP8 点积新增验收从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 pyt
 P0028 生产 FP8 点积构建 `df_quant_exec df_fp8_dot_consumer` 后，以 `ctest --test-dir <build> -R '^quant\.(fp8_dot\.(consumer|parity|contract|environment|harness)|compile_flags)$' --verbose --output-on-failure --no-tests=error` 运行增量验证。使用 Debug/Release 及既有 `cpu-asan` quant scope；后者沿用 §3 的 ASan/UBSan 环境，不扩大到 core 或 Python 参照套件。驱动可用 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/quant/test_fp8_compute_parity.py --exe <build>/tests/quant/df_quant_exec --suite parity|contract|environment|harness` 单跑（`--suite` 取其中一项）；只采集新增测试，不重跑导入模块的旧套件，缺依赖、执行故障与 skip 均失败。公共与私有入口契约只见 [COMPUTE §8.5](COMPUTE.md#85-生产-c-scalar)，定向临时变体与增量证据归 P0028。[代码]
 
 P0025 routed 分支参照仅依赖标准库，不需要 C++ 执行器、权重或网络。从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_moe.py`；配置 Debug/Release 后可用 `ctest --test-dir <repo>/build/cpu-debug -R '^core\.moe$' --output-on-failure --no-tests=error`（Release 换对应目录），无需 build。只采集新增测试，导入旧模块仅复用期望与构造，不重跑旧验收；非 ENV-A、异常、错误或 skip 均失败，不扩大两种 sanitizer scope。数值及环境边界只见 [MOE](MOE.md)。[代码]
+
+P0031 完整 MoE 参照使用 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_full_moe.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/full_moe_sensitivity.py` 独立运行。配置 Debug/Release 后，以 `ctest --test-dir <build> -R '^core\.full_moe(\.sensitivity)?$' --verbose --output-on-failure --no-tests=error` 只执行新增两入口；无需 C++ build、权重或网络，不进入两种 sanitizer scope。导入旧测试仅复用独立期望和构造；错误、异常、skip 或缺依赖均非零退出，环境探针要求 ENV-A。敏感性只在临时源码副本注错，普通/trace 必须完成调用后产生数值差异，正式源码不变；注入支路输出的边界证据与真实组合分开记录。契约与环境沿用 [MOE §6](MOE.md#6-单-token-完整-moe-参照)，覆盖归 MODEL §4，证据归 P0031。[代码]
 
 生产路由增量验证使用下列命令；所有路径从源码目录外运行时换绝对路径。`cpu-asan-core` 同 §3 的 sanitizer 环境，但 scope 为 core，不扩大原 `cpu-asan` 的 quant-only 注册。[D][代码]
 

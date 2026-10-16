@@ -1,6 +1,6 @@
 # MOE.md — 单 token routed 分支 CPU 契约
 
-本页定义单 token routed 分支的参照与生产契约，不是完整 MoE。上游接口与数值分别只见 [ROUTER](ROUTER.md)、[EXPERT](EXPERT.md)，模型依据与验证链边界只见 [MODEL §3.5/§4](MODEL.md#35-路由srccore)。选择理由见 [D0020](../plan/decisions/d0020-routed-branch-reference.md)，参照与生产实施证据分别归 [P0025](../plan/p0025-routed-branch-oracle.md)、[P0026](../plan/p0026-routed-branch-scalar.md)；决策与验收状态以相应 D/P 为准。
+本页 §1～§5 定义单 token routed 分支的参照与生产契约，§6 定义完整 MoE 参照的组合契约。上游接口与数值分别只见 [ROUTER](ROUTER.md)、[EXPERT](EXPERT.md)，模型依据与验证链边界只见 [MODEL §3.5/§4](MODEL.md#35-路由srccore)。routed 选择理由见 [D0020](../plan/decisions/d0020-routed-branch-reference.md)，参照与生产实施证据分别归 [P0025](../plan/p0025-routed-branch-oracle.md)、[P0026](../plan/p0026-routed-branch-scalar.md)；决策与验收状态以相应 D/P 为准。
 
 **来源标记**：**[官方]** 只读镜像 `model.py:841–851,889–904`；**[D]** D0020 记录的 CPU 选择；**[实现]** `ref/moe.py` 与 §5 列出的生产文件。下述数字为编码、接口或算法约束，不是性能测量；环境限 [BUILD §1](BUILD.md#1-支持环境) ENV-A。
 
@@ -64,3 +64,41 @@ routed 部分和保持 FP32，不转换 BF16。官方在 routed 求和后加入�
 - **别名与失败**：有效工作区写前缀互不重叠，并与所有只读输入（含专家描述符表）及完整 `out` span 分离；正式输出有效前缀与只读输入分离，只读内容可共享、精确相邻允许。参数拒绝抛 `std::invalid_argument` 且全部存储不变；上游运行中拒绝或认证失败原样传播，工作区有效前缀可变，完整正式输出与只读输入保持不变。[实现]
 - **观测与环境**：普通与私有观测共用核心。`RoutedTrace` 只保留实际路由结果、升序执行编号与每步 FP32 部分和，不复制专家内部观测。私有调用另需至少 `6*D` 个 FP32 位的暂存工作区；其有效前缀允许在运行失败时改变，正式 trace 对象及部分和仅成功后提交，尾部不写。观测相关对象与缓冲同样参与跨组件别名检查。普通与观测均无动态数值存储分配，纯整数数值路径在成功与拒绝下保持完整 MXCSR 不变。[实现]
 - **验证路由**：真实生产组合直接对照 `ref/moe.py` 的路由结果、执行编号、部分和及最终输出；聚合边界复用 P0025 的独立精确期望，同一私有聚合节点仅用于定向补证。公共消费者、存储/失败、环境及错误检出证据归 P0026，命令只见 BUILD §7。[实现]
+
+## 6. 单 token 完整 MoE 参照
+
+本节为 [P0031](../plan/p0031-full-moe-oracle.md) 的组合契约，选择理由见 [D0023](../plan/decisions/d0023-full-moe-reference.md)，决策与实施状态以对应 D/P 为准。**[官方合流]** 指只读镜像 `model.py:841–851,875–904`；**[合流契约]** 指 D0023 的 CPU 接口与组合保证。格式转换沿用 [QUANT](QUANT.md)，两支路分别沿用 §1～§4 与 [EXPERT §7](EXPERT.md#7-单-token-fp8-共享专家)，环境限 BUILD 的 ENV-A；数字为算法或接口约束，不是性能测量。
+
+### 6.1 接口与预检
+
+- `ref/full_moe.py` 的 `moe(input_bf16, gate, bias_bits, experts, shared_w1, shared_w2, shared_w3, *, image_token=False, bias_vl_bits=None)` 返回 D 长 BF16 原始位 tuple。Gate、两种 bias、FP4 专家表与图像路由选择沿用 §1/ROUTER；共享三矩阵复用 EXPERT 的 `FP8Matrix`，不引入新的矩阵格式或加载协议。[合流契约]
+- 两类专家采用共同 D/H：D 等于 Gate 的 K 和输入长度，H 等于每个 routed 专家与共享专家 w1/w3 的输出维度，w2 为 D×H；正数、分组倍数及各矩阵布局沿用上游。只接一个共享专家，主干路由配置沿用 ROUTER，不因合流扩大独立组件的形状域。[官方合流][合流契约]
+- 全部提供参数在任一支路数值求值前完成校验与不可变快照，包括两种 bias、未选 routed 专家及共享全部三矩阵。输入只从调用方取得一次快照，后续共享预检与两支路求值均使用它；其余数值载荷也只消费已验证快照。允许复用私有预检构件及公开入口的再次校验，不复制旧数值核心。[合流契约]
+- 调用方序列不变，允许只读材料共享；不保证并发修改或自定义序列主动修改其他对象时的一致性。不要求错误参数之间的固定报错优先级，但任何参数拒绝须先于路由、量化、点积或非线性求值。[合流契约]
+
+### 6.2 合流与最终转换
+
+令 `R32` 沿用 §2，`B16` 为既有 FP32 原始位到 BF16 的 RNE 转换。全部预检成功后：[合流契约]
+
+```text
+routed_bits = routed(validated input, validated routing and FP4 experts)
+shared_bf16 = shared_expert(same input, validated FP8 matrices)
+for j in increasing D order:
+    merged_bits[j] = R32(routed_bits[j] + widen(shared_bf16[j]))
+    output_bf16[j] = B16(merged_bits[j])
+return output_bf16
+```
+
+先完成 routed 的既有有序 FP32 部分和，再加入共享 BF16 输出的精确拓宽值，最终仅转换一次 BF16。合流不再乘路由权重；共享入口仍完全省略该乘法，不能用权重为 1 的专家调用替代。没有跨进程归约，也不推定官方设备的逐位行为。[官方合流][合流契约]
+
+### 6.3 特殊值、失败与环境
+
+- 新增加法的特殊值、零符号、溢出与渐进下溢沿用 §3；最终转换沿用 QUANT，保留合法 Inf/NaN，不回退重算或截断为有限值。有限值、零和 Inf 按位比较，NaN 仅比较分类，不承诺 payload 或符号。[合流契约]
+- 类型、形状、编码及非有限输入拒绝沿用上游异常类别；任一支路的 hidden 拒绝或非线性认证失败原样传播。普通与观测入口只有完整成功才返回，不交付部分输出或 trace。[合流契约]
+- 环境保证继承 §3 与 EXPERT；合流和最终转换复用整数位运算，不引入宿主浮点加法或 dtype cast。整个组合仍允许上游 Python/Decimal 新增 sticky，不承诺完整 MXCSR 不变。[合流契约]
+
+### 6.4 观测与验证方法
+
+`trace_moe` 与普通入口共用核心，返回不可变 `MoETrace`：`routed` 为既有 `RoutedTrace`，`shared` 为既有 `SharedExpertTrace`，`merged_bits` 为合流后 D 长 FP32 位 tuple，`output_bf16` 为正式结果；两支路原有输出字段分别保留合流前的 FP32 部分和与 BF16 共享输出。不重复复制上游字段，也不增加矩阵内部轨迹。[合流契约]
+
+完整组合验证实际支路接线；新增加法和最终转换用独立精确算术与格点判定期望，不调用被测合流或转换 helper 自证。特殊值在私有合流节点的注入证据与真实专家组合证据分开，不以注入代替完整组合。验收过程归 P0031，实际覆盖与复现入口交付后分别归 MODEL §4、BUILD §7。[合流契约]
