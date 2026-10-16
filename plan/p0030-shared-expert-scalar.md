@@ -37,9 +37,10 @@ followups: []
 
 ### 最终证据
 
-- ENV-A；候选实现已完成，Debug/Release/quant ASan+UBSan 的新增五入口与编译选项检查各 6/6，无构建告警、skip 或非预期报告。新 parity 26 请求，contract 236 请求加 54 个计数与 10 个字节存储探针；环境覆盖八模式与两种状态位初值下普通/观测、成功/拒绝共 192 次组合调用。执行器模板复用影响的旧 expert contract/harness 定向 2/2 通过，不重跑旧全量。
-- 四类临时生产变体均完成普通/观测调用，正式输出各 64 项不同；首项 BF16 正确→错误：scale 错行 `3f03→3e45`、W1/W3 接错 `3f03→3f99`、投影截断 `3f03→3f09`、漏第二量化 `3f03→3f66`。同例正确基线、各变体恢复、最终回测及保护区指纹通过。
-- 生产、契约、执行器、消费者与新增测试独立静态审阅最终无阻塞；aligned 分配探针缺口修复并定点关闭。提交后干净检出增量复现待归档；候选日志与指纹在 `scratch/p0030-shared-expert-scalar/`，最终记录以干净检出证据替换本候选摘要。
+- ENV-A；实现提交 `0366b0447abd65aaa66ce8f7a2d3b86444705b69`，VERSION 0.1.27。`git clone --no-local --single-branch --branch p0030-shared-expert-scalar` 至 `/tmp/p0030-clean-0elea_1c/repo`，起止 dirty=false，生产/测试/接线及三页知识指纹与审阅候选一致；全部命令从 `/tmp` 执行，三份空外置 build 仅构建 `df_quant_exec df_shared_expert_consumer`。
+- 干净检出 Debug/Release/quant ASan+UBSan 的新增五入口与编译选项检查各 6/6，无告警、skip 或非预期报告。新 parity 26 请求，contract 236 请求加 54 个计数与 10 个字节存储探针；八模式与两种状态位初值下普通/观测、成功/拒绝共 192 次组合调用，完整 MXCSR 不变。公共消费者含普通/对齐分配正控和成功无分配证据。执行器模板复用影响的旧 expert contract/harness 在同指纹候选上定向 2/2 通过，不重跑旧全量。
+- 同指纹生产源的四类临时变体均完成普通/观测，正式输出各 64 项不同；首项 BF16 正确→错误：scale 错行 `3f03→3e45`、W1/W3 接错 `3f03→3f99`、投影截断 `3f03→3f09`、漏第二量化 `3f03→3f66`。同例正确基线、各变体恢复、最终回测及保护区指纹通过。独立静态审阅最终无阻塞，分配探针缺口已定点关闭。
+- 干净检出 `check_repo.py --repo <checkout> --audit --range a586d15..0366b04 --strict` 为 E=0 W=0 I=0；修改页本地引用 171 项 broken=0，范围差异格式检查通过，64 项禁区/参照指纹不变。最终命令、三配置日志及身份在 `scratch/p0030-shared-expert-scalar/closure/`；敏感性与评审指针在其父目录，不重复运行或归档旧组件证明。
 
 ### 评审处置
 
@@ -51,10 +52,11 @@ followups: []
 
 - `90d66c7`：登记已审议的工作项草案及 STATUS。
 - `bbf416c`：记录用户开工授权，P 与 STATUS 同步转 active。
-- 生产、增量验证及单一来源归档待提交，携带 `Oracle: tests/quant/test_shared_expert_parity.py`。
+- `0366b04`：生产共享专家、增量验证及 EXPERT/MODEL/BUILD 单一来源归档，携带 `Oracle: tests/quant/test_shared_expert_parity.py`。
+- 后续记录提交仅归档已提交干净检出最终证据并同步 STATUS，保留人工验收；不合入 main 或递增 VERSION。
 
 ## 收尾
 
-- 验收或停止依据：active；用户已批准实现方式，P0029 已人工验收，待本项交付证据及新增实现与知识处置的人工验收。
-- 知识处置：pending；计划由 EXPERT 归档生产接口与存储/失败保证、MODEL 归档覆盖、BUILD 归档操作入口，现阶段仅引用既有依据，待实现后由用户审议完整处置。
+- 验收或停止依据：active；用户已批准实现方式，生产实现、独立审阅与已提交干净检出三配置增量证据到位，待新增实现及知识处置的用户人工验收，不以分支提交替代结项。
+- 知识处置：pending；EXPERT §7.3、MODEL §4、BUILD §7 已分别归档生产接口与存储/失败保证、覆盖边界和可运行入口，数值沿用既有契约；待用户审议新增实现、证据及完整知识处置。
 - 剩余义务：待验收时确认；followups 当前为空，范围外方向不作为本项已承接义务。
