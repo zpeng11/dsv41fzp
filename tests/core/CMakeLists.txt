@@ -8,6 +8,17 @@ add_executable(df_full_moe_exec full_moe_exec.cpp)
 target_include_directories(df_full_moe_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_full_moe_exec PRIVATE df_core df_cxx_baseline df_sanitize)
 
+# P0034 test-only file-mapping executor for the real checkpoint closed loop; it links
+# the same production core and is exercised under the existing core sanitizer scope.
+add_executable(df_full_moe_ckpt_exec full_moe_ckpt_exec.cpp)
+target_include_directories(df_full_moe_ckpt_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/core" "${PROJECT_SOURCE_DIR}/src/quant")
+target_link_libraries(df_full_moe_ckpt_exec PRIVATE df_core df_cxx_baseline df_sanitize)
+if(DF_TEST_SCOPE STREQUAL "core")
+  df_add_python_test(core.full_moe.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_full_moe.py"
+    --exe "$<TARGET_FILE:df_full_moe_ckpt_exec>")
+endif()
+
 add_executable(df_router_consumer router_consumer.cpp)
 target_link_libraries(df_router_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
 add_test(NAME core.router.consumer COMMAND df_router_consumer)

@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0034 — 固定层完整 MoE 真实 checkpoint 闭环](p0034-checkpoint-full-moe.md) | active | 候选实现、增量及双配置真实组合验证通过；待人工审议与提交后干净检出/范围审计，未提交 |
 
 ## 已验收入口
 
