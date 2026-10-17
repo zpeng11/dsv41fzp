@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0036 — mHC/RMSNorm 同契约 C++ 生产 scalar](p0036-mhc-rmsnorm-scalar.md) | active | 用户已人工审议同意并授权提交合入；正在完成实现提交与干净检出增量补证，契约见 [MHC §6](../docs/MHC.md#6-生产-c-scalar) |
 
 ## 已验收入口
 
