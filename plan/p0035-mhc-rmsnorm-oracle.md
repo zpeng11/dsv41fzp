@@ -1,10 +1,10 @@
 ---
 id: P0035
 title: 建立单 token mHC 残差混合与 RMSNorm 的 CPU 规范参照及子层接线验证
-status: active
+status: completed
 created: 2026-10-17
 updated: 2026-10-17
-knowledge: pending
+knowledge: updated
 docs: [docs/MHC.md, docs/MODEL.md, docs/BUILD.md]
 bench: []
 decisions: [D0011, D0027]
@@ -24,8 +24,8 @@ followups: []
 - [x] **Single-Pass 接线**：按 MHC §4，用可区分合成残差、两组参数及受控子层覆盖初始系数与跨层传递。受控子层实际检查 pre/RMSNorm 输出，返回可识别结果供 post 消费；核对残差快照、混合方向及输出，不以预制中间量绕过待验运算。编排限测试侧，不新增真实 attention/MoE 集成入口。
 - [x] **边界与失败**：定向覆盖零流、非均匀流、抵消、次正规、溢出、舍入中点、非对称混合矩阵与非线性饱和；按 MHC §5 核对有限输入域、Inf/NaN 拒绝、合法零/次正规和最终转换。验证参数晚位置错误先于计算、快照后只消费快照、输入不变、普通/trace 一致、失败不交付部分结果，以及 ENV-A 约定的环境保证。
 - [x] **错误检出**：至少覆盖错误归约轴、混合矩阵转置、错误 epsilon 落点、Sinkhorn 初始化/迭代顺序错误、提前 BF16 舍入、错用当前而非上游 `pre_mix`、遗漏或重复残差。每类有同例独立正确基线及完成计算后的阶段或输出差异；参数拒绝、异常或执行器故障不算数值检出，阶段与完整包装反例分别标记。
-- [ ] **增量复现与治理**：仅运行本项新增套件、Debug/Release 新 CTest 及实际修改影响的定向回归；已提交干净检出、源码目录外复现，无 skip、告警或非预期报告。继承旧组件证据，不复跑旧全量、码点穷举、旧非线性全域证明或 P0034 真实权重验收，不扩大 sanitizer scope、不设性能门槛；严格检查、范围审计、差异格式与修改页引用检查通过，相关提交携带有效 `Oracle:`。
-- [ ] **知识与人工收尾**：用户人工审议实现、增量证据及知识处置通过；依 D0011 回填归档、knowledge/followups 与 STATUS。不以范围确认、草案或提交代替契约审议和实现验收。
+- [x] **增量复现与治理**：仅运行本项新增套件、Debug/Release 新 CTest 及实际修改影响的定向回归；已提交干净检出、源码目录外复现，无 skip、告警或非预期报告。继承旧组件证据，不复跑旧全量、码点穷举、旧非线性全域证明或 P0034 真实权重验收，不扩大 sanitizer scope、不设性能门槛；严格检查、范围审计、差异格式与修改页引用检查通过，相关提交携带有效 `Oracle:`。
+- [x] **知识与人工收尾**：用户人工审议实现、增量证据及知识处置通过；依 D0011 回填归档、knowledge/followups 与 STATUS。不以范围确认、草案或提交代替契约审议和实现验收。
 
 ## 记录
 
@@ -39,11 +39,11 @@ followups: []
 
 ### 最终证据
 
-- ENV-A；候选为 `p0035-mhc-rmsnorm-oracle` 未提交工作树，基于 `e15f71f`。从源码目录外配置 `/tmp/p0035-mhc-{debug,release}`，未构建 C++；两配置执行 `ctest --test-dir <build> -R '^core\.mhc(\.wiring)?$' --verbose --output-on-failure --no-tests=error`，均为 CTest 2/2，数值/契约 42/42、接线 4/4，无 skip、告警或非预期报告。日志及候选代码指纹在 `scratch/p0035-mhc-rmsnorm-oracle/`。
+- ENV-A；实现提交 `8d2127722ad3150ce81fa84baa5d0ff843537fdd`，VERSION 0.1.32。以 `git clone --no-local --single-branch --branch p0035-mhc-rmsnorm-oracle` 检出至 `/tmp/p0035-clean-8mgm2t4y/repo`，起止 dirty=false，代码及既有保护工件指纹与人工验收候选一致。从源码目录外配置同级 `debug/release`，未构建 C++；两配置执行 `ctest --test-dir <build> -R '^core\.mhc(\.wiring)?$' --verbose --output-on-failure --no-tests=error`，均为 CTest 2/2，数值/契约 42/42、接线 4/4，无 skip、告警或非预期报告。身份、命令日志与指纹在 `scratch/p0035-mhc-rmsnorm-oracle/closure/` 及其父目录。
 - 独立期望逐阶段核对，真实普通/trace 同例抵消、非对称混合、初始与跨层接线通过；错误链为显式期望/包装变体，不冒充参照源码注错。构造与入口重复预检、全部十入口可变输入不变及计算开始后外部变异快照注入通过；认证预算耗尽在公开链传播 `ArithmeticError`，注入撤销后同例独立基线不变。溢出拒绝核对具体算术阶段，不以预检异常代替运行拒绝。
 - 四种舍入 × 四种 FTZ/DAZ × 两种 sticky 初值覆盖普通/trace 成功与拒绝，含 RMSNorm、split、pre/post 的实际非零次正规落点；Decimal 当前 context 身份及配置/flags 保持，并有泄漏检出负控。rsqrt 中点规则以独立精确有理数判定补证，不宣称不可达 FP32 中点的端到端样本。
 - 独立实现审阅和测试审阅的问题已定点修复并复核关闭；最终同指纹新增套件通过。两个 sanitizer scope 仅配置枚举，均未注册新增入口；103 项既有参照、生产代码、冻结工件及 VERSION 指纹不变。严格仓库审计 E=0 W=0 I=0，差异格式及修改页引用检查通过；未跑旧全量、旧真实权重或性能验收。
-- 用户已人工审议本轮实现及知识处置并授权提交合入；提交后干净检出复现及 trailer/range 验收待补齐，不据本工作树证据提前结项。
+- 干净检出 `check_repo.py --repo <checkout> --audit --range e15f71f..8d21277 --strict` 为 E=0 W=0 I=0，提交含有效 `Oracle: tests/core/test_mhc.py`。用户已人工审议实现及知识处置并授权提交合入；已提交干净检出增量补证成立，据此同步结项。
 
 ### 评审处置
 
@@ -54,10 +54,11 @@ followups: []
 
 ### 提交
 
-- 实现提交待下述干净检出复现后回填。
+- `8d21277`：mHC/RMSNorm 参照、独立数值/接线验证、CTest 接线与 D0011 单一来源归档；携带 `Oracle: tests/core/test_mhc.py`。
+- 本次结项提交归档人工验收与已提交干净检出最终证据，同步 STATUS；版本递增由 `Merge P0035` 合并提交记录。
 
 ## 收尾
 
-- 验收或停止依据：待实现与人工验收。
-- 知识处置：pending；MHC/D0027 已审议，MODEL/BUILD 已登记候选覆盖与操作入口；最终知识处置待人工审议。
-- 剩余义务：待收尾评估；当前无已登记移交义务，followups 为空。
+- 验收或停止依据：九项验收成立；用户人工审议实现、证据及知识处置通过，独立审阅问题关闭，已提交干净检出增量复现与严格范围审计通过。覆盖边界以 MODEL §4 为准，不以提交或合并替代验收。
+- 知识处置：updated；[MHC](../docs/MHC.md)、[MODEL §4](../docs/MODEL.md#4-精确性链条)、[BUILD §7](../docs/BUILD.md#7-测试清单) 分别归档契约、实际覆盖与操作入口，[D0027](decisions/d0027-mhc-rmsnorm-reference.md) 保留选择理由；依 D0011 单一来源，经用户审议。
+- 剩余义务：无本项阻塞或移交义务，followups 为空；生产 scalar、真实权重与实际子层集成另立 P，不重开本项，P0005、CI 与 bench 工作流不由本项承接。
