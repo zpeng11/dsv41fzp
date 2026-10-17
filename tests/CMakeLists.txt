@@ -46,5 +46,7 @@ df_add_python_test(tools.ckpt_expert "${PROJECT_SOURCE_DIR}/tests/tools/test_ckp
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.ckpt_expert_mlp "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_expert_mlp.py"
   --exe $<TARGET_FILE:df_quant_exec>)
+df_add_python_test(tools.ckpt_shared_expert "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_shared_expert.py"
+  --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.ckpt_linear "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_linear.py"
   --exe $<TARGET_FILE:df_quant_exec>)

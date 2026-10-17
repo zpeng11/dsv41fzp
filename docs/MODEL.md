@@ -263,6 +263,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | `tools/ckpt_expert.py` | §2.1 路由专家行布局与既有 ACTQUANT/COMPUTE 契约；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 真实权重选定行的集成验证入口，不新增数值 oracle；读取由独立合成字节验收，计算对照既有 Python 参照组合 | 未选权重载荷、真实模型激活、完整线性层/专家 MLP、生产 artifact 读取器；人工输入的局部 parity 不证明模型质量 |
 | `tools/ckpt_linear.py` | §2.1 路由专家布局与 [COMPUTE §7](COMPUTE.md#7-单-token-专家线性层)；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 固定专家完整 w1 的集成验证入口，不新增数值 oracle；独立验收读取字节，全输出对照 Python 参照组合 | 未选矩阵、真实模型激活、完整专家 MLP、生产 artifact 读取器；人工输入 parity 不证明模型质量 |
 | `tools/ckpt_expert_mlp.py` | §2.1 路由专家布局与 [EXPERT §6](EXPERT.md#6-生产完整专家)；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 固定专家完整 w1/w3/w2 的集成验证入口；读取由独立合成字节核对，生产完整调用逐阶段对照既有专家 oracle | 其他专家载荷、真实模型激活、MoE 聚合、生产 artifact 读取器和模型质量；不新增数值 oracle |
+| `tools/ckpt_shared_expert.py` | §2.1 共享专家布局与 [EXPERT §7](EXPERT.md#7-单-token-fp8-共享专家)；运行见 [BUILD §7](BUILD.md#7-测试清单)，证据归 [P0033](../plan/p0033-checkpoint-shared-expert.md) | 固定 `layers.0.ffn.shared_experts` 完整 w1/w3/w2 的集成验证入口；独立核对读取字节与块 scale 配对，普通/观测生产调用逐阶段对照既有共享专家参照 | 其他层载荷、gate/路由与完整 MoE checkpoint、真实模型激活、生产加载器与模型质量；不新增数值 oracle |
 
 全部条目均不覆盖 SIMD/CUDA、官方 GPU 逐位等价、checkpoint 转换、K-E1 质量偏差与端到端一致；验证环境限 [BUILD §1](BUILD.md#1-支持环境) 的 ENV-A。
 
