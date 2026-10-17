@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0035 — mHC 与 RMSNorm CPU 参照及子层接线验证](p0035-mhc-rmsnorm-oracle.md) | active | 用户已人工验收并授权提交合入；待提交后干净检出增量复现及结项合入检查 |
 
 ## 已验收入口
 

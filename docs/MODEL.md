@@ -129,6 +129,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 **mHC（mega hyper-connections）** [代码+报告]：
 - 残差流为 4 份并行拷贝（`h.unsqueeze(2).repeat(1,1,4,1)`）
 - 每子层由 `hc_mixes` 一次投影导出 pre（sigmoid+eps）/ post（2·sigmoid）/ comb（4×4）系数；**comb 经 Sinkhorn 20 次行列归一化为双随机矩阵——kernel.py 中实现在推理路径上，每 token 每子层执行**；系数被下一子层消费（Single-Pass）；生产融合为 Mega-mHC 单核
+- 主干 RMSNorm 与 `hc_mixes` 的 `norm_eps = 1e-20`，拆分/Sinkhorn 的 `hc_eps = 1e-6`；前者由配置覆盖类默认值，不得以两者相同处理。[cfg][代码] `inference/config.json:23,42`、`model.py:927,933–937,953,955`。
 
 ### 2.9 参考实现与生产引擎的差异（本项目的实现风险项）
 
@@ -227,6 +228,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
        │    └─ src/quant/ C++ scalar 专家分组点积 → 同契约计算 kernel parity
        ├─ 官方 FP8×FP8 阶段约束下的 CPU 规范：COMPUTE §8 → Python 单输出点积参照
        │    └─ src/quant/ C++ scalar FP8 块缩放单输出点积 → 同契约计算 kernel parity
+       ├─ mHC/RMSNorm CPU 规范：MHC → Python 基础参照与受控子层接线
        ├─ K-E1 W4A16：BF16 激活、权重反量化落点及累加规则一致的计算参照
        └─ K-E2 W4A8-int8：整数改写计算参照与相对官方路径的独立验证
 ```
@@ -259,6 +261,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | `df_core` routed 分支 | [MOE §5](MOE.md#5-生产-cpu-scalar)，上一级为 `ref/moe.py::routed/trace_routed`，实施与验收证据归 [P0026](../plan/p0026-routed-branch-scalar.md) | 同契约单 token routed 分支快路径；保留共享支路接入前的 FP32 部分和 | 同 `ref/moe.py` 行；新增生产组合入口不替代上游算术、真实权重或完整 MoE 验收 |
 | `ref/full_moe.py` | [MOE §6](MOE.md#6-单-token-完整-moe-参照)；复用两支路参照，独立验证合流与最终 BF16，实施与验收证据归 [P0031](../plan/p0031-full-moe-oracle.md) | 同契约单 token、单进程主干完整 MoE 生产实现 | 生产合流、真实 Gate/两类专家 checkpoint 与模型激活、加载器、Transformer block/完整模型、DSpark、batch、调度/多卡归约；合成组合不替代上游组件或端到端验收 |
 | `df_core` 完整 MoE | [MOE §7](MOE.md#7-完整-moe-生产-cpu-scalar)，直接上一级为 `ref/full_moe.py::moe/trace_moe`；合成文本/图像两支路、合流及最终 BF16、联合存储/失败与环境证据归 [P0032](../plan/p0032-full-moe-scalar.md) | 同契约单 token、单进程主干完整 MoE 快路径 | 同 `ref/full_moe.py` 行除生产合流外的边界；新增组合不替代上游算术、真实权重或端到端验收，不证明工作区复用优化或性能提升 |
+| `ref/mhc.py` | [MHC](MHC.md) 的单 token RMSNorm、mHC 基础运算与 Single-Pass 接线契约；证据归 [P0035](../plan/p0035-mhc-rmsnorm-oracle.md) | 同契约 mHC/RMSNorm 生产 scalar；测试侧受控子层核对初始及跨层系数传递 | C++ 生产实现、真实 checkpoint/模型激活、实际 attention/MoE 集成、完整 Transformer block/模型、通用张量 API；受控接线不替代真实子层，有限域 CPU 选择不证明官方异常传播 |
 | `tools/ckpt_inventory.py` | 本页 §2.1～§2.2 的 [ckpt] 事实；运行方法见 [BUILD §7](BUILD.md#7-测试清单) | 未来 `src/artifact` 读取器的张量清单 | 码点统计以外的数值语义、pack 格式与转换、读取性能、其他快照 |
 | `tools/ckpt_expert.py` | §2.1 路由专家行布局与既有 ACTQUANT/COMPUTE 契约；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 真实权重选定行的集成验证入口，不新增数值 oracle；读取由独立合成字节验收，计算对照既有 Python 参照组合 | 未选权重载荷、真实模型激活、完整线性层/专家 MLP、生产 artifact 读取器；人工输入的局部 parity 不证明模型质量 |
 | `tools/ckpt_linear.py` | §2.1 路由专家布局与 [COMPUTE §7](COMPUTE.md#7-单-token-专家线性层)；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 固定专家完整 w1 的集成验证入口，不新增数值 oracle；独立验收读取字节，全输出对照 Python 参照组合 | 未选矩阵、真实模型激活、完整专家 MLP、生产 artifact 读取器；人工输入 parity 不证明模型质量 |

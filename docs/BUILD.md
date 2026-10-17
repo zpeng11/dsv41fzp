@@ -91,6 +91,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `quant.expert` | `tests/quant/test_expert.py`：独立 SiLU 区间与三矩阵逐阶段期望、错误链反例及环境检查；契约见 [EXPERT](EXPERT.md) |
 | `core.router` | `tests/core/test_router.py`：投影、softplus/sqrt、选择及权重的独立阶段期望、定向错误链、输入和环境；契约见 [ROUTER](ROUTER.md) |
 | `core.router.expert` | `tests/core/test_router_expert.py`：合成路由编号/权重映射至既有专家普通与 trace 入口，不依赖 checkpoint |
+| `core.mhc` | `tests/core/test_mhc.py`：mHC/RMSNorm 独立逐阶段期望、输入与环境契约、数值边界及错误链；契约见 [MHC](MHC.md) |
+| `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
 | `core.moe` | `tests/core/test_moe.py`：routed 分支的独立聚合、实际路由/专家组合、输入与环境及错误链；契约见 [MOE](MOE.md) |
 | `core.full_moe` | `tests/core/test_full_moe.py`：完整 MoE 的实际两支路组合、独立合流与最终转换期望、并集预检、失败及环境；契约见 [MOE §6](MOE.md#6-单-token-完整-moe-参照) |
 | `core.full_moe.sensitivity` | `tests/core/full_moe_sensitivity.py`：临时参照源码变体的同例基线与完成调用后的数值检出，区分真实组合和支路输出注入 |
@@ -146,6 +148,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `tools.ckpt_linear` | `tests/tools/test_ckpt_linear.py`：合成完整 w1 的独立字节和全部读取区间、生产线性全输出与失败传播；不依赖真实 checkpoint |
 | `tools.ckpt_expert_mlp` | `tests/tools/test_ckpt_expert_mlp.py`：合成专家完整三矩阵读取、逐阶段生产组合和工具失败传播；不依赖真实 checkpoint |
 | `tools.ckpt_shared_expert` | `tests/tools/test_ckpt_shared_expert.py`：FP8 共享三矩阵的独立读取、块 scale 配对、逐阶段生产消费及故障检出；不依赖真实 checkpoint |
+
+mHC/RMSNorm 参照与受控接线可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_wiring.py`，或 configure 后执行 `ctest --test-dir <build> -R '^core\.mhc(\.wiring)?$' --verbose --output-on-failure --no-tests=error`。仅注册于正常 Debug/Release，不扩大 sanitizer scope；无需构建 C++、权重或网络，仅收集新增文件测试，导入旧测试工具不重跑旧套件。环境检查要求 ENV-A，非支持环境直接失败；运行与认证失败必须非零退出。[代码]
 
 计算参照与动态激活量化参照的全部必选验收也可单独运行；从源码目录外运行时使用脚本绝对路径。两者仅依赖标准库，不初始化 Torch/TileLang/CUDA，不依赖目标机、权重、设备 dump 或网络；错误结果、异常或 skip 使命令非零退出。验证方法与契约分别以 [COMPUTE](COMPUTE.md) 与 [ACTQUANT](ACTQUANT.md) 为唯一来源。[代码][实测]
 
