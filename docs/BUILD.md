@@ -56,9 +56,9 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
-| `df_core` | STATIC | 主干 router、routed 分支及完整 MoE scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
+| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE 及 mHC/RMSNorm scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 
-缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
+缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
 
 ## 5. 数值前提
 
@@ -93,6 +93,10 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.router.expert` | `tests/core/test_router_expert.py`：合成路由编号/权重映射至既有专家普通与 trace 入口，不依赖 checkpoint |
 | `core.mhc` | `tests/core/test_mhc.py`：mHC/RMSNorm 独立逐阶段期望、输入与环境契约、数值边界及错误链；契约见 [MHC](MHC.md) |
 | `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
+| `core.mhc.scalar.parity` / `core.mhc.scalar.nonlinear` | `tests/core/test_mhc_scalar.py`：五个生产普通/观测入口逐阶段对照 `ref/mhc.py` 与独立期望，认证与数值边界 |
+| `core.mhc.scalar.wiring` / `core.mhc.scalar.sensitivity` / `core.mhc.scalar.harness` | 同驱动检查实际 C++ 结果传递、受控子层与错误接线，以及执行器故障和响应精确形状 |
+| `core.mhc.scalar.contract` / `core.mhc.scalar.environment` | `df_mhc_contract`：容量、别名、完整存储变化、提交边界、观测无分配与 MXCSR 矩阵 |
+| `core.mhc.scalar.consumer` | `df_mhc_consumer`：仅公共头消费五个生产入口、成功无分配及分配正控 |
 | `core.moe` | `tests/core/test_moe.py`：routed 分支的独立聚合、实际路由/专家组合、输入与环境及错误链；契约见 [MOE](MOE.md) |
 | `core.full_moe` | `tests/core/test_full_moe.py`：完整 MoE 的实际两支路组合、独立合流与最终转换期望、并集预检、失败及环境；契约见 [MOE §6](MOE.md#6-单-token-完整-moe-参照) |
 | `core.full_moe.sensitivity` | `tests/core/full_moe_sensitivity.py`：临时参照源码变体的同例基线与完成调用后的数值检出，区分真实组合和支路输出注入 |
@@ -150,6 +154,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `tools.ckpt_shared_expert` | `tests/tools/test_ckpt_shared_expert.py`：FP8 共享三矩阵的独立读取、块 scale 配对、逐阶段生产消费及故障检出；不依赖真实 checkpoint |
 
 mHC/RMSNorm 参照与受控接线可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_wiring.py`，或 configure 后执行 `ctest --test-dir <build> -R '^core\.mhc(\.wiring)?$' --verbose --output-on-failure --no-tests=error`。仅注册于正常 Debug/Release，不扩大 sanitizer scope；无需构建 C++、权重或网络，仅收集新增文件测试，导入旧测试工具不重跑旧套件。环境检查要求 ENV-A，非支持环境直接失败；运行与认证失败必须非零退出。[代码]
+
+P0036 生产增量先构建 `cmake --build <build> --target df_mhc_exec df_mhc_consumer df_mhc_contract`，再运行 `ctest --test-dir <build> -R '^(core\.mhc\.scalar\.|core\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。适用 Debug/Release 与既有 `cpu-asan-core`；sanitizer 环境沿用 §3，不扩大 quant-only scope、不重跑上段参照套件。Python 驱动可单跑 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_scalar.py --exe <build>/tests/core/df_mhc_exec --suite all`，支持 `--suite parity|nonlinear|wiring|sensitivity|harness`（取一项）与 `--case <名称片段>`；错误、skip、无匹配、执行器或响应故障均非零退出。生产源码变体门禁单独运行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/mhc_scalar_sensitivity.py --build-dir <build> --report <new-report.json>`，要求该构建的编译数据库与生产静态库，在临时副本编译新域变体，只有完成求值后的数值差异计作检出，不进入每次 CTest。以上均不需要权重、GPU 或网络，契约只见 [MHC §6](MHC.md#6-生产-c-scalar)，覆盖与证据分别归 MODEL §4、P0036。[代码]
 
 计算参照与动态激活量化参照的全部必选验收也可单独运行；从源码目录外运行时使用脚本绝对路径。两者仅依赖标准库，不初始化 Torch/TileLang/CUDA，不依赖目标机、权重、设备 dump 或网络；错误结果、异常或 skip 使命令非零退出。验证方法与契约分别以 [COMPUTE](COMPUTE.md) 与 [ACTQUANT](ACTQUANT.md) 为唯一来源。[代码][实测]
 
