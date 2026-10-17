@@ -144,6 +144,16 @@ SharedExpertCounts check_shared_expert_counts(std::size_t input_count, std::size
                                              std::size_t w1_k, std::size_t w2_n,
                                              std::size_t w2_k, std::size_t w3_n,
                                              std::size_t w3_k, std::size_t out_count, bool traced);
+// Shared-expert parameter and content prechecks behind the union preflight of the
+// full MoE entry (P0032). Both delegate to the same validation used by shared_expert
+// itself, write no storage, and leave the old entry behavior unchanged.
+SharedExpertCounts validate_shared_expert_parameters(std::span<const std::uint16_t> input,
+                                                     SharedExpertMatrix w1, SharedExpertMatrix w2,
+                                                     SharedExpertMatrix w3,
+                                                     SharedExpertWorkspace work,
+                                                     std::span<std::uint16_t> out);
+void validate_shared_expert_contents(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
+                                     SharedExpertMatrix w2, SharedExpertMatrix w3);
 void trace_shared_expert(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
                          SharedExpertMatrix w2, SharedExpertMatrix w3, SharedExpertWorkspace work,
                          std::span<std::uint16_t> out, const SwigluTrace& trace);

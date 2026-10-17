@@ -29,6 +29,8 @@ PROFILES = {
         "df_quant": (["-std=c++20"] + STRICT, ["-mfma", "-fno-exceptions"]),
         "df_core": (["-std=c++20"] + STRICT, ["-mfma", "-fno-exceptions"]),
         "df_core_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
+        "df_full_moe_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
+        "df_full_moe_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
         "df_router_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
         "df_quant_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
         "df_linear_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
@@ -50,6 +52,8 @@ PROFILES = {
         "df_quant": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
         "df_core": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
         "df_core_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
+        "df_full_moe_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
+        "df_full_moe_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
         "df_router_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
     },
 }

@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0032 — 单 token 主干完整 MoE 生产 scalar](p0032-full-moe-scalar.md) | active | 决策、契约及实现/知识已人工审议通过；待提交后干净检出增量复现与范围审计补证 |
 
 ## 已验收入口
 

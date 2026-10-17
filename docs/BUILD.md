@@ -56,9 +56,9 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
-| `df_core` | STATIC | 主干 router 与 routed 分支 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
+| `df_core` | STATIC | 主干 router、routed 分支及完整 MoE scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 
-缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
+缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
 
 ## 5. 数值前提
 
@@ -100,6 +100,9 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.router.combination` | 生产路由实际编号/权重进入既有专家执行器，核对专家普通/观测结果及错接线数值反例；不聚合 |
 | `core.moe.consumer` | 复用公共消费者的 `--moe-only`：生产 routed 单次调用、无动态数值存储、跨组件预检与失败原子性 |
 | `core.moe.parity` / `core.moe.harness` | `tests/core/test_moe_scalar.py`：生产普通/私有观测对照 routed 参照，逐步部分和、尾部及协议/故障检出 |
+| `core.full_moe.scalar.parity` / `core.full_moe.scalar.contract` | `tests/core/test_full_moe_scalar.py`：生产完整 MoE 对照 P0031 参照，新增合流边界、联合预检、跨支路存储及失败提交保证 |
+| `core.full_moe.scalar.environment` / `core.full_moe.scalar.harness` | 同驱动检查普通/观测、成功/拒绝的完整 MXCSR 与协议/执行器故障传播 |
+| `core.full_moe.scalar.consumer` | `df_full_moe_consumer`：公共头独立调用、成功无分配及普通/对齐分配正控 |
 | `quant.compute` | `tests/quant/test_compute.py`：专家 FP8×packed FP4 单输出计算参照的独立逐阶段期望、输入契约、临时副本敏感性与失败传播 |
 | `quant.fp8_compute` | `tests/quant/test_fp8_compute.py`：FP8×FP8 单输出点积的独立阶段期望、二维 scale 选行及激活量化组合、输入/环境与定向错误检出；契约见 [COMPUTE §8](COMPUTE.md#8-fp8-块缩放单输出点积) |
 | `quant.fp8_dot.consumer` | 公共头独立调用生产 FP8 点积、两种输出、手算结果、只读重叠及成功路径无分配 |
@@ -184,6 +187,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/core/router_sensitivity.py
 Release 换 `cpu-release`。`test_router_parity.py --exe <df_core_exec> --suite parity|contract|harness` 可单跑；`--suite combination` 另须 `--expert-exe <df_quant_exec>`。P0024 的路由至专家接口组合复用既有专家执行器；P0026 的 routed 请求在 core 执行器中直接调用生产组合入口。敏感性脚本仅在临时源码副本编译变体，独立运行、不进入 CTest、不修改工作树或冻结数据。契约见 [ROUTER §6](ROUTER.md#6-生产-cpu-scalar)，证据归 P0024。[代码]
 
 生产 routed 分支复用 `df_core_exec` 与公共消费者，不重跑上游 oracle 套件。Debug/Release 及 `cpu-asan-core` 构建 `df_core_exec df_router_consumer` 后，用 `ctest --test-dir <build> -R '^core\.(moe\.(consumer|parity|harness)|compile_flags)$' --output-on-failure --no-tests=error` 运行新增测试；`cpu-asan` 的 quant-only 注册不变。`PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_moe_scalar.py --exe <build>/tests/core/df_core_exec --suite environment` 单独检查组合入口的 MXCSR 控制/状态模式；驱动仅收集自身新增测试，缺失执行器、异常或 skip 均失败。私有观测与存储保证见 [MOE §5](MOE.md#5-生产-cpu-scalar)，错误链与增量证据归 P0026。[代码]
+
+P0032 完整 MoE 生产入口构建 `df_full_moe_exec df_full_moe_consumer` 后，以 `ctest --test-dir <build> -R '^core\.(full_moe\.scalar\.(consumer|parity|contract|environment|harness)|compile_flags)$' --verbose --output-on-failure --no-tests=error` 执行增量验证；适用 Debug/Release 与既有 `cpu-asan-core`，后者使用 §3 的 sanitizer 环境，不扩大 quant-only scope。驱动可用 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_full_moe_scalar.py --exe <build>/tests/core/df_full_moe_exec --suite parity|contract|environment|harness` 单跑（取一项），只收集新增套件；缺执行器、错误及 skip 均失败。生产源码敏感性用 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/full_moe_scalar_sensitivity.py --build-dir <build> --json-out <new-report.json>` 单独运行，复用 Ninja 构建配置，在临时目录编译变体，不修改正式源码、不进入每次 CTest；只把完成调用后的正式 BF16 差异计为检出。契约见 [MOE §7](MOE.md#7-完整-moe-生产-cpu-scalar)，覆盖归 MODEL §4，证据归 P0032。[代码]
 
 生产量化套件由上述三种 CPU preset 的 CTest 运行，也可单独调用驱动；各脚本的 `--suite` 见测试清单。临时生产变体敏感性单独运行，不进入每次 CTest，证据见对应 P。以下命令不需要权重或 GPU；源码目录外运行时将脚本与执行器路径换成绝对路径。[代码]
 
