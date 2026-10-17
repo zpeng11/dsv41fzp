@@ -1,7 +1,7 @@
 ---
 id: P0036
 title: 建立单 token mHC 与 RMSNorm 的同契约 C++ 生产 scalar
-status: active
+status: completed
 created: 2026-10-17
 updated: 2026-10-18
 knowledge: updated
@@ -24,8 +24,8 @@ followups: []
 - [x] **生产存储、失败与环境**：按审议后的生产契约验证完整预检与快照、晚位置非法参数、长度/地址范围、合法及非法别名、输入不变、工作区与正式输出/观测的提交边界；成功与失败均核对存储变化而非仅捕获异常。验证公共消费及约定的分配/资源行为，并在 ENV-A 的约定舍入、FTZ/DAZ 与状态位初值下核对普通/观测的成功和失败路径，不混同 Python 与 C++ 的环境保证。
 - [x] **最小受控 Single-Pass 接线**：仅在测试侧用实际 C++ 基础入口复排 MHC §4 编排，以可区分残差、两组参数和受控子层覆盖初始及跨层系数传递。受控子层检查实际 pre/RMSNorm 输出，返回结果由实际 post 消费；对照独立期望核对残差快照、上游 pre 系数与混合方向，不新增公开 block API，不接真实 attention/MoE。
 - [x] **错误检出与验证入口**：针对新增生产实现，至少证明错误归约轴或投影落点、comb 转置、Sinkhorn 顺序/epsilon 错误、额外非线性舍入、提前 BF16 舍入、错用当前 pre 及遗漏/重复残差可被检出。每类有同例正确基线与完成计算后的阶段或输出差异，区分基础运算与接线反例；参数拒绝、异常或执行器故障不计作数值检出，验证入口自身故障须非零退出。
-- [ ] **增量复现与治理**：仅运行本项新增套件、公共消费者及实际修改影响的定向回归；已提交干净检出、源码目录外完成 Debug/Release 与既有 core ASan+UBSan 范围内的适用增量验证，无 skip、告警或非预期报告。继承旧组件已通过证据，不复跑旧全量、码点穷举、旧非线性全域证明、旧源码变体门禁或 P0034 真实权重验收，不扩大 sanitizer scope、不设性能门槛；有效 `Oracle:`、严格范围审计、差异格式与修改页引用检查通过。
-- [ ] **知识与人工收尾**：用户人工审议实现、增量证据及知识处置通过；依 D0011 将生产契约、实际覆盖与可运行入口分别归档 MHC、MODEL、BUILD，回填 knowledge/followups 并同步 STATUS。不以范围确认、起草、提交或合并替代契约审议与实现验收。
+- [x] **增量复现与治理**：仅运行本项新增套件、公共消费者及实际修改影响的定向回归；已提交干净检出、源码目录外完成 Debug/Release 与既有 core ASan+UBSan 范围内的适用增量验证，无 skip、告警或非预期报告。继承旧组件已通过证据，不复跑旧全量、码点穷举、旧非线性全域证明、旧源码变体门禁或 P0034 真实权重验收，不扩大 sanitizer scope、不设性能门槛；有效 `Oracle:`、严格范围审计、差异格式与修改页引用检查通过。
+- [x] **知识与人工收尾**：用户人工审议实现、增量证据及知识处置通过；依 D0011 将生产契约、实际覆盖与可运行入口分别归档 MHC、MODEL、BUILD，回填 knowledge/followups 并同步 STATUS。不以范围确认、起草、提交或合并替代契约审议与实现验收。
 
 ## 记录
 
@@ -38,11 +38,10 @@ followups: []
 
 ### 最终证据
 
-- 候选实现：分支 `p0036-mhc-rmsnorm-scalar`，基线 `5b9e965`，VERSION 0.1.33、dirty=true；ENV-A。五个公共入口及私有同核心观测已实现，普通/观测对照 `ref/mhc.py` 与独立期望，受控接线实际消费生产结果。执行器与 Python 新套件为 parity 5、nonlinear 10、wiring 2、sensitivity 7、harness 6，共 30/30；公共消费、存储与环境另由 C++ 套件覆盖。源码目录外构建在 `/tmp/p0036-validation-luij2ylv/{debug,release,asan-core}`，三配置完整增量 CTest 各 9/9（含编译选项检查），构建无告警、无 skip 或 sanitizer 报告。
-- 独立实现、数学及测试审阅的阻塞项已关闭；响应精确基数、实际别名/外置输入全存储快照、完整正式 span 与工作区尾部、执行器配置来源均补负控或定向核对。最后仅修改存储测试后，三配置 contract/environment 各 2/2 复验通过，其余文件指纹不变；最终存储日志为各配置的 `storage-*-final.log`。环境为四种舍入 × 四种 FTZ/DAZ × 两种 sticky 初值，覆盖普通/观测成功、参数拒绝、运行非有限和认证耗尽；未单独触发内部定宽容量 `overflow_error`，不宣称穷举别名或所有输入的环境笛卡尔积。
-- 新域源码变体门禁使用最终 Release 编译数据库、实际编译器和各 TU 独立选项，7/7 在完成求值后产生阶段差异，正确基线先通过；错误统计轴、投影顺序、comb 转置、Sinkhorn 顺序/epsilon、额外 rsqrt 舍入、提前 BF16 均被检出。测试侧错误接线单列，不以参数拒绝或执行故障充数。最终报告与源码指纹见 `scratch/p0036-mhc-rmsnorm-scalar/source-mutations-final.json`。
-- 认证证明经独立审阅并归档 MHC §6.4；不宣称不可达 rsqrt 中点的端到端 tie 覆盖，不把已舍入端点当作实数外向区间。源码、参照、冻结工件及 VERSION 保护指纹核对通过，既有生产数值文件未改；仅构建与编译选项检查作定向接入。修改页本地引用、差异格式及严格工作树检查通过；`--audit --range 5b9e965..HEAD --strict` 为 E=0 W=0 I=0，本轮未提交，范围为空，不能充作候选提交的 trailer/范围验收。
-- 候选日志、环境身份与代码指纹统一存于 `scratch/p0036-mhc-rmsnorm-scalar/`。已提交干净检出复现、有效 `Oracle:` 提交及最终人工验收尚未完成，相关验收项保持未勾；本轮工作树验证不替代它们。
+- ENV-A；实现提交 `a842e99cced4c0f67e76f65036f805d01ff3328f`，VERSION 0.1.33。以 `git clone --no-local --single-branch --branch p0036-mhc-rmsnorm-scalar` 独立检出至 `/tmp/p0036-clean-cg_onbnn/repo`，起止 dirty=false，候选代码指纹及 275 项既有保护文件一致。从源码目录外配置同级 `debug/release/asan-core`，构建三个新增执行器/消费者；以 `ctest --test-dir <build> -R '^(core\.mhc\.scalar\.|core\.compile_flags$)' --verbose --output-on-failure --no-tests=error` 运行三配置，各 9/9 CTest、30/30 Python 用例，公共消费、存储及环境 C++ 套件通过，无 skip、告警或 sanitizer 报告。身份、命令日志、指纹和最终汇总在 `scratch/p0036-mhc-rmsnorm-scalar/closure/`。
+- 五个普通/观测入口逐阶段对照 `ref/mhc.py` 与独立期望，受控接线消费实际生产结果。独立实现、数学和测试审阅问题已关闭，响应准确基数、实际别名及外置输入全存储快照、正式完整 span/工作区尾部、执行器配置来源均补证。四种舍入 × 四种 FTZ/DAZ × 两种 sticky 初值覆盖普通/观测成功、参数拒绝、运行非有限及认证耗尽；不宣称穷举别名、所有输入的环境笛卡尔积或内部定宽 `overflow_error` 的运行触发。
+- 干净 Release 检出的 `mhc_scalar_sensitivity.py --build-dir <release> --report <report>` 使用实际编译器与各 TU 编译选项，正确基线先通过，7/7 新域源码变体在完成求值后产生阶段差异：统计轴、投影顺序、comb 转置、Sinkhorn 顺序/epsilon、额外 rsqrt 舍入、提前 BF16。测试侧错误接线另列，不以异常或执行故障计数；报告归 `closure/release/source-mutations.json`。认证依据唯一归 MHC §6.4，不宣称不可达 rsqrt tie 覆盖或将已舍入端点当作实数区间。
+- 干净检出 `check_repo.py --repo <checkout> --audit --range 5b9e965..a842e99 --strict` 为 E=0 W=0 I=0，提交携带有效 `Oracle: tests/core/test_mhc_scalar.py`。修改页本地引用、差异格式与保护指纹通过；未改旧 oracle、生产数值文件、冻结工件或 VERSION，未跑旧全量、旧真实权重或性能验收。用户已人工审议同意本轮实现与知识处置并授权提交合入，提交后干净检出补证成立，据此同步结项。
 
 ### 评审处置
 
@@ -55,10 +54,11 @@ followups: []
 
 ### 提交
 
-- 尚未提交；实现提交须携带 `Oracle: tests/core/test_mhc_scalar.py`，提交后按本项约定补干净检出与严格范围审计。
+- `a842e99`：mHC/RMSNorm 生产 scalar、同核心观测、整数认证、增量验证与单一来源归档；携带 `Oracle: tests/core/test_mhc_scalar.py`。
+- 本次结项提交归档人工验收与已提交干净检出最终证据，同步 STATUS；版本递增由 `Merge P0036` 合并提交记录。
 
 ## 收尾
 
-- 验收或停止依据：实现与候选增量证据已交付，保持 active；最终人工验收及已提交干净检出补证待完成，不以工作树测试代替结项。
-- 知识处置：updated；[MHC §6](../docs/MHC.md#6-生产-c-scalar) 归档生产契约及认证依据，[MODEL §4](../docs/MODEL.md#4-精确性链条)、[BUILD §7](../docs/BUILD.md#7-测试清单) 分别登记实现覆盖与可运行入口，[D0028](decisions/d0028-mhc-rmsnorm-scalar.md) 只留取舍；最终知识处置保留人工审议。
-- 剩余义务：待收尾时确认；范围外方向不自动登记为移交义务。
+- 验收或停止依据：九项验收成立；用户人工审议同意实现及知识处置，独立审阅问题关闭，已提交干净检出三配置增量复现与严格范围审计通过。覆盖边界以 MODEL §4 为准，不以提交或合并代替验收。
+- 知识处置：updated；[MHC §6](../docs/MHC.md#6-生产-c-scalar) 归档生产契约及认证依据，[MODEL §4](../docs/MODEL.md#4-精确性链条)、[BUILD §7](../docs/BUILD.md#7-测试清单) 分别登记覆盖与运行入口，[D0028](decisions/d0028-mhc-rmsnorm-scalar.md) 只留取舍；依 D0011 单一来源，经用户审议。
+- 剩余义务：无本项阻塞或移交义务，followups 为空；真实权重、实际 attention/MoE 与完整层集成另立 P，P0005、CI 与 bench 工作流不由本项承接。
