@@ -144,6 +144,7 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `tools.ckpt_expert` | `tests/tools/test_ckpt_expert.py`：合成 safetensors 的独立行字节与读取区间期望、权重/scale 配对、错误拒绝、生产组合 parity 和故障传播；通过 `df_quant_exec` 消费原始编码，不依赖真实 checkpoint |
 | `tools.ckpt_linear` | `tests/tools/test_ckpt_linear.py`：合成完整 w1 的独立字节和全部读取区间、生产线性全输出与失败传播；不依赖真实 checkpoint |
 | `tools.ckpt_expert_mlp` | `tests/tools/test_ckpt_expert_mlp.py`：合成专家完整三矩阵读取、逐阶段生产组合和工具失败传播；不依赖真实 checkpoint |
+| `tools.ckpt_shared_expert` | `tests/tools/test_ckpt_shared_expert.py`：FP8 共享三矩阵的独立读取、块 scale 配对、逐阶段生产消费及故障检出；不依赖真实 checkpoint |
 
 计算参照与动态激活量化参照的全部必选验收也可单独运行；从源码目录外运行时使用脚本绝对路径。两者仅依赖标准库，不初始化 Torch/TileLang/CUDA，不依赖目标机、权重、设备 dump 或网络；错误结果、异常或 skip 使命令非零退出。验证方法与契约分别以 [COMPUTE](COMPUTE.md) 与 [ACTQUANT](ACTQUANT.md) 为唯一来源。[代码][实测]
 
@@ -242,7 +243,14 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/quant/expert_sensitivity.py
 
 离线工具可重复传入 `--exe`，同一次载荷读取与 oracle 阶段结果供多个执行器分别验证，报告逐执行器记录身份与比较，不建立持久期望缓存。完整专家驱动的 `--suite` 为 `parity`、`contract` 或 `harness`；敏感性在临时副本中变更组合接线，不改工作树。契约见 [EXPERT §6](EXPERT.md#6-生产完整专家)，覆盖边界见 [MODEL §4](MODEL.md#4-精确性链条)，验收证据见 [P0022](../plan/p0022-expert-scalar.md)。[代码]
 
-`tools.ckpt_expert`、`tools.ckpt_linear` 与 `tools.ckpt_expert_mlp` 只在 CPU Debug/Release 注册，使用临时合成文件与当前构建的执行器；不扩大 quant 专用 sanitizer 范围。源码目录外运行上述入口时，脚本、快照、执行器和报告目标均使用绝对路径。[代码]
+**共享专家三矩阵验证**使用 `tools/ckpt_shared_expert.py`，固定 `layers.0.ffn.shared_experts` 完整 w1/w3/w2，按 [EXPERT §7](EXPERT.md#7-单-token-fp8-共享专家) 的 FP8 布局读取，不沿用 FP4 行 scale 假设。每个 `mixed`/`group_ramp` 输入仅计算一次 `ref/shared_expert.py` trace，供普通/观测及重复 `--exe` 比较复用；报告含全部读取区间、完整载荷及各阶段指纹，身份、报告保护和退出码沿用上述约束。覆盖见 MODEL §4，证据归 [P0033](../plan/p0033-checkpoint-shared-expert.md)。[代码]
+
+```bash
+python3 tools/ckpt_shared_expert.py <snapshot> --exe build/cpu-debug/tests/quant/df_quant_exec --exe build/cpu-release/tests/quant/df_quant_exec --json build/ckpt-shared-expert.json
+ctest --test-dir <build> -R '^tools\.ckpt_shared_expert$' --verbose --output-on-failure --no-tests=error
+```
+
+`tools.ckpt_expert`、`tools.ckpt_linear`、`tools.ckpt_expert_mlp` 与 `tools.ckpt_shared_expert` 只在 CPU Debug/Release 注册，使用临时合成文件与当前构建的执行器；不扩大 quant 专用 sanitizer 范围。源码目录外运行上述入口时，脚本、快照、执行器和报告目标均使用绝对路径。[代码]
 
 `quant.compute`、`quant.fp8_compute`、`quant.act_quant`、`quant.expert` 与 `quant.shared_expert{,.sensitivity}` 注册在 quant 专用 scope 返回之后，只进入全量 CPU Debug/Release，不扩大 sanitizer 范围。生产 `quant.swiglu.*` 位于 quant 子树，进入三种 CPU preset；全域 gate 穷举仅在 parity 的默认 MXCSR 子步骤执行一次。`quant.act_quant` 的浮点环境探针用标准库 `ctypes` 调用 glibc `fegetenv`/`fesetenv`，按 Linux x86_64 的 `fenv_t` 布局设置并核对 MXCSR；该主机探针不宣称支持其他平台，不 skip 或要求临时编译辅助库。[代码]
 
