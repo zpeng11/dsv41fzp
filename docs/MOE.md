@@ -1,6 +1,6 @@
 # MOE.md — 单 token routed 分支 CPU 契约
 
-本页 §1～§5 定义单 token routed 分支的参照与生产契约，§6 定义完整 MoE 参照的组合契约。上游接口与数值分别只见 [ROUTER](ROUTER.md)、[EXPERT](EXPERT.md)，模型依据与验证链边界只见 [MODEL §3.5/§4](MODEL.md#35-路由srccore)。routed 选择理由见 [D0020](../plan/decisions/d0020-routed-branch-reference.md)，参照与生产实施证据分别归 [P0025](../plan/p0025-routed-branch-oracle.md)、[P0026](../plan/p0026-routed-branch-scalar.md)；决策与验收状态以相应 D/P 为准。
+本页 §1～§5 定义单 token routed 分支的参照与生产契约，§6 定义完整 MoE 参照的组合契约，§7 定义其生产接口与存储保证。上游接口与数值分别只见 [ROUTER](ROUTER.md)、[EXPERT](EXPERT.md)，模型依据与验证链边界只见 [MODEL §3.5/§4](MODEL.md#35-路由srccore)。routed 选择理由见 [D0020](../plan/decisions/d0020-routed-branch-reference.md)，参照与生产实施证据分别归 [P0025](../plan/p0025-routed-branch-oracle.md)、[P0026](../plan/p0026-routed-branch-scalar.md)；决策与验收状态以相应 D/P 为准。
 
 **来源标记**：**[官方]** 只读镜像 `model.py:841–851,889–904`；**[D]** D0020 记录的 CPU 选择；**[实现]** `ref/moe.py` 与 §5 列出的生产文件。下述数字为编码、接口或算法约束，不是性能测量；环境限 [BUILD §1](BUILD.md#1-支持环境) ENV-A。
 
@@ -102,3 +102,14 @@ return output_bf16
 `trace_moe` 与普通入口共用核心，返回不可变 `MoETrace`：`routed` 为既有 `RoutedTrace`，`shared` 为既有 `SharedExpertTrace`，`merged_bits` 为合流后 D 长 FP32 位 tuple，`output_bf16` 为正式结果；两支路原有输出字段分别保留合流前的 FP32 部分和与 BF16 共享输出。不重复复制上游字段，也不增加矩阵内部轨迹。[合流契约]
 
 完整组合验证实际支路接线；新增加法和最终转换用独立精确算术与格点判定期望，不调用被测合流或转换 helper 自证。特殊值在私有合流节点的注入证据与真实专家组合证据分开，不以注入代替完整组合。验收过程归 P0031，实际覆盖与复现入口交付后分别归 MODEL §4、BUILD §7。[合流契约]
+
+## 7. 完整 MoE 生产 CPU scalar
+
+本节接口与存储选择见 [D0024](../plan/decisions/d0024-full-moe-scalar.md)，审议及实施证据见 [P0032](../plan/p0032-full-moe-scalar.md)；数值语义继承 §6.1 的形状域、§6.2～§6.3 的合流和特殊值规则。**[生产合流]** 指 `include/df/core/full_moe.h`、`src/core/full_moe.cpp` 的组合契约；环境限 BUILD 的 ENV-A，不推定设备逐位等价或性能。
+
+- **接口与工作区**：`df::core::full_moe(input, gate, bias, experts, shared_w1, shared_w2, shared_w3, work, out, image_token, bias_vl)` 接收既有 `RoutedExpert` 表和 `SharedExpertMatrix` 视图。`FullMoEWorkspace` 含独立的 `RoutedWorkspace`、`SharedExpertWorkspace`，以及各至少 D 个元素的 `routed_bits`（FP32 位）、`shared_output`（BF16 位）、`merged_bits`（FP32 位）；`out` 至少 D 个 BF16 元素，仅写有效前缀。两支路使用同一只读输入，不复用其工作区存储。[生产合流]
+- **联合预检**：全部元数据、容量、计数及地址范围检查先于数值载荷读取，所有提供的数值参数在任一支路求值前检查，包括两种 bias、未选 routed 专家及共享三矩阵。必要私有预检复用原组件，允许公开求值入口再次校验。描述符按值快照，载荷与专家描述符表在调用期间必须保持稳定，不保证并发修改一致性、不复制整套权重。[生产合流]
+- **存储分离**：两支路与合流的有效工作区写前缀两两分离，并与全部只读材料（含专家描述符表）和完整正式输出/观测 span 分离。正式结果有效写前缀与全部只读材料分离；正式输出与各观测 span 的完整范围互不重叠。只读材料允许共享，精确相邻允许；工作区非有效尾部不写，不作为工作区写范围。[生产合流]
+- **失败与提交**：参数拒绝抛 `std::invalid_argument`，所有调用方存储不变。上游运行中拒绝或认证失败按原异常传播，仅有效工作区可变；只读材料、完整正式输出及观测保持不变。两支路成功后使用既有整数加法与 BF16 转换，完成全部求值才提交最终结果及观测，成功也不写其尾部。[生产合流]
+- **观测与环境**：普通与私有 `trace_full_moe` 共用核心；`FullMoETrace` 的 `routed_bits`、`shared_bf16`、`merged_bits` 各至少 D 个元素，与正式输出共同保留新增组合边界，不复制上游内部阶段。观测描述符只读并按值快照；结果缓冲受同一联合预检与提交约束。成功数值路径无动态分配，普通/观测在成功及拒绝下保持完整 MXCSR 不变；不把生产保证套用于 §6 的 Python 参照。[生产合流]
+- **验证路由**：完整生产调用直接对照 `ref/full_moe.py` 的对应支路输出、合流结果与最终 BF16；上游组件证据继承，新边界定向补证与真实组合分开。实际覆盖只见 MODEL §4，可运行入口只见 BUILD §7，验收过程归 P0032。[生产合流]

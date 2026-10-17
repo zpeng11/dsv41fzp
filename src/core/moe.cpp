@@ -295,6 +295,23 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
 
 namespace detail {
 
+RoutedCounts validate_routed_parameters(std::span<const std::uint16_t> input, GateMatrix gate,
+                                        std::span<const std::uint32_t> bias,
+                                        std::span<const RoutedExpert> experts,
+                                        RoutedWorkspace work, std::span<std::uint32_t> out,
+                                        const std::optional<std::span<const std::uint32_t>>& bias_vl) {
+  const Validation sizes =
+      validate_metadata(input, gate, bias, experts, work, out, nullptr, {}, bias_vl);
+  return RoutedCounts{sizes.d, sizes.h, sizes.input_groups, sizes.hidden_groups};
+}
+
+void validate_routed_contents(std::span<const std::uint16_t> input, GateMatrix gate,
+                              std::span<const std::uint32_t> bias,
+                              std::span<const RoutedExpert> experts,
+                              const std::optional<std::span<const std::uint32_t>>& bias_vl) {
+  validate_contents(input, gate, bias, experts, bias_vl);
+}
+
 void accumulate_expert_output(std::span<const std::uint16_t> expert_output,
                               std::span<std::uint32_t> accumulator,
                               std::span<std::uint32_t> partial_sum) {

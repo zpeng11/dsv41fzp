@@ -185,6 +185,22 @@ SharedExpertCounts check_shared_expert_counts(std::size_t input_count, std::size
   return counts;
 }
 
+SharedExpertCounts validate_shared_expert_parameters(std::span<const std::uint16_t> input,
+                                                     SharedExpertMatrix w1, SharedExpertMatrix w2,
+                                                     SharedExpertMatrix w3,
+                                                     SharedExpertWorkspace work,
+                                                     std::span<std::uint16_t> out) {
+  const SharedExpertCounts counts = check_shared_expert_counts(
+      input.size(), w1.n, w1.k, w2.n, w2.k, w3.n, w3.k, out.size(), false);
+  check_capacity(input, w1, w2, w3, work, out, nullptr, counts);
+  return counts;
+}
+
+void validate_shared_expert_contents(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
+                                     SharedExpertMatrix w2, SharedExpertMatrix w3) {
+  check_contents(input, w1, w2, w3);
+}
+
 void trace_shared_expert(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
                          SharedExpertMatrix w2, SharedExpertMatrix w3, SharedExpertWorkspace work,
                          std::span<std::uint16_t> out, const SwigluTrace& trace) {
