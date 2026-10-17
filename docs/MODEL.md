@@ -264,6 +264,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | `tools/ckpt_linear.py` | §2.1 路由专家布局与 [COMPUTE §7](COMPUTE.md#7-单-token-专家线性层)；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 固定专家完整 w1 的集成验证入口，不新增数值 oracle；独立验收读取字节，全输出对照 Python 参照组合 | 未选矩阵、真实模型激活、完整专家 MLP、生产 artifact 读取器；人工输入 parity 不证明模型质量 |
 | `tools/ckpt_expert_mlp.py` | §2.1 路由专家布局与 [EXPERT §6](EXPERT.md#6-生产完整专家)；读取和运行约束见 [BUILD §7](BUILD.md#7-测试清单) | 固定专家完整 w1/w3/w2 的集成验证入口；读取由独立合成字节核对，生产完整调用逐阶段对照既有专家 oracle | 其他专家载荷、真实模型激活、MoE 聚合、生产 artifact 读取器和模型质量；不新增数值 oracle |
 | `tools/ckpt_shared_expert.py` | §2.1 共享专家布局与 [EXPERT §7](EXPERT.md#7-单-token-fp8-共享专家)；运行见 [BUILD §7](BUILD.md#7-测试清单)，证据归 [P0033](../plan/p0033-checkpoint-shared-expert.md) | 固定 `layers.0.ffn.shared_experts` 完整 w1/w3/w2 的集成验证入口；独立核对读取字节与块 scale 配对，普通/观测生产调用逐阶段对照既有共享专家参照 | 其他层载荷、gate/路由与完整 MoE checkpoint、真实模型激活、生产加载器与模型质量；不新增数值 oracle |
+| `tools/ckpt_full_moe.py` 与测试专用 `df_full_moe_ckpt_exec` | §2.1 路由专家与共享专家布局、[ROUTER](ROUTER.md)、[EXPERT §6/§7](EXPERT.md#6-生产完整专家)、[MOE §6～§7](MOE.md#6-单-token-完整-moe-参照)；运行见 [BUILD §7](BUILD.md#7-测试清单)，证据归 [P0034](../plan/p0034-checkpoint-full-moe.md) | 固定 `layers.0.ffn` 真实 Gate、完整真实专家表（只读映射，测试专用执行器）与实际所选专家三矩阵接入生产 `full_moe` 的集成入口；独立核对全部 N 绑定与载荷指纹、直接对照完整 N 的 `ref/full_moe`，普通/观测逐边界比较 | 其他层载荷、未选专家的数值等价、真实模型激活、生产加载器/artifact、Transformer block/完整模型、batch、调度/多卡、官方 GPU 等价与模型质量；不新增数值 oracle |
 
 全部条目均不覆盖 SIMD/CUDA、官方 GPU 逐位等价、checkpoint 转换、K-E1 质量偏差与端到端一致；验证环境限 [BUILD §1](BUILD.md#1-支持环境) 的 ENV-A。
 

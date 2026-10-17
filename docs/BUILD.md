@@ -103,6 +103,7 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.full_moe.scalar.parity` / `core.full_moe.scalar.contract` | `tests/core/test_full_moe_scalar.py`：生产完整 MoE 对照 P0031 参照，新增合流边界、联合预检、跨支路存储及失败提交保证 |
 | `core.full_moe.scalar.environment` / `core.full_moe.scalar.harness` | 同驱动检查普通/观测、成功/拒绝的完整 MXCSR 与协议/执行器故障传播 |
 | `core.full_moe.scalar.consumer` | `df_full_moe_consumer`：公共头独立调用、成功无分配及普通/对齐分配正控 |
+| `core.full_moe.ckpt` / `tools.ckpt_full_moe` | `tests/tools/test_ckpt_full_moe.py`：固定层完整 MoE 的真实 checkpoint 集成入口，测试专用只读文件映射执行器绑定完整 N 专家表，普通/观测逐边界对照完整 N 的 `ref/full_moe` 参照及独立读取与接线负控；合成运行不依赖真实权重 |
 | `quant.compute` | `tests/quant/test_compute.py`：专家 FP8×packed FP4 单输出计算参照的独立逐阶段期望、输入契约、临时副本敏感性与失败传播 |
 | `quant.fp8_compute` | `tests/quant/test_fp8_compute.py`：FP8×FP8 单输出点积的独立阶段期望、二维 scale 选行及激活量化组合、输入/环境与定向错误检出；契约见 [COMPUTE §8](COMPUTE.md#8-fp8-块缩放单输出点积) |
 | `quant.fp8_dot.consumer` | 公共头独立调用生产 FP8 点积、两种输出、手算结果、只读重叠及成功路径无分配 |
@@ -249,6 +250,17 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/quant/expert_sensitivity.py
 python3 tools/ckpt_shared_expert.py <snapshot> --exe build/cpu-debug/tests/quant/df_quant_exec --exe build/cpu-release/tests/quant/df_quant_exec --json build/ckpt-shared-expert.json
 ctest --test-dir <build> -R '^tools\.ckpt_shared_expert$' --verbose --output-on-failure --no-tests=error
 ```
+
+**固定层完整 MoE 真实组合**使用 `tools/ckpt_full_moe.py` 与测试专用 `df_full_moe_ckpt_exec`，读取 `layers.0.ffn` 的 `gate.weight`/`gate.bias`、完整 routed 专家表及共享专家三矩阵。执行器只读映射真实载荷，保留生产全表预检；参照直接调用 `ref/full_moe.py` trace，须整体物化全部专家，不能按实际所选专家估算内存。每个人工输入计算一次参照，供普通/观测及重复 `--exe` 比较；只有所选 routed 专家参与数值求值。报告分别记录整文件映射、张量绑定、参照侧与数值侧唯一载荷、累计读取字节，并保留读取区间和指纹。报告保护、退出码及源码外绝对路径调用沿用上述约束。覆盖见 [MODEL §4](MODEL.md#4-精确性链条)，证据归 [P0034](../plan/p0034-checkpoint-full-moe.md)。[代码]
+
+```bash
+python3 tools/ckpt_full_moe.py <snapshot> --exe build/cpu-debug/tests/core/df_full_moe_ckpt_exec --exe build/cpu-release/tests/core/df_full_moe_ckpt_exec --json build/ckpt-full-moe.json
+ctest --test-dir <build> -R '^tools\.ckpt_full_moe$' --verbose --output-on-failure --no-tests=error
+```
+
+**运行成本与复跑策略**：本入口是昂贵离线验收，不计入日常增量，也不得作为引擎性能结论。合成套件（Debug/Release 的 `tools.ckpt_full_moe` 与 core sanitizer 的 `core.full_moe.ckpt`）可随时复跑；真实快照组合只在合成与静态审阅稳定后按需完整运行一次，无根据不得重跑。未触及权重解释、路由、MoE 计算路径及 `ref/` 参照的变更，按工具、执行器与 `ref/` 文件指纹继承既有真实证据；改变任一相关路径时必须定向重验，不能一律跳过。ENV-A 实测：双配置正式 CLI 单次墙钟 8,002 s（约 133 min，取自 [P0034](../plan/p0034-checkpoint-full-moe.md) 的 `end.json`，无阶段计时），运行期进程观察内存约 115 GiB（非精确峰值，同一观察方法）。[实测]
+
+`core.full_moe.ckpt` 在既有 core ASan+UBSan scope 注册，`tools.ckpt_full_moe` 只在 CPU Debug/Release 注册使用当前构建的执行器；均不扩大 quant 专用 sanitizer 范围。[代码]
 
 `tools.ckpt_expert`、`tools.ckpt_linear`、`tools.ckpt_expert_mlp` 与 `tools.ckpt_shared_expert` 只在 CPU Debug/Release 注册，使用临时合成文件与当前构建的执行器；不扩大 quant 专用 sanitizer 范围。源码目录外运行上述入口时，脚本、快照、执行器和报告目标均使用绝对路径。[代码]
 

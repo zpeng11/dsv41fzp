@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
@@ -41,6 +41,7 @@
 | `df_quant` 完整 FP4 专家 | [EXPERT §6](../docs/EXPERT.md#6-生产完整专家) | [P0022](p0022-expert-scalar.md) |
 | `tools/ckpt_expert_mlp.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定专家完整三矩阵边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作约束 | [P0022](p0022-expert-scalar.md) |
 | `tools/ckpt_shared_expert.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定共享专家完整三矩阵边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作约束 | [P0033](p0033-checkpoint-shared-expert.md) |
+| `tools/ckpt_full_moe.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定层完整 MoE 真实 checkpoint 边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作与运行成本约束 | [P0034](p0034-checkpoint-full-moe.md) |
 
 复现命令与 CTest 入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。尚未立项：动态 KV 量化、同契约计算快路径、K-E1/K-E2 参照、SIMD/CUDA 与官方 GPU parity。
 
