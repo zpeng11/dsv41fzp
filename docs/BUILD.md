@@ -93,6 +93,7 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.router.expert` | `tests/core/test_router_expert.py`：合成路由编号/权重映射至既有专家普通与 trace 入口，不依赖 checkpoint |
 | `core.mhc` | `tests/core/test_mhc.py`：mHC/RMSNorm 独立逐阶段期望、输入与环境契约、数值边界及错误链；契约见 [MHC](MHC.md) |
 | `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
+| `core.ffn` | `tests/core/test_ffn.py`：实际 mHC/RMSNorm/完整 MoE 子层组合、独立边界期望、测试侧错误接线、联合快照/拒绝、运行边界注入与环境；契约见 [FFN](FFN.md) |
 | `core.mhc.scalar.parity` / `core.mhc.scalar.nonlinear` | `tests/core/test_mhc_scalar.py`：五个生产普通/观测入口逐阶段对照 `ref/mhc.py` 与独立期望，认证与数值边界 |
 | `core.mhc.scalar.wiring` / `core.mhc.scalar.sensitivity` / `core.mhc.scalar.harness` | 同驱动检查实际 C++ 结果传递、受控子层与错误接线，以及执行器故障和响应精确形状 |
 | `core.mhc.scalar.contract` / `core.mhc.scalar.environment` | `df_mhc_contract`：容量、别名、完整存储变化、提交边界、观测无分配与 MXCSR 矩阵 |
@@ -154,6 +155,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `tools.ckpt_shared_expert` | `tests/tools/test_ckpt_shared_expert.py`：FP8 共享三矩阵的独立读取、块 scale 配对、逐阶段生产消费及故障检出；不依赖真实 checkpoint |
 
 mHC/RMSNorm 参照与受控接线可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_wiring.py`，或 configure 后执行 `ctest --test-dir <build> -R '^core\.mhc(\.wiring)?$' --verbose --output-on-failure --no-tests=error`。仅注册于正常 Debug/Release，不扩大 sanitizer scope；无需构建 C++、权重或网络，仅收集新增文件测试，导入旧测试工具不重跑旧套件。环境检查要求 ENV-A，非支持环境直接失败；运行与认证失败必须非零退出。[代码]
+
+FFN 子层参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_ffn.py`，或 configure 后用 `ctest --test-dir <build> -R '^core\.ffn$' --verbose --output-on-failure --no-tests=error`。仅注册正常 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite all|combination|contract`（取一项）与重复 `--case <名称片段>`；只收集本文件新增测试，导入既有期望工具不执行旧套件，错误、skip、无匹配均非零退出。环境检查限 ENV-A，边界注入与真实组件组合证据分开；覆盖与验收分别见 MODEL §4、P0037。[代码]
 
 P0036 生产增量先构建 `cmake --build <build> --target df_mhc_exec df_mhc_consumer df_mhc_contract`，再运行 `ctest --test-dir <build> -R '^(core\.mhc\.scalar\.|core\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。适用 Debug/Release 与既有 `cpu-asan-core`；sanitizer 环境沿用 §3，不扩大 quant-only scope、不重跑上段参照套件。Python 驱动可单跑 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_scalar.py --exe <build>/tests/core/df_mhc_exec --suite all`，支持 `--suite parity|nonlinear|wiring|sensitivity|harness`（取一项）与 `--case <名称片段>`；错误、skip、无匹配、执行器或响应故障均非零退出。生产源码变体门禁单独运行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/mhc_scalar_sensitivity.py --build-dir <build> --report <new-report.json>`，要求该构建的编译数据库与生产静态库，在临时副本编译新域变体，只有完成求值后的数值差异计作检出，不进入每次 CTest。以上均不需要权重、GPU 或网络，契约只见 [MHC §6](MHC.md#6-生产-c-scalar)，覆盖与证据分别归 MODEL §4、P0036。[代码]
 

@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0037 — 单 token FFN 子层组合闭环](p0037-ffn-sublayer-closure.md) | active | 参照及干净增量证据已人工验收并阶段合入；生产组合与固定层真实权重闭环仍待实施 |
 
 ## 已验收入口
 
@@ -19,6 +20,7 @@
 | `ref/formats.py`、`ref/dequant.py` | [QUANT §2～§5](../docs/QUANT.md#2-位模式与零符号) | [P0006](p0006-ref-format-oracle.md) |
 | `ref/mhc.py` mHC/RMSNorm 参照与受控子层接线 | [MHC](../docs/MHC.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0035](p0035-mhc-rmsnorm-oracle.md) |
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |
+| `ref/ffn.py` FFN 子层组合参照 | [FFN](../docs/FFN.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) 参照阶段 |
 | `df_quant` codec 与给定 scale 反量化 | [QUANT §6～§7](../docs/QUANT.md#6-生产-c-codecsrcquant) | [P0010](p0010-quant-scalar-baseline.md)、[P0011](p0011-quant-dequant-scalar.md) |
 | `ref/compute.py` | [COMPUTE](../docs/COMPUTE.md) | [P0012](p0012-expert-grouped-dot-oracle.md) |
 | `ref/fp8_compute.py` | [COMPUTE §8](../docs/COMPUTE.md#8-fp8-块缩放单输出点积)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0027](p0027-fp8-grouped-dot-oracle.md) |

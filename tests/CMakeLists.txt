@@ -40,6 +40,7 @@ df_add_python_test(core.full_moe "${PROJECT_SOURCE_DIR}/tests/core/test_full_moe
 df_add_python_test(core.full_moe.sensitivity "${PROJECT_SOURCE_DIR}/tests/core/full_moe_sensitivity.py")
 df_add_python_test(core.mhc "${PROJECT_SOURCE_DIR}/tests/core/test_mhc.py")
 df_add_python_test(core.mhc.wiring "${PROJECT_SOURCE_DIR}/tests/core/test_mhc_wiring.py")
+df_add_python_test(core.ffn "${PROJECT_SOURCE_DIR}/tests/core/test_ffn.py")
 df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_router_expert.py"
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")
