@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0037 — 单 token FFN 子层组合闭环](p0037-ffn-sublayer-closure.md) | active | 参照及干净增量证据已人工验收并阶段合入；生产组合与固定层真实权重闭环仍待实施 |
+| [P0037 — 单 token FFN 子层组合闭环](p0037-ffn-sublayer-closure.md) | active | 生产实现与知识登记已获人工审议并授权合入；工作树增量验证及独立审阅通过，待已提交干净复现、固定真实快照验收后据证据收尾 |
 | [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | draft | 范围已确认并起草；按推进顺序待 P0037 完整收尾后审议新增契约，再分阶段交付参照、生产 scalar 与固定层真实权重闭环 |
 
 ## 已验收入口

@@ -42,12 +42,17 @@ followups: []
 - 参照阶段，ENV-A：实现提交 `e6676b44e0ddb3c9d8863e60f5646205cc62c2e6` 以 `git clone --no-local --single-branch --branch p0037-ffn-sublayer-closure` 独立检出至 `/tmp/p0037-ref-clean-xvz56j8a/repo`，起止 dirty=false，110 项旧组件/保护文件及候选代码指纹不变。源码目录外配置 Debug/Release，仅运行 `ctest --test-dir <build> -R '^core\.ffn$' --verbose --output-on-failure --no-tests=error`，两配置各 1/1 CTest、14/14 用例通过，无测试 skip、告警或非预期报告；未构建生产代码、扩展 sanitizer scope 或运行旧测试及真实权重验收。
 - 实现与测试独立审阅问题已关闭；跨组件 D/I 前置拒绝、共享权重码、专家描述符/载荷不变性及 MoE NaN 补证成立。驱动 error/skip/无匹配分别退出 1/1/2。测试侧错误接线只证明同例数值敏感性，不冒充源码变体检出；最终 Inf 使用注入边界调用真实 post，不宣称真实全链可达。严格范围审计 `ab5d44d..e6676b4` 为 E=0 W=0 I=0，修改页引用与差异格式检查通过。最终日志及身份汇总在 `scratch/p0037-ffn-sublayer/reference/clean/`，控制负例在同级 `control-*`；用户已人工审议通过参照阶段及其证据，授权阶段合入；生产组合与真实权重验收仍未完成。
 
+- 生产工作树，ENV-A：基线 `cba8e64`，分支 `p0037-ffn-production-closure`，dirty=true、未提交。新增生产组合与离线工具，Debug/Release/既有 core ASan+UBSan 从 `/tmp` 各通过 9/9 增量 CTest；最终 fixture/contract 补证各通过受影响的 7/7 scalar CTest，继承未变工具证据。身份、命令及日志见 `scratch/p0037-ffn-sublayer/production/{incremental,contract-supplement}/`；起止源码不变，最终构建无告警，无 skip 或 sanitizer 报告，未跑旧套件与真实权重。
+- 独立审阅问题已关闭。中间边界覆盖 collapsed/normalized/MoE Inf 拒绝，不外推生产 NaN 可达；最终 Inf 仅由真实 post 独立调用证明，不宣称 FFN 全链可达。旧数值组件、`ref/`、只读镜像、冻结工件及 VERSION 指纹不变；工作树证据不替代干净检出、真实快照或人工验收。
+
 ### 评审处置
 
 - 2026-10-19：用户同意单 token FFN 子层参照、生产 scalar 与固定层真实权重组合范围，并授权起草 P；登记 draft，新增契约、组合参照及最终实现保留人工审议。
 - 2026-10-19：用户审议同意本 P 的实现方式，授权按仓库流程和 D0011 推进；转 active，建立 `p0037-ffn-sublayer-closure` 分支，形成 D0029 与 FFN 组合契约审议稿，契约批准后进入参照编码。
 - 2026-10-19：用户审议同意新增契约与决策改动，授权继续推进提交合入；D0029 转 accepted，前置契约关口通过，进入组合参照实现，参照验收先于生产编码的关口保留。
 - 2026-10-19：用户审核同意已交付参照实现、增量证据与知识登记，授权按流程合入；参照关口通过，仅阶段合入 main，P 保持 active，未交付的生产组合与真实权重闭环继续由本项承接。
+- 2026-10-19：用户审议通过 P0038 草案并授权进一步推进；依已确认的先后顺序，在 `p0037-ffn-production-closure` 继续本项生产实现与增量验证。
+- 2026-10-19：用户审核同意本项实现并授权按流程推进合入；据此提交已审实现与知识登记，完成干净检出及固定真实快照验收后依证据收尾合入，未满足验收条件不得结项。
 
 ### 提交
 
@@ -58,6 +63,6 @@ followups: []
 
 ## 收尾
 
-- 验收或停止依据：当前为 active；契约与参照阶段已获人工验收，生产组合、真实权重闭环及最终收尾尚未完成，不以阶段合入替代结项。
-- 知识处置：pending；FFN 契约及参照的 MODEL/BUILD 登记已审议，生产与真实权重阶段的覆盖和操作知识仍待交付，整体知识处置须最终审议。
-- 剩余义务：生产组合、固定层真实权重闭环及其增量验收继续由本 P 承接；无对外移交，followups 为空。
+- 验收或停止依据：当前为 active；契约与参照阶段已获人工验收，生产组合与离线工具已实现并通过工作树增量验证，尚未完成已提交干净复现、固定真实快照及最终人工验收，不以阶段实现替代结项。
+- 知识处置：pending；FFN 契约不变，生产入口覆盖及操作知识已补入 MODEL/BUILD 待最终审议；真实快照证据尚缺，整体知识处置未完成。
+- 剩余义务：实现提交、干净增量复现、固定层真实权重集中验收及人工收尾继续由本 P 承接；无对外移交，followups 为空。

@@ -56,9 +56,9 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
-| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE 及 mHC/RMSNorm scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
+| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm 及 FFN 子层 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 
-缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
+缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
 
 ## 5. 数值前提
 
@@ -94,6 +94,9 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.mhc` | `tests/core/test_mhc.py`：mHC/RMSNorm 独立逐阶段期望、输入与环境契约、数值边界及错误链；契约见 [MHC](MHC.md) |
 | `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
 | `core.ffn` | `tests/core/test_ffn.py`：实际 mHC/RMSNorm/完整 MoE 子层组合、独立边界期望、测试侧错误接线、联合快照/拒绝、运行边界注入与环境；契约见 [FFN](FFN.md) |
+| `core.ffn.scalar.parity` / `union` / `wiring` / `harness` | `tests/core/test_ffn_scalar.py`：生产组合边界对照 `ref/ffn.py`、联合拒绝、实际组件错误接线与执行器协议负控；只收集新增测试 |
+| `core.ffn.scalar.consumer` / `contract` / `environment` | 公共消费者及 `df_ffn_contract`：存储分离、失败提交、尾部、成功无分配与完整 MXCSR；契约见 FFN §4 |
+| `tools.ckpt_ffn` / `core.ffn.ckpt` | `tests/tools/test_ckpt_ffn.py`：固定层 FFN 的合成读取绑定、实际 F32/BF16 参数解释、完整专家表映射、生产执行器逐阶段对照与故障负控，不依赖真实权重 |
 | `core.mhc.scalar.parity` / `core.mhc.scalar.nonlinear` | `tests/core/test_mhc_scalar.py`：五个生产普通/观测入口逐阶段对照 `ref/mhc.py` 与独立期望，认证与数值边界 |
 | `core.mhc.scalar.wiring` / `core.mhc.scalar.sensitivity` / `core.mhc.scalar.harness` | 同驱动检查实际 C++ 结果传递、受控子层与错误接线，以及执行器故障和响应精确形状 |
 | `core.mhc.scalar.contract` / `core.mhc.scalar.environment` | `df_mhc_contract`：容量、别名、完整存储变化、提交边界、观测无分配与 MXCSR 矩阵 |
@@ -157,6 +160,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 mHC/RMSNorm 参照与受控接线可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_wiring.py`，或 configure 后执行 `ctest --test-dir <build> -R '^core\.mhc(\.wiring)?$' --verbose --output-on-failure --no-tests=error`。仅注册于正常 Debug/Release，不扩大 sanitizer scope；无需构建 C++、权重或网络，仅收集新增文件测试，导入旧测试工具不重跑旧套件。环境检查要求 ENV-A，非支持环境直接失败；运行与认证失败必须非零退出。[代码]
 
 FFN 子层参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_ffn.py`，或 configure 后用 `ctest --test-dir <build> -R '^core\.ffn$' --verbose --output-on-failure --no-tests=error`。仅注册正常 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite all|combination|contract`（取一项）与重复 `--case <名称片段>`；只收集本文件新增测试，导入既有期望工具不执行旧套件，错误、skip、无匹配均非零退出。环境检查限 ENV-A，边界注入与真实组件组合证据分开；覆盖与验收分别见 MODEL §4、P0037。[代码]
+
+P0037 生产增量构建 `cmake --build <build> --target df_ffn_exec df_ffn_consumer df_ffn_contract df_ffn_ckpt_exec`，然后运行 `ctest --test-dir <build> -R '^(core\.ffn\.scalar\.|core\.ffn\.ckpt$|tools\.ckpt_ffn$|core\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。适用 Debug/Release 与既有 `cpu-asan-core`，sanitizer 环境沿用 §3；该筛选不运行旧组件全套、FFN 参照套件及旧真实权重验收。数值参照按输入复用，生产环境检查沿用 MHC 的硬件异常屏蔽前提，核对舍入、独立 FTZ/DAZ 与 sticky 初值组合。新增测试和真实快照验收分开，后者按下述离线入口执行；覆盖与审议证据归 MODEL §4、P0037。[代码]
 
 P0036 生产增量先构建 `cmake --build <build> --target df_mhc_exec df_mhc_consumer df_mhc_contract`，再运行 `ctest --test-dir <build> -R '^(core\.mhc\.scalar\.|core\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。适用 Debug/Release 与既有 `cpu-asan-core`；sanitizer 环境沿用 §3，不扩大 quant-only scope、不重跑上段参照套件。Python 驱动可单跑 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_mhc_scalar.py --exe <build>/tests/core/df_mhc_exec --suite all`，支持 `--suite parity|nonlinear|wiring|sensitivity|harness`（取一项）与 `--case <名称片段>`；错误、skip、无匹配、执行器或响应故障均非零退出。生产源码变体门禁单独运行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/mhc_scalar_sensitivity.py --build-dir <build> --report <new-report.json>`，要求该构建的编译数据库与生产静态库，在临时副本编译新域变体，只有完成求值后的数值差异计作检出，不进入每次 CTest。以上均不需要权重、GPU 或网络，契约只见 [MHC §6](MHC.md#6-生产-c-scalar)，覆盖与证据分别归 MODEL §4、P0036。[代码]
 
@@ -274,6 +279,14 @@ ctest --test-dir <build> -R '^tools\.ckpt_full_moe$' --verbose --output-on-failu
 **运行成本与复跑策略**：本入口是昂贵离线验收，不计入日常增量，也不得作为引擎性能结论。合成套件（Debug/Release 的 `tools.ckpt_full_moe` 与 core sanitizer 的 `core.full_moe.ckpt`）可随时复跑；真实快照组合只在合成与静态审阅稳定后按需完整运行一次，无根据不得重跑。未触及权重解释、路由、MoE 计算路径及 `ref/` 参照的变更，按工具、执行器与 `ref/` 文件指纹继承既有真实证据；改变任一相关路径时必须定向重验，不能一律跳过。ENV-A 实测：双配置正式 CLI 单次墙钟 8,002 s（约 133 min，取自 [P0034](../plan/p0034-checkpoint-full-moe.md) 的 `end.json`，无阶段计时），运行期进程观察内存约 115 GiB（非精确峰值，同一观察方法）。[实测]
 
 `core.full_moe.ckpt` 在既有 core ASan+UBSan scope 注册，`tools.ckpt_full_moe` 只在 CPU Debug/Release 注册使用当前构建的执行器；均不扩大 quant 专用 sanitizer 范围。[代码]
+
+**固定层 FFN 真实组合**使用 `tools/ckpt_ffn.py` 与 `df_ffn_ckpt_exec`，在上述完整 MoE 绑定基础上消费 `layers.0.hc_ffn_fn/base/scale` 和 `ffn_norm.weight`，mHC 参数按实际 F32/BF16 存储解释并拓宽。固定人工残差及显式非 identity incoming pre，直接调用完整 `ref/ffn.py` 参照；归一化结果实际决定路由，旧 MoE 输入的选择与输出不能复用为真值。同一输入只计算一次参照，供普通/观测及重复 `--exe` 使用；报告保留读取/映射边界、身份、输入/载荷指纹及逐阶段元素数、两侧位序列指纹和比较结果。路径采用测试专用编码，报告须在 checkpoint 外且独占创建；缺权重、执行器或协议/比较故障非零退出。[代码]
+
+```bash
+python3 <repo>/tools/ckpt_ffn.py <snapshot> --exe <debug-build>/tests/core/df_ffn_ckpt_exec --exe <release-build>/tests/core/df_ffn_ckpt_exec --json <new-report.json>
+```
+
+从源码目录外运行时上述路径均取绝对路径。真实验收沿用昂贵离线策略，在合成与静态审阅稳定、已提交干净检出后集中执行；不得用合成通过替代，也不为未变的旧组件另跑全套。`tools.ckpt_ffn`（Debug/Release）和 `core.ffn.ckpt`（既有 core sanitizer）只运行合成文件，不触及真实载荷；实际验收状态与证据归 [P0037](../plan/p0037-ffn-sublayer-closure.md)。[代码]
 
 `tools.ckpt_expert`、`tools.ckpt_linear`、`tools.ckpt_expert_mlp` 与 `tools.ckpt_shared_expert` 只在 CPU Debug/Release 注册，使用临时合成文件与当前构建的执行器；不扩大 quant 专用 sanitizer 范围。源码目录外运行上述入口时，脚本、快照、执行器和报告目标均使用绝对路径。[代码]
 

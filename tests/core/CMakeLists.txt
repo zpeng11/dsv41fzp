@@ -19,6 +19,40 @@ if(DF_TEST_SCOPE STREQUAL "core")
     --exe "$<TARGET_FILE:df_full_moe_ckpt_exec>")
 endif()
 
+# P0037 exercises FFN checkpoint binding without widening the sanitizer scope.
+add_executable(df_ffn_ckpt_exec ffn_ckpt_exec.cpp)
+target_include_directories(df_ffn_ckpt_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/core" "${PROJECT_SOURCE_DIR}/src/quant")
+target_link_libraries(df_ffn_ckpt_exec PRIVATE df_core df_cxx_baseline df_sanitize)
+if(DF_TEST_SCOPE STREQUAL "core")
+  df_add_python_test(core.ffn.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ffn.py"
+    --exe "$<TARGET_FILE:df_ffn_ckpt_exec>")
+endif()
+
+# P0037 production FFN validation reuses the accepted Python trace as its oracle.
+add_executable(df_ffn_exec ffn_exec.cpp)
+target_include_directories(df_ffn_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_ffn_exec PRIVATE df_core df_cxx_baseline df_sanitize)
+
+add_executable(df_ffn_consumer ffn_consumer.cpp)
+target_link_libraries(df_ffn_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
+add_test(NAME core.ffn.scalar.consumer COMMAND df_ffn_consumer)
+
+add_executable(df_ffn_contract ffn_contract.cpp)
+target_include_directories(df_ffn_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_ffn_contract PRIVATE df_core df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME core.ffn.scalar.${_suite} COMMAND df_ffn_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity wiring harness)
+  df_add_python_test(core.ffn.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_ffn_scalar.py"
+    --exe "$<TARGET_FILE:df_ffn_exec>" --suite ${_suite})
+endforeach()
+df_add_python_test(core.ffn.scalar.union
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_ffn_scalar.py"
+  --exe "$<TARGET_FILE:df_ffn_exec>" --suite contract)
+
 add_executable(df_router_consumer router_consumer.cpp)
 target_link_libraries(df_router_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
 add_test(NAME core.router.consumer COMMAND df_router_consumer)
