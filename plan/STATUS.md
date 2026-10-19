@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0037 — 单 token FFN 子层组合闭环](p0037-ffn-sublayer-closure.md) | active | 参照实现与新增验证已形成，待干净检出补证及人工验收；生产实现尚未开始 |
+| [P0037 — 单 token FFN 子层组合闭环](p0037-ffn-sublayer-closure.md) | active | 参照已提交，干净 Debug/Release 增量复现通过，待人工验收；生产实现尚未开始 |
 
 ## 已验收入口
 

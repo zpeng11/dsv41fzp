@@ -39,7 +39,8 @@ followups: []
 
 ### 最终证据
 
-- 参照阶段：`ref/ffn.py` 与 `core.ffn` 已形成，普通/观测只保留组合边界；独立实现及测试审阅无剩余阻塞。定向补证覆盖跨组件 D/I 预检、共享权重码、专家表/载荷不变性与 MoE NaN 边界，驱动 error/skip/无匹配均非零退出。最终已提交干净检出证据待回填；日志在 `scratch/p0037-ffn-sublayer/reference/`。本阶段未实现生产组合或真实权重工具，参照人工验收尚未完成。
+- 参照阶段，ENV-A：实现提交 `e6676b44e0ddb3c9d8863e60f5646205cc62c2e6` 以 `git clone --no-local --single-branch --branch p0037-ffn-sublayer-closure` 独立检出至 `/tmp/p0037-ref-clean-xvz56j8a/repo`，起止 dirty=false，110 项旧组件/保护文件及候选代码指纹不变。源码目录外配置 Debug/Release，仅运行 `ctest --test-dir <build> -R '^core\.ffn$' --verbose --output-on-failure --no-tests=error`，两配置各 1/1 CTest、14/14 用例通过，无测试 skip、告警或非预期报告；未构建生产代码、扩展 sanitizer scope 或运行旧测试及真实权重验收。
+- 实现与测试独立审阅问题已关闭；跨组件 D/I 前置拒绝、共享权重码、专家描述符/载荷不变性及 MoE NaN 补证成立。驱动 error/skip/无匹配分别退出 1/1/2。测试侧错误接线只证明同例数值敏感性，不冒充源码变体检出；最终 Inf 使用注入边界调用真实 post，不宣称真实全链可达。严格范围审计 `ab5d44d..e6676b4` 为 E=0 W=0 I=0，修改页引用与差异格式检查通过。最终日志及身份汇总在 `scratch/p0037-ffn-sublayer/reference/clean/`，控制负例在同级 `control-*`；本阶段参照人工验收尚未完成。
 
 ### 评审处置
 
@@ -50,6 +51,8 @@ followups: []
 ### 提交
 
 - `bae33c8`：P0037 转 active，归档已批准的 FFN 契约与 D0029，进入参照实现。
+- `e6676b4`：FFN 组合参照、同核心边界观测与增量验证，登记 MODEL/BUILD；携带 `Oracle: tests/core/test_ffn.py`。
+- 本次记录提交归档已提交干净检出证据，同步参照待人工验收状态；不结项或合入。
 
 ## 收尾
 
