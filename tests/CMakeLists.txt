@@ -53,5 +53,7 @@ df_add_python_test(tools.ckpt_shared_expert "${PROJECT_SOURCE_DIR}/tests/tools/t
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.ckpt_full_moe "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_full_moe.py"
   --exe $<TARGET_FILE:df_full_moe_ckpt_exec>)
+df_add_python_test(tools.ckpt_ffn "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ffn.py"
+  --exe $<TARGET_FILE:df_ffn_ckpt_exec>)
 df_add_python_test(tools.ckpt_linear "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_linear.py"
   --exe $<TARGET_FILE:df_quant_exec>)

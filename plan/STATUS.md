@@ -4,15 +4,14 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0037 — 单 token FFN 子层组合闭环](p0037-ffn-sublayer-closure.md) | active | 参照及干净增量证据已人工验收并阶段合入；生产组合与固定层真实权重闭环仍待实施 |
-| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | draft | 范围已确认并起草；按推进顺序待 P0037 完整收尾后审议新增契约，再分阶段交付参照、生产 scalar 与固定层真实权重闭环 |
+| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | draft | 范围已确认，P0037 前置已结项；待新增契约审议，再分阶段交付参照、生产 scalar 与固定层真实权重闭环 |
 
 ## 已验收入口
 
@@ -21,7 +20,9 @@
 | `ref/formats.py`、`ref/dequant.py` | [QUANT §2～§5](../docs/QUANT.md#2-位模式与零符号) | [P0006](p0006-ref-format-oracle.md) |
 | `ref/mhc.py` mHC/RMSNorm 参照与受控子层接线 | [MHC](../docs/MHC.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0035](p0035-mhc-rmsnorm-oracle.md) |
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |
-| `ref/ffn.py` FFN 子层组合参照 | [FFN](../docs/FFN.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) 参照阶段 |
+| `ref/ffn.py` FFN 子层组合参照 | [FFN](../docs/FFN.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) |
+| `df_core` FFN 子层生产 scalar | [FFN §4](../docs/FFN.md#4-c-生产接口)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) |
+| `tools/ckpt_ffn.py` 固定层真实权重组合 | [MODEL §4](../docs/MODEL.md#4-精确性链条)；操作约束见 [BUILD §7](../docs/BUILD.md#7-测试清单) | [P0037](p0037-ffn-sublayer-closure.md) |
 | `df_quant` codec 与给定 scale 反量化 | [QUANT §6～§7](../docs/QUANT.md#6-生产-c-codecsrcquant) | [P0010](p0010-quant-scalar-baseline.md)、[P0011](p0011-quant-dequant-scalar.md) |
 | `ref/compute.py` | [COMPUTE](../docs/COMPUTE.md) | [P0012](p0012-expert-grouped-dot-oracle.md) |
 | `ref/fp8_compute.py` | [COMPUTE §8](../docs/COMPUTE.md#8-fp8-块缩放单输出点积)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0027](p0027-fp8-grouped-dot-oracle.md) |
