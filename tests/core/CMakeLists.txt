@@ -53,6 +53,38 @@ df_add_python_test(core.ffn.scalar.union
   "${CMAKE_CURRENT_SOURCE_DIR}/test_ffn_scalar.py"
   --exe "$<TARGET_FILE:df_ffn_exec>" --suite contract)
 
+# P0038 exercises the same pre-RoPE projection core at public and private shapes.
+add_executable(df_attention_projection_exec attention_projection_exec.cpp)
+target_include_directories(df_attention_projection_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_attention_projection_exec PRIVATE df_core df_cxx_baseline df_sanitize)
+
+add_executable(df_attention_projection_consumer attention_projection_consumer.cpp)
+target_link_libraries(df_attention_projection_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
+add_test(NAME core.attention.scalar.consumer COMMAND df_attention_projection_consumer)
+
+add_executable(df_attention_projection_contract attention_projection_contract.cpp)
+target_include_directories(df_attention_projection_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_attention_projection_contract PRIVATE df_core df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME core.attention.scalar.${_suite} COMMAND df_attention_projection_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity wiring harness)
+  df_add_python_test(core.attention.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_projection_scalar.py"
+    --exe "$<TARGET_FILE:df_attention_projection_exec>" --suite ${_suite})
+endforeach()
+df_add_python_test(core.attention.scalar.union
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_projection_scalar.py"
+  --exe "$<TARGET_FILE:df_attention_projection_exec>" --suite contract)
+
+add_executable(df_attention_projection_ckpt_exec attention_projection_ckpt_exec.cpp)
+target_include_directories(df_attention_projection_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_attention_projection_ckpt_exec PRIVATE df_core df_cxx_baseline df_sanitize)
+if(DF_TEST_SCOPE STREQUAL "core")
+  df_add_python_test(core.attention.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_projection.py"
+    --exe "$<TARGET_FILE:df_attention_projection_ckpt_exec>")
+endif()
+
 add_executable(df_router_consumer router_consumer.cpp)
 target_link_libraries(df_router_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
 add_test(NAME core.router.consumer COMMAND df_router_consumer)

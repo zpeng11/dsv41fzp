@@ -1,6 +1,7 @@
 #include "df/quant/compute.h"
 
 #include "detail.h"
+#include "fp8_linear_detail.h"
 
 #include <array>
 #include <cstdint>
@@ -79,45 +80,14 @@ void check_contents(std::span<const std::uint8_t> a_codes, std::span<const std::
   }
 }
 
-// The null observer and trace entries execute the same ordered integer arithmetic.
-std::uint32_t grouped_dot(std::span<const std::uint8_t> a_codes,
-                          std::span<const std::uint8_t> w_codes,
-                          std::span<const std::uint8_t> scale_a,
-                          std::span<const std::uint8_t> scale_b,
-                          const detail::DotTrace* trace) noexcept {
-  std::uint32_t acc = 0;
-  for (std::size_t j = 0; j < a_codes.size() / kGroup; ++j) {
-    std::uint32_t dot = 0;
-    for (std::size_t r = 0; r < kGroup; ++r) {
-      const std::size_t index = kGroup * j + r;
-      const std::uint32_t product = detail::multiply_finite(
-          detail::e4m3fn_bits(a_codes[index]), detail::e4m3fn_bits(w_codes[index]));
-      dot = detail::add_fp32(dot, product);
-      if (trace != nullptr) {
-        trace->products[index] = product;
-        trace->partial_sums[index] = dot;
-      }
-    }
-    const std::uint32_t after_a = detail::multiply_fp32(dot, detail::e8m0_bits(scale_a[j]));
-    const std::uint32_t block = detail::multiply_fp32(after_a, detail::e8m0_bits(scale_b[j]));
-    acc = detail::add_fp32(acc, block);
-    if (trace != nullptr) {
-      trace->dot[j] = dot;
-      trace->after_a[j] = after_a;
-      trace->block[j] = block;
-      trace->acc[j] = acc;
-    }
-  }
-  return acc;
-}
-
 template <class Out>
 void evaluate(std::span<const std::uint8_t> a_codes, std::span<const std::uint8_t> w_codes,
               std::span<const std::uint8_t> scale_a, std::span<const std::uint8_t> scale_b,
               std::span<Out> out, const detail::DotTrace* trace) {
   check_metadata(a_codes, w_codes, scale_a, scale_b, out, trace);
   check_contents(a_codes, w_codes, scale_a, scale_b);
-  const std::uint32_t bits = grouped_dot(a_codes, w_codes, scale_a, scale_b, trace);
+  const std::uint32_t bits =
+      detail::fp8_grouped_dot_core(a_codes, w_codes, scale_a, scale_b, trace);
   if constexpr (std::is_same_v<Out, std::uint16_t>) {
     out[0] = detail::bf16_rne(bits);
   } else {
@@ -128,6 +98,38 @@ void evaluate(std::span<const std::uint8_t> a_codes, std::span<const std::uint8_
 }  // namespace
 
 namespace detail {
+
+// The null observer and trace entries execute the same ordered integer arithmetic.
+std::uint32_t fp8_grouped_dot_core(std::span<const std::uint8_t> a_codes,
+                                   std::span<const std::uint8_t> w_codes,
+                                   std::span<const std::uint8_t> scale_a,
+                                   std::span<const std::uint8_t> scale_b,
+                                   const DotTrace* trace) noexcept {
+  std::uint32_t acc = 0;
+  for (std::size_t j = 0; j < a_codes.size() / kGroup; ++j) {
+    std::uint32_t dot = 0;
+    for (std::size_t r = 0; r < kGroup; ++r) {
+      const std::size_t index = kGroup * j + r;
+      const std::uint32_t product = multiply_finite(e4m3fn_bits(a_codes[index]),
+                                                    e4m3fn_bits(w_codes[index]));
+      dot = add_fp32(dot, product);
+      if (trace != nullptr) {
+        trace->products[index] = product;
+        trace->partial_sums[index] = dot;
+      }
+    }
+    const std::uint32_t after_a = multiply_fp32(dot, e8m0_bits(scale_a[j]));
+    const std::uint32_t block = multiply_fp32(after_a, e8m0_bits(scale_b[j]));
+    acc = add_fp32(acc, block);
+    if (trace != nullptr) {
+      trace->dot[j] = dot;
+      trace->after_a[j] = after_a;
+      trace->block[j] = block;
+      trace->acc[j] = acc;
+    }
+  }
+  return acc;
+}
 
 void trace_fp8_grouped_dot(std::span<const std::uint8_t> a_codes,
                            std::span<const std::uint8_t> w_codes,

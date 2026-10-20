@@ -94,6 +94,9 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.mhc` | `tests/core/test_mhc.py`：mHC/RMSNorm 独立逐阶段期望、输入与环境契约、数值边界及错误链；契约见 [MHC](MHC.md) |
 | `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
 | `quant.fp8_linear` / `core.attention_projection` | `tests/quant/test_fp8_linear.py`、`tests/core/test_attention_projection.py`：矩阵与前投影参照增量；契约见 [COMPUTE §9](COMPUTE.md#9-单-token-fp8-矩阵投影)、[ATTENTION_PROJECTION](ATTENTION_PROJECTION.md) |
+| `quant.fp8_linear.scalar.*` | 矩阵公共消费者、存储/环境契约及 `test_fp8_linear_scalar.py` 参照对照、协议负控 |
+| `core.attention.scalar.*` | 完整模型形状公共消费者、组合存储/环境契约及 `test_attention_projection_scalar.py` 逐边界对照、错误接线和协议负控 |
+| `tools.ckpt_attention_projection` / `core.attention.ckpt` | `tests/tools/test_ckpt_attention_projection.py`：独立八张量读取绑定、实际 BF16 norm、对齐、稳定身份与执行器负控；合成测试不依赖真实权重 |
 | `core.ffn` | `tests/core/test_ffn.py`：实际 mHC/RMSNorm/完整 MoE 子层组合、独立边界期望、测试侧错误接线、联合快照/拒绝、运行边界注入与环境；契约见 [FFN](FFN.md) |
 | `core.ffn.scalar.parity` / `union` / `wiring` / `harness` | `tests/core/test_ffn_scalar.py`：生产组合边界对照 `ref/ffn.py`、联合拒绝、实际组件错误接线与执行器协议负控；只收集新增测试 |
 | `core.ffn.scalar.consumer` / `contract` / `environment` | 公共消费者及 `df_ffn_contract`：存储分离、失败提交、尾部、成功无分配与完整 MXCSR；契约见 FFN §4 |
@@ -163,6 +166,10 @@ mHC/RMSNorm 参照与受控接线可从任意目录执行 `PYTHONDONTWRITEBYTECO
 FFN 子层参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_ffn.py`，或 configure 后用 `ctest --test-dir <build> -R '^core\.ffn$' --verbose --output-on-failure --no-tests=error`。仅注册正常 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite all|combination|contract`（取一项）与重复 `--case <名称片段>`；只收集本文件新增测试，导入既有期望工具不执行旧套件，错误、skip、无匹配均非零退出。环境检查限 ENV-A，边界注入与真实组件组合证据分开；覆盖与验收分别见 MODEL §4、P0037。[代码]
 
 P0038 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/quant/test_fp8_linear.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_attention_projection.py`，或 configure 后运行 `ctest --test-dir <build> -R '^(quant\.fp8_linear|core\.attention_projection)$' --verbose --output-on-failure --no-tests=error`。仅注册 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite`、重复 `--case`，只收集新增测试；错误、skip、无匹配均非零退出。环境限 ENV-A，旧组件证据继承不重跑；覆盖与验收分别见 MODEL §4、P0038。[代码]
+
+P0038 生产增量先构建 `df_fp8_linear_exec`、`df_fp8_linear_consumer`、`df_fp8_linear_contract` 及 `df_attention_projection_exec`、`df_attention_projection_consumer`、`df_attention_projection_contract`、`df_attention_projection_ckpt_exec`；点积核心提取的定向回归另需 `df_quant_exec`。随后运行 `ctest --test-dir <build> -R '^(quant\.fp8_linear\.scalar\.|core\.attention\.|tools\.ckpt_attention_projection$|quant\.fp8_dot\.(parity|contract|environment)$|(bb|quant|core)\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。Debug/Release 使用全部新增目标；既有 quant/core sanitizer 配置分别只构建本域新增目标并核对对应编译选项，环境沿用 §3，不扩大 scope。仅运行新增及实际修改影响的回归，不重跑已验收参照或旧全量。[代码]
+
+P0038 固定层真实权重离线入口：`PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tools/ckpt_attention_projection.py <snapshot> --exe <debug>/tests/core/df_attention_projection_ckpt_exec --exe <release>/tests/core/df_attention_projection_ckpt_exec --json <new-report.json>`。必须以新 Python 进程运行，不预加载 reference/loader 模块；完整源码、执行器、checkpoint/reference 配置与所选 shard 身份在验证窗口内保持稳定。报告须为 checkpoint 外的新文件；缺材料、协议/执行器错误或身份漂移均非零退出、不 skip。人工有限 BF16 输入的参照只计算一次，供普通/观测及重复 `--exe` 复用；在合成与审阅稳定、已提交干净检出后集中运行，不作为日常增量或性能基准。绑定契约见 ATTENTION_PROJECTION §5，覆盖与验收归 MODEL §4、P0038。[代码]
 
 P0037 生产增量构建 `cmake --build <build> --target df_ffn_exec df_ffn_consumer df_ffn_contract df_ffn_ckpt_exec`，然后运行 `ctest --test-dir <build> -R '^(core\.ffn\.scalar\.|core\.ffn\.ckpt$|tools\.ckpt_ffn$|core\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。适用 Debug/Release 与既有 `cpu-asan-core`，sanitizer 环境沿用 §3；该筛选不运行旧组件全套、FFN 参照套件及旧真实权重验收。数值参照按输入复用，生产环境检查沿用 MHC 的硬件异常屏蔽前提，核对舍入、独立 FTZ/DAZ 与 sticky 初值组合。新增测试和真实快照验收分开，后者按下述离线入口执行；覆盖与审议证据归 MODEL §4、P0037。[代码]
 

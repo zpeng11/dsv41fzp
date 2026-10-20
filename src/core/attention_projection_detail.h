@@ -1,0 +1,42 @@
+#pragma once
+
+#include "df/core/attention_projection.h"
+
+namespace df::core::detail {
+
+struct AttentionProjectionShape {
+  std::size_t d, r, heads, head_dim;
+};
+
+struct AttentionProjectionTrace {
+  std::span<std::uint8_t> q_a_codes, q_a_scales;
+  std::span<std::uint16_t> q_a_bf16, qr_bf16;
+  std::span<std::uint8_t> q_b_codes, q_b_scales, kv_codes, kv_scales;
+  std::span<std::uint16_t> kv_projected_bf16;
+};
+
+void trace_attention_projection(std::span<const std::uint16_t> input,
+                                AttentionProjectionParams params,
+                                AttentionProjectionWorkspace work,
+                                std::span<std::uint16_t> q_out,
+                                std::span<std::uint16_t> kv_out,
+                                AttentionProjectionTrace trace);
+
+// Small shape probes share the public core; scalar validation permits safe
+// overflow tests without constructing fictitious spans (P0038).
+std::size_t check_attention_projection_shape(AttentionProjectionShape shape);
+void attention_projection_for_shape(std::span<const std::uint16_t> input,
+                                    AttentionProjectionParams params,
+                                    AttentionProjectionWorkspace work,
+                                    std::span<std::uint16_t> q_out,
+                                    std::span<std::uint16_t> kv_out,
+                                    AttentionProjectionShape shape);
+void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
+                                          AttentionProjectionParams params,
+                                          AttentionProjectionWorkspace work,
+                                          std::span<std::uint16_t> q_out,
+                                          std::span<std::uint16_t> kv_out,
+                                          AttentionProjectionTrace trace,
+                                          AttentionProjectionShape shape);
+
+}  // namespace df::core::detail
