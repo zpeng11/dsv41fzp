@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | active | 矩阵与前投影参照已获人工验收，推进阶段合入；生产 scalar、固定层真实权重及最终收尾仍归本项 |
+| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | active | 矩阵与前投影参照已人工验收、干净增量通过；后续为生产 scalar、固定层真实权重及最终收尾 |
 
 ## 已验收入口
 
