@@ -41,6 +41,29 @@ foreach(_suite IN ITEMS parity contract environment harness)
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
 endforeach()
 
+# P0038 production FP8 matrix projection: public consumer, private contract and
+# environment suites, and parity/harness through the dedicated executor.
+add_executable(df_fp8_linear_exec fp8_linear_exec.cpp)
+target_include_directories(df_fp8_linear_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/quant")
+target_link_libraries(df_fp8_linear_exec PRIVATE df_quant df_cxx_baseline df_sanitize)
+
+add_executable(df_fp8_linear_consumer fp8_linear_consumer.cpp)
+target_link_libraries(df_fp8_linear_consumer PRIVATE df_quant df_cxx_baseline df_sanitize)
+add_test(NAME quant.fp8_linear.scalar.consumer COMMAND df_fp8_linear_consumer)
+
+add_executable(df_fp8_linear_contract fp8_linear_contract.cpp)
+target_include_directories(df_fp8_linear_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/quant")
+target_link_libraries(df_fp8_linear_contract PRIVATE df_quant df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME quant.fp8_linear.scalar.${_suite} COMMAND df_fp8_linear_contract --suite ${_suite})
+endforeach()
+
+foreach(_suite IN ITEMS parity harness)
+  df_add_python_test(quant.fp8_linear.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_fp8_linear_scalar.py"
+    --exe "$<TARGET_FILE:df_fp8_linear_exec>" --suite ${_suite})
+endforeach()
+
 add_executable(df_shared_expert_consumer shared_expert_consumer.cpp)
 target_link_libraries(df_shared_expert_consumer PRIVATE df_quant df_cxx_baseline df_sanitize)
 add_test(NAME quant.shared_expert.consumer COMMAND df_shared_expert_consumer)

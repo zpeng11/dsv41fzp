@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | active | 矩阵与前投影参照已人工验收、干净增量通过；后续为生产 scalar、固定层真实权重及最终收尾 |
+| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | active | 已审生产实现阶段合入；干净四配置及固定层真实权重通过，待真实证据与最终知识处置人工审议后结项 |
 
 ## 已验收入口
 
@@ -22,6 +22,8 @@
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |
 | `ref/fp8_linear.py` 单 token FP8 矩阵参照 | [COMPUTE §9](../docs/COMPUTE.md#9-单-token-fp8-矩阵投影)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `ref/attention_projection.py` RoPE 前 Q/共享 KV 参照 | [ATTENTION_PROJECTION](../docs/ATTENTION_PROJECTION.md)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
+| `df::quant::fp8_linear` 单矩阵生产 scalar | [COMPUTE §9.3](../docs/COMPUTE.md#93-c-接口存储与失败)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
+| `df::core::attention_projection` RoPE 前投影生产 scalar | [ATTENTION_PROJECTION §4](../docs/ATTENTION_PROJECTION.md#4-c-生产接口)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `ref/ffn.py` FFN 子层组合参照 | [FFN](../docs/FFN.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) |
 | `df_core` FFN 子层生产 scalar | [FFN §4](../docs/FFN.md#4-c-生产接口)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) |
 | `tools/ckpt_ffn.py` 固定层真实权重组合 | [MODEL §4](../docs/MODEL.md#4-精确性链条)；操作约束见 [BUILD §7](../docs/BUILD.md#7-测试清单) | [P0037](p0037-ffn-sublayer-closure.md) |
