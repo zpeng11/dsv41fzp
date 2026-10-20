@@ -134,3 +134,45 @@ bf16_result = RNE_BF16(fp32_result)
 - **失败与存储**：约定参数错误均抛 `std::invalid_argument`：K、权重或 scale 长度非法，输出为空，激活或权重的 NaN 编码、scale 的 NaN 编码，以及任一输入与输出首元素字节重叠。元数据与重叠检查先于内容读取，全部内容校验先于任何写入；失败时输出不变。只读输入可互相重叠，精确相邻允许，未使用输出尾部不参与别名检查且不写入。公共入口不做元数据乘法，没有 `std::overflow_error` 类；Python 类型与模式拒绝由 C++ 定宽类型及重载表达。[C++FP8]
 - **执行与观测**：全部阶段复用既有整数解码、有限乘法、含特殊值的乘法与加法、BF16 RNE 构造，不执行宿主浮点运算，不读写浮点环境。公开入口与私有 trace 执行同一核心；trace 使用 §8.3 的阶段位，长度精确匹配 K 与 K/32，字节计数不得溢出，所有观测写区及正式输出首元素彼此不重叠且与输入不重叠。私有入口也在写入前完成全部校验，失败时正式输出与观测均不变。[C++FP8]
 - **验证路由**：上一级为 `ref/fp8_compute.py`，新增路径另以 P0027 已验收独立期望核对；二维 scale 选行及生产激活量化的实际输出消费仅在测试侧组合。覆盖边界只见 MODEL §4，实际复现入口只见 BUILD §7。[C++FP8]
+
+## 9. 单 token FP8 矩阵投影
+
+本节定义独立矩阵接口，选择理由见 [D0030](../plan/decisions/d0030-attention-projection-composition.md)，验收归 [P0038](../plan/p0038-attention-projection-closure.md)。**[矩阵]** 为 CPU 接口约束，数字为布局/容量规格，环境引用 BUILD 的 ENV-A。激活量化沿用 [ACTQUANT](ACTQUANT.md)，每行算术与转换沿用 §8。
+
+### 9.1 输入、布局与求值
+
+- 输入为长度 K 的有限 BF16 原始位序列；矩阵为 E4M3FN 权重 `[N,K]` 与 E8M0 scale `[N/32,K/32]`，均行连续展开。N、K 为 32 的正整数倍，长度分别精确等于 `N*K`、`(N/32)*(K/32)`；不接受 stride、转置、尾块补齐、bias 或预量化输入模式。允许小规模非方阵，模型特化组合另见 [ATTENTION_PROJECTION](ATTENTION_PROJECTION.md)。[矩阵]
+- 描述符字段为 `n`、`k`、`w_codes`、`scale_b`，编码、二维布局继承 [EXPERT §7](EXPERT.md#7-单-token-fp8-共享专家)。拒绝非有限 BF16、E4M3FN NaN 权重及 E8M0 NaN scale；包括矩阵最后一行的全部外部内容，均在求值前检查。[矩阵]
+- 每次调用执行一次 `act_quant(input_bf16)`，所得实际编码与 scale 供所有输出行消费。输出行 r 读取 `w_codes[r*K:(r+1)*K]`，其第 j 个 K 块使用 `scale_b[(r//32)*(K//32)+j]`；按输出行递增调用 §8 的 BF16 点积路径。每行最终 BF16 转换后写入对应输出位置，不增加矩阵级归约或行间量化。[矩阵]
+- 输出只提供长度 N 的 BF16 原始位，不增加 FP32 重载。合法外部输入产生的 Inf/NaN 仍是成功结果，比较规则继承 §8.3；组合消费者在下一入口检查自己的输入域，不在矩阵层钳位或提前拒绝。[矩阵]
+
+### 9.2 Python 参照
+
+`ref/fp8_linear.py` 定义 `fp8_linear(input_bf16, matrix)` 与 `trace_fp8_linear(input_bf16, matrix)`；普通结果为 BF16 tuple，观测为不可变 `Fp8LinearTrace(input_codes, input_scales, output_bf16)`，各字段均为原始位 tuple。两入口共用求值核心，只记录本次量化结果与矩阵输出，不重建激活量化或逐行点积内部 trace。[矩阵]
+
+`FP8Matrix` 复用 `ref/shared_expert.py` 的既有描述类型，并由新模块导出，不修改旧 oracle 或复制矩阵格式。先验证全部元数据，再对输入、权重及 scale 取得不可变快照并完整检查编码，最后求值；类型、bool、位宽、序列维数、长度及形状错误遵循 ACTQUANT 与 §8 的 `TypeError`/`ValueError`。输入不变，失败不返回部分结果或 trace，不承诺并发修改或自定义序列主动修改其他对象时的一致性。[矩阵]
+
+参照复用 `ref/act_quant.py` 和 `ref/fp8_compute.py` 的正式结果。数值路径不经宿主浮点、不读写浮点环境，普通/trace 的成功及拒绝均保持完整 MXCSR；该保证不外推到含 RMSNorm 的 Python 组合。[矩阵]
+
+### 9.3 C++ 接口、存储与失败
+
+公共头 `include/df/quant/fp8_linear.h`，入口归 `df::quant`、库为 `df_quant`：[矩阵]
+
+```text
+using Fp8Matrix = SharedExpertMatrix;
+struct Fp8LinearWorkspace { span<uint8_t> input_codes, input_scales; };
+void fp8_linear(span<const uint16_t> input, Fp8Matrix matrix,
+                Fp8LinearWorkspace work, span<uint16_t> out);
+```
+
+别名仅给既有矩阵描述提供中性名称，不改变 `SharedExpertMatrix` 的定义或旧消费者。描述符按值快照；借用载荷须在整个调用期间稳定有效，不复制完整权重。工作区容量至少 K、K/32，out 至少 N，仅写有效前缀。私有 `df::quant::detail::trace_fp8_linear` 参数同普通入口，额外接收按值观测描述符，以两个字节 span 接收 `input_codes`、`input_scales`，容量至少 K、K/32，最终结果仍由 out 接收。[矩阵]
+
+所有元数据、计数乘法、字节数、地址范围、容量及分离检查先于内容读取；全部外部内容检查先于首次写入。有效工作区写前缀两两分离，并与全部只读输入及完整 out/观测 span 分离；out 与观测 span 的完整范围互不重叠，其有效写前缀与只读输入分离。只读输入可共享，精确相邻允许，工作区无效尾部不作为写区；不支持原地输出或阶段重叠复用。[矩阵]
+
+所有约定参数错误（含计数溢出与晚行非法编码）抛 `std::invalid_argument`，全部调用方存储不变。完成预检后，有限输入量化及合法编码点积不新增数值域拒绝；输出 Inf/NaN 不抛异常。观测从同次实际工作区成功后复制，不重新量化；稳定载荷前提下，首次写正式输出后的执行不含可能失败的检查或求值，不需要额外 N 元素结果工作区。[矩阵]
+
+普通/观测复用生产 act_quant 与 FP8 点积核心；为联合预检可局部提取必要私有检查，不修改旧公开语义。成功数值路径无动态分配，私有自动存储不随 N/K 增长；不执行宿主浮点、不读写浮点环境，完整 MXCSR 不变。异常对象的运行库分配不计入成功路径资源保证。[矩阵]
+
+### 9.4 验证路由
+
+生产直接对照本节参照，组合层再以自己的参照为上一级；独立验证方法及增量证据归 P0038。覆盖边界统一见 [MODEL §4](MODEL.md#4-精确性链条)，复现见 [BUILD §7](BUILD.md#7-测试清单)。[矩阵]

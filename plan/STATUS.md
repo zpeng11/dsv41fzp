@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | draft | 范围已确认，P0037 前置已结项；待新增契约审议，再分阶段交付参照、生产 scalar 与固定层真实权重闭环 |
+| [P0038 — 单 token RoPE 前 Q/共享 KV 投影闭环](p0038-attention-projection-closure.md) | active | 矩阵与前投影参照已人工验收、干净增量通过；后续为生产 scalar、固定层真实权重及最终收尾 |
 
 ## 已验收入口
 
@@ -20,6 +20,8 @@
 | `ref/formats.py`、`ref/dequant.py` | [QUANT §2～§5](../docs/QUANT.md#2-位模式与零符号) | [P0006](p0006-ref-format-oracle.md) |
 | `ref/mhc.py` mHC/RMSNorm 参照与受控子层接线 | [MHC](../docs/MHC.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0035](p0035-mhc-rmsnorm-oracle.md) |
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |
+| `ref/fp8_linear.py` 单 token FP8 矩阵参照 | [COMPUTE §9](../docs/COMPUTE.md#9-单-token-fp8-矩阵投影)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
+| `ref/attention_projection.py` RoPE 前 Q/共享 KV 参照 | [ATTENTION_PROJECTION](../docs/ATTENTION_PROJECTION.md)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `ref/ffn.py` FFN 子层组合参照 | [FFN](../docs/FFN.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) |
 | `df_core` FFN 子层生产 scalar | [FFN §4](../docs/FFN.md#4-c-生产接口)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0037](p0037-ffn-sublayer-closure.md) |
 | `tools/ckpt_ffn.py` 固定层真实权重组合 | [MODEL §4](../docs/MODEL.md#4-精确性链条)；操作约束见 [BUILD §7](../docs/BUILD.md#7-测试清单) | [P0037](p0037-ffn-sublayer-closure.md) |
