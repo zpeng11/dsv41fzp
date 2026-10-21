@@ -4,14 +4,13 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0039 — 单 token 注意力输出投影闭环](p0039-attention-output-projection-closure.md) | active | 已审实现阶段合入；独立干净三配置及固定层真实权重通过，待新真实证据与最终知识处置人工审议后结项 |
 
 ## 已验收入口
 
@@ -26,6 +25,7 @@
 | `ref/attention_output_projection.py` 输出投影组合参照 | [ATTENTION_PROJECTION §6～§8.1](../docs/ATTENTION_PROJECTION.md#6-输出投影输入分组与输出)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 参照阶段 |
 | `df::core::bf16_grouped_linear` BF16 分组生产 scalar | [ATTENTION_PROJECTION §7～§8](../docs/ATTENTION_PROJECTION.md#71-独立分组收缩)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 生产阶段 |
 | `df::core::attention_output_projection` 输出投影生产 scalar | [ATTENTION_PROJECTION §8](../docs/ATTENTION_PROJECTION.md#82-c-生产接口与容量)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 生产阶段 |
+| `tools/ckpt_attention_output_projection.py` 与 `df_attention_output_projection_ckpt_exec` 固定层真实权重组合 | [MODEL §4](../docs/MODEL.md#4-精确性链条)；操作约束见 [BUILD §7](../docs/BUILD.md#7-测试清单) | [P0039](p0039-attention-output-projection-closure.md) |
 | `df::quant::fp8_linear` 单矩阵生产 scalar | [COMPUTE §9.3](../docs/COMPUTE.md#93-c-接口存储与失败)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `df::core::attention_projection` RoPE 前投影生产 scalar | [ATTENTION_PROJECTION §4](../docs/ATTENTION_PROJECTION.md#4-c-生产接口)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `tools/ckpt_attention_projection.py` 与 `df_attention_projection_ckpt_exec` 固定层真实权重组合 | [MODEL §4](../docs/MODEL.md#4-精确性链条)；操作约束见 [BUILD §7](../docs/BUILD.md#7-测试清单) | [P0038](p0038-attention-projection-closure.md) |
