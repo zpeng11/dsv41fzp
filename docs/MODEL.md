@@ -16,7 +16,7 @@
 | 参数 | backbone 552B + **Engram 条件记忆 196B = 总 748B**；激活 prefill 8B / decode 16B（构成见 §2.8） | [卡][报告] |
 | 层数 / hidden | 40 / 5120；词汇表 129280 | [cfg] |
 | 注意力 | 64 头 × head_dim 512（qk_rope 64）；KV 为 MQA 式共享 latent；q_lora 1280 / o_lora 1024 / **o_groups 8（块对角分组，见 K-A4）** | [cfg][代码] |
-| 上下文 | 训练 64K，YaRN factor 16 外推至 1,048,576（theta 10000）；4K→1M decode FLOPs 仅增约 1/4 | [卡][cfg][报告] |
+| 上下文 | YaRN 外推至 1,048,576（训练长度与分层位置参数见 §2.4.1）；4K→1M decode FLOPs 仅增约 1/4 | [卡][cfg][报告] |
 | MoE | 每层 1 共享专家 + 384 路由专家（激活 6）；moe_intermediate 2304；专家张量共 47,232 个（backbone 46,080 + DSpark 1,152） | [cfg][代码][ckpt] |
 | 残差流 | **mHC 超连接：4 份并行残差拷贝（hc_mult 4）+ Sinkhorn 平衡的 4×4 混合矩阵（hc_sinkhorn_iters 20）——推理期每 token 每子层都执行，非训练专用**（详见 §2.8） | [代码][报告] |
 | 投机解码 | DSpark：3 个 nextn 层（40–42），各带 128 专家 MoE（激活 3）、SWA 128；Markov 头 rank 256；block size 5；noise token 128799 = `<｜System｜>` 特殊 token（详见 §2.7） | [cfg][代码] |
@@ -75,8 +75,19 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 - 1M 上下文全局 KV ≈ 0.93 GB [算]；890B 为渐近值（ratio-2 尾部不完整组存 fp32 状态）[代码]
 - **SWA KV 不持久**：40 层各一个 128 槽 FP8 环形缓冲；生产中 SWA 重放缓存驻留主机 DRAM（~10%，分钟级 TTL），全局 KV 持久 ≥72h [报告]
 - **compress_ratios 精确值（43 项 = 40 backbone + 3 DSpark，假设已证实）**：`[0,0] + [2]×18 + [1]×20 + [0,0,0]`；层 0-1 纯 SWA，2-19 每 2→1，20-39 每 1→1，40-42（DSpark）纯 SWA [代码]
-- Compressor：r>1 用可学习 softmax 门池化（fp32 计算），r=1 退化普通投影；压缩 latent 的 RoPE 用独立 theta=160000；decode 不完整组缓存在 kv_state/score_state [代码]
+- Compressor：r>1 用可学习 softmax 门池化（fp32 计算），r=1 退化普通投影；位置配置见 §2.4.1；decode 不完整组缓存在 kv_state/score_state [代码]
 - 注意力输出做**逆 RoPE**（缓存保持已旋转共享形态）；可学习 attn_sink [代码]
+
+#### 2.4.1 RoPE 位置配置
+
+以下为固定模型配置及源码分支，不是 CPU/GPU 数值等价或长文质量测量。参数来自 `third_party/reference/inference/config.json:21–22,29–33,51–52`，选择与消费来自 `model.py:368–406,680–707,752–781`。[cfg][代码]
+
+| 配置 | 层条件 | theta | original_seq_len | factor / beta_fast / beta_slow |
+| --- | --- | --- | --- | --- |
+| 基础 | compress_ratio=0（层映射见上文） | 10000 | 0，关闭 YaRN | 不参与计算 |
+| YaRN | compress_ratio>0 | 160000 | 65536 | 16 / 32 / 1 |
+
+每层先选择一套频率，供该层 Q、SWA KV、存在时的压缩 latent 及 attention 输出逆旋转使用；不是只为压缩 KV 更换 theta。旋转维度见 §1，相邻元素配对且只作用于向量尾部；压缩组 j 的 latent 取组首位置 `j*compress_ratio`，不是缓存槽号。官方 `max_seq_len` 为运行期容量，模型上下文上限见 §1；频率生成和 CPU 舍入契约另行定义。[代码]
 
 ### 2.5 CSA2 = Compressed Sparse Attention 2
 
@@ -249,6 +260,8 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | `ref/attention_projection.py` | [ATTENTION_PROJECTION §1～§3](ATTENTION_PROJECTION.md#1-输入与输出)；实际矩阵/RMSNorm 组合、独立边界期望，证据归 [P0038](../plan/p0038-attention-projection-closure.md) | 同契约单 token RoPE 前完整 Q/共享 KV 生产 scalar | 生产组合、真实权重/激活、RoPE、KV cache、Compressor/Indexer、跨层复用、打分/输出投影、mHC/attn_norm 接线、完整 block/模型、batch、加载器与质量；小尺寸数值及受控全形状探针不代替完整真实 Q 验收 |
 | `ref/bf16_grouped_linear.py` | [ATTENTION_PROJECTION §7～§8.1](ATTENTION_PROJECTION.md#71-独立分组收缩)；有限 BF16 因子、逐项 FP32 归约及末端 BF16，独立期望与证据归 [P0039](../plan/p0039-attention-output-projection-closure.md) | 同契约 BF16 分组生产 scalar；输出投影组合的分组组件 | 生产入口、checkpoint 反量化/绑定、真实权重与模型激活、通用 GEMM/batch；分组数值验收不代替完整输出投影接线 |
 | `ref/attention_output_projection.py` | [ATTENTION_PROJECTION §6～§8.1](ATTENTION_PROJECTION.md#6-输出投影输入分组与输出)；实际 BF16 分组结果进入 FP8 矩阵，联合预检及边界观测，证据与验收归 P0039 | 同契约单 token 完整输出投影生产 scalar | 生产组合、真实权重/激活、逆 RoPE、打分/cache、完整 attention/block/模型、batch 与加载器；受控完整形状探针不代替真实完整权重求值 |
+| `ref/rope.py` | [ROPE](ROPE.md)；固定双配置频率、Q/共享 KV 正向及 attention 输出逆向，独立有理区间与完整布局期望；证据及审议归 [P0040](../plan/p0040-rope-closure.md) | 同契约 RoPE 生产 scalar 的参照 | C++ 生产、GPU parity、KV 量化/cache、打分及完整 attention/block；人工 BF16 输入不是真实模型激活，位置样本不构成全位置穷举或性能证据 |
+| `df::core::rope_qkv` / `rope_attention_inverse` | [ROPE §3～§4](ROPE.md#3-参照与生产接口)，上一级为 `ref/rope.py`；完整模型公共消费、同核心观测及存储/环境证据与审议归 P0040 | 同契约 RoPE 快路径及后续 attention 组合的位置组件 | 除 C++ 生产外同参照行；私有字节预检不等同于跨类型公共原地旋转，工作树验证不替代已提交干净复现或人工验收 |
 | `df::core::bf16_grouped_linear` | [ATTENTION_PROJECTION §7～§8](ATTENTION_PROJECTION.md#71-独立分组收缩)，上一级为 `ref/bf16_grouped_linear.py`；生产存储/环境与参照对照证据归 P0039 | 同契约 BF16 分组快路径；输出投影生产组件 | 同分组参照行除生产入口外的边界；组件不代替组合及真实权重验收 |
 | `df::core::attention_output_projection` | [ATTENTION_PROJECTION §8](ATTENTION_PROJECTION.md#82-c-生产接口与容量)，上一级为 `ref/attention_output_projection.py`；完整模型消费者、实际接线及联合存储/环境证据归 P0039 | 同契约单 token 输出投影快路径 | 同组合参照行除生产组合外的边界；完整模型受控权重不代替真实权重与激活；工作树验证不代替干净复现和人工验收 |
 | `tools/ckpt_attention_output_projection.py` 与 `df_attention_output_projection_ckpt_exec` | [ATTENTION_PROJECTION §9](ATTENTION_PROJECTION.md#9-输出投影真实权重转换与验证路由)；固定四张量绑定、生产反量化对照既有参照后再执行完整组合，合成与真实证据分别归 P0039 | 固定层输出投影真实权重集成入口，不新增 oracle | 工具及合成验证不代替真实快照验收、其他层、真实模型激活、逆 RoPE、完整 attention/block 或生产加载器 |
