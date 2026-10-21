@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0039 — 单 token 注意力输出投影闭环](p0039-attention-output-projection-closure.md) | active | 已审实现阶段合入；独立干净三配置及固定层真实权重通过，待新真实证据与最终知识处置人工审议后结项 |
 
 ## 已验收入口
 
@@ -21,6 +22,10 @@
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |
 | `ref/fp8_linear.py` 单 token FP8 矩阵参照 | [COMPUTE §9](../docs/COMPUTE.md#9-单-token-fp8-矩阵投影)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `ref/attention_projection.py` RoPE 前 Q/共享 KV 参照 | [ATTENTION_PROJECTION](../docs/ATTENTION_PROJECTION.md)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
+| `ref/bf16_grouped_linear.py` BF16 分组收缩参照 | [ATTENTION_PROJECTION §7～§8.1](../docs/ATTENTION_PROJECTION.md#71-独立分组收缩)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 参照阶段 |
+| `ref/attention_output_projection.py` 输出投影组合参照 | [ATTENTION_PROJECTION §6～§8.1](../docs/ATTENTION_PROJECTION.md#6-输出投影输入分组与输出)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 参照阶段 |
+| `df::core::bf16_grouped_linear` BF16 分组生产 scalar | [ATTENTION_PROJECTION §7～§8](../docs/ATTENTION_PROJECTION.md#71-独立分组收缩)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 生产阶段 |
+| `df::core::attention_output_projection` 输出投影生产 scalar | [ATTENTION_PROJECTION §8](../docs/ATTENTION_PROJECTION.md#82-c-生产接口与容量)；覆盖边界见 MODEL §4 | [P0039](p0039-attention-output-projection-closure.md) 生产阶段 |
 | `df::quant::fp8_linear` 单矩阵生产 scalar | [COMPUTE §9.3](../docs/COMPUTE.md#93-c-接口存储与失败)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `df::core::attention_projection` RoPE 前投影生产 scalar | [ATTENTION_PROJECTION §4](../docs/ATTENTION_PROJECTION.md#4-c-生产接口)；覆盖边界见 MODEL §4 | [P0038](p0038-attention-projection-closure.md) |
 | `tools/ckpt_attention_projection.py` 与 `df_attention_projection_ckpt_exec` 固定层真实权重组合 | [MODEL §4](../docs/MODEL.md#4-精确性链条)；操作约束见 [BUILD §7](../docs/BUILD.md#7-测试清单) | [P0038](p0038-attention-projection-closure.md) |

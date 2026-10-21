@@ -43,6 +43,8 @@ df_add_python_test(core.mhc "${PROJECT_SOURCE_DIR}/tests/core/test_mhc.py")
 df_add_python_test(core.mhc.wiring "${PROJECT_SOURCE_DIR}/tests/core/test_mhc_wiring.py")
 df_add_python_test(core.ffn "${PROJECT_SOURCE_DIR}/tests/core/test_ffn.py")
 df_add_python_test(core.attention_projection "${PROJECT_SOURCE_DIR}/tests/core/test_attention_projection.py")
+df_add_python_test(core.bf16_grouped_linear "${PROJECT_SOURCE_DIR}/tests/core/test_bf16_grouped_linear.py")
+df_add_python_test(core.attention_output_projection "${PROJECT_SOURCE_DIR}/tests/core/test_attention_output_projection.py")
 df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_router_expert.py"
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")
@@ -59,5 +61,7 @@ df_add_python_test(tools.ckpt_ffn "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_f
   --exe $<TARGET_FILE:df_ffn_ckpt_exec>)
 df_add_python_test(tools.ckpt_attention_projection "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_projection.py"
   --exe $<TARGET_FILE:df_attention_projection_ckpt_exec>)
+df_add_python_test(tools.ckpt_attention_output_projection "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_output_projection.py"
+  --exe $<TARGET_FILE:df_attention_output_projection_ckpt_exec>)
 df_add_python_test(tools.ckpt_linear "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_linear.py"
   --exe $<TARGET_FILE:df_quant_exec>)
