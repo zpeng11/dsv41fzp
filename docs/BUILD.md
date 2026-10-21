@@ -56,7 +56,7 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
-| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm 及 FFN 子层 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
+| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 
 缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
 
@@ -94,8 +94,12 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.mhc` | `tests/core/test_mhc.py`：mHC/RMSNorm 独立逐阶段期望、输入与环境契约、数值边界及错误链；契约见 [MHC](MHC.md) |
 | `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
 | `quant.fp8_linear` / `core.attention_projection` | `tests/quant/test_fp8_linear.py`、`tests/core/test_attention_projection.py`：矩阵与前投影参照增量；契约见 [COMPUTE §9](COMPUTE.md#9-单-token-fp8-矩阵投影)、[ATTENTION_PROJECTION](ATTENTION_PROJECTION.md) |
+| `core.bf16_grouped_linear` / `core.attention_output_projection` | `tests/core/test_bf16_grouped_linear.py`、`tests/core/test_attention_output_projection.py`：BF16 分组归约与输出投影参照、独立期望、布局/边界错误检出和环境检查；契约见 [ATTENTION_PROJECTION §6～§9](ATTENTION_PROJECTION.md#6-输出投影输入分组与输出) |
 | `quant.fp8_linear.scalar.*` | 矩阵公共消费者、存储/环境契约及 `test_fp8_linear_scalar.py` 参照对照、协议负控 |
 | `core.attention.scalar.*` | 完整模型形状公共消费者、组合存储/环境契约及 `test_attention_projection_scalar.py` 逐边界对照、错误接线和协议负控 |
+| `core.bf16_grouped.scalar.*` | BF16 分组公共消费者、存储/环境契约及 `test_bf16_grouped_linear_scalar.py` 上一级参照对照、舍入与协议负控 |
+| `core.attention_output.scalar.*` | 完整模型输出投影公共消费者、联合存储/环境契约及 `test_attention_output_projection_scalar.py` 实际接线、逐边界对照和协议负控 |
+| `tools.ckpt_attention_output_projection` / `core.attention_output.ckpt` | `tests/tools/test_ckpt_attention_output_projection.py`：四张量绑定、生产反量化与完整 BF16 转换核验、普通/观测合成集成及身份/协议负控；合成测试不依赖真实权重 |
 | `tools.ckpt_attention_projection` / `core.attention.ckpt` | `tests/tools/test_ckpt_attention_projection.py`：独立八张量读取绑定、实际 BF16 norm、对齐、稳定身份与执行器负控；合成测试不依赖真实权重 |
 | `core.ffn` | `tests/core/test_ffn.py`：实际 mHC/RMSNorm/完整 MoE 子层组合、独立边界期望、测试侧错误接线、联合快照/拒绝、运行边界注入与环境；契约见 [FFN](FFN.md) |
 | `core.ffn.scalar.parity` / `union` / `wiring` / `harness` | `tests/core/test_ffn_scalar.py`：生产组合边界对照 `ref/ffn.py`、联合拒绝、实际组件错误接线与执行器协议负控；只收集新增测试 |
@@ -166,6 +170,12 @@ mHC/RMSNorm 参照与受控接线可从任意目录执行 `PYTHONDONTWRITEBYTECO
 FFN 子层参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_ffn.py`，或 configure 后用 `ctest --test-dir <build> -R '^core\.ffn$' --verbose --output-on-failure --no-tests=error`。仅注册正常 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite all|combination|contract`（取一项）与重复 `--case <名称片段>`；只收集本文件新增测试，导入既有期望工具不执行旧套件，错误、skip、无匹配均非零退出。环境检查限 ENV-A，边界注入与真实组件组合证据分开；覆盖与验收分别见 MODEL §4、P0037。[代码]
 
 P0038 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/quant/test_fp8_linear.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_attention_projection.py`，或 configure 后运行 `ctest --test-dir <build> -R '^(quant\.fp8_linear|core\.attention_projection)$' --verbose --output-on-failure --no-tests=error`。仅注册 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite`、重复 `--case`，只收集新增测试；错误、skip、无匹配均非零退出。环境限 ENV-A，旧组件证据继承不重跑；覆盖与验收分别见 MODEL §4、P0038。[代码]
+
+P0039 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_bf16_grouped_linear.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_attention_output_projection.py`，或 configure 后运行 `ctest --test-dir <build> -R '^core\.(bf16_grouped_linear|attention_output_projection)$' --verbose --output-on-failure --no-tests=error`。仅注册 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope；驱动支持 `--suite` 与重复 `--case`，只收集新增测试，错误、skip、无匹配均非零退出。环境限 ENV-A；旧组件与 P0038 证据继承，不重跑旧套件或真实验收。完整模型形状用受控接线探针，小尺寸完成实际数值求值；覆盖与验收分别见 MODEL §4、P0039。[代码]
+
+P0039 生产增量仅构建 `df_bf16_grouped_linear_exec`、`df_bf16_grouped_linear_consumer`、`df_bf16_grouped_linear_contract`、`df_attention_output_projection_exec`、`df_attention_output_projection_consumer`、`df_attention_output_projection_contract` 与 `df_attention_output_projection_ckpt_exec`。运行 `ctest --test-dir <build> -R '^(core\.(bf16_grouped\.scalar\.|attention_output\.|compile_flags$)|tools\.ckpt_attention_output_projection$)' --verbose --output-on-failure --no-tests=error`；适用 Debug/Release 与既有 core ASan+UBSan scope，环境沿用 §3。quant-only 无新增生产入口，不扩大 scope；不复跑已审参照、旧全量或旧真实验收。[代码]
+
+P0039 固定层离线入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tools/ckpt_attention_output_projection.py <snapshot> --exe <debug>/tests/core/df_attention_output_projection_ckpt_exec --exe <release>/tests/core/df_attention_output_projection_ckpt_exec --json <new-report.json>`。正式入口要求已提交干净检出，报告必须位于 checkpoint 外且为新文件，无 dirty 绕过选项。生产反量化先生成临时 BF16 `wo_a`，完整载荷逐块对照反量化参照后，供普通/观测与多执行器复用；组合参照按同一输入只计算一次。保留原始/转换后载荷、输入、源码/执行器身份及 stdout/stderr，身份漂移、缺材料、转换或协议故障非零退出、不 skip。真实验收仅在合成与静态审阅稳定后集中运行；工具交付与合成通过不代表真实快照已验收，契约见 ATTENTION_PROJECTION §9，覆盖及证据分别归 MODEL §4、P0039。[代码]
 
 P0038 生产增量先构建 `df_fp8_linear_exec`、`df_fp8_linear_consumer`、`df_fp8_linear_contract` 及 `df_attention_projection_exec`、`df_attention_projection_consumer`、`df_attention_projection_contract`、`df_attention_projection_ckpt_exec`；点积核心提取的定向回归另需 `df_quant_exec`。随后运行 `ctest --test-dir <build> -R '^(quant\.fp8_linear\.scalar\.|core\.attention\.|tools\.ckpt_attention_projection$|quant\.fp8_dot\.(parity|contract|environment)$|(bb|quant|core)\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。Debug/Release 使用全部新增目标；既有 quant/core sanitizer 配置分别只构建本域新增目标并核对对应编译选项，环境沿用 §3，不扩大 scope。仅运行新增及实际修改影响的回归，不重跑已验收参照或旧全量。[代码]
 
