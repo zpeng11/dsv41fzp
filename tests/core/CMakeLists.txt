@@ -139,6 +139,27 @@ if(DF_TEST_SCOPE STREQUAL "core")
     --exe "$<TARGET_FILE:df_attention_output_projection_ckpt_exec>")
 endif()
 
+# P0040 exercises only the new fixed-model RoPE production boundary.
+add_executable(df_rope_exec rope_exec.cpp)
+target_include_directories(df_rope_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_rope_exec PRIVATE df_core df_cxx_baseline df_sanitize)
+
+add_executable(df_rope_consumer rope_consumer.cpp)
+target_link_libraries(df_rope_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
+add_test(NAME core.rope.scalar.consumer COMMAND df_rope_consumer)
+
+add_executable(df_rope_contract rope_contract.cpp)
+target_include_directories(df_rope_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_rope_contract PRIVATE df_core df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment numeric)
+  add_test(NAME core.rope.scalar.${_suite} COMMAND df_rope_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity numeric wiring harness)
+  df_add_python_test(core.rope.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_rope_scalar.py"
+    --exe "$<TARGET_FILE:df_rope_exec>" --suite ${_suite})
+endforeach()
+
 add_executable(df_router_consumer router_consumer.cpp)
 target_link_libraries(df_router_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
 add_test(NAME core.router.consumer COMMAND df_router_consumer)

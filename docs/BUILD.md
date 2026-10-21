@@ -95,6 +95,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `core.mhc.wiring` | `tests/core/test_mhc_wiring.py`：受控子层 Single-Pass 初始/跨层系数传递、实际 pre/Norm 输入与残差混合，以及错误接线数值反例 |
 | `quant.fp8_linear` / `core.attention_projection` | `tests/quant/test_fp8_linear.py`、`tests/core/test_attention_projection.py`：矩阵与前投影参照增量；契约见 [COMPUTE §9](COMPUTE.md#9-单-token-fp8-矩阵投影)、[ATTENTION_PROJECTION](ATTENTION_PROJECTION.md) |
 | `core.bf16_grouped_linear` / `core.attention_output_projection` | `tests/core/test_bf16_grouped_linear.py`、`tests/core/test_attention_output_projection.py`：BF16 分组归约与输出投影参照、独立期望、布局/边界错误检出和环境检查；契约见 [ATTENTION_PROJECTION §6～§9](ATTENTION_PROJECTION.md#6-输出投影输入分组与输出) |
+| `core.rope` | `tests/core/test_rope.py`：模型固定双配置频率与正逆旋转参照、独立认证、完整布局及存储/环境边界；契约见 [ROPE](ROPE.md) |
+| `core.rope.scalar.*` | 公共消费者、存储/失败与环境契约、`tests/core/test_rope_scalar.py` 对照已审参照及执行器负控；生产契约见 [ROPE §3～§4](ROPE.md#3-参照与生产接口) |
 | `quant.fp8_linear.scalar.*` | 矩阵公共消费者、存储/环境契约及 `test_fp8_linear_scalar.py` 参照对照、协议负控 |
 | `core.attention.scalar.*` | 完整模型形状公共消费者、组合存储/环境契约及 `test_attention_projection_scalar.py` 逐边界对照、错误接线和协议负控 |
 | `core.bf16_grouped.scalar.*` | BF16 分组公共消费者、存储/环境契约及 `test_bf16_grouped_linear_scalar.py` 上一级参照对照、舍入与协议负控 |
@@ -172,6 +174,10 @@ FFN 子层参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <rep
 P0038 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/quant/test_fp8_linear.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_attention_projection.py`，或 configure 后运行 `ctest --test-dir <build> -R '^(quant\.fp8_linear|core\.attention_projection)$' --verbose --output-on-failure --no-tests=error`。仅注册 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope。驱动支持 `--suite`、重复 `--case`，只收集新增测试；错误、skip、无匹配均非零退出。环境限 ENV-A，旧组件证据继承不重跑；覆盖与验收分别见 MODEL §4、P0038。[代码]
 
 P0039 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_bf16_grouped_linear.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_attention_output_projection.py`，或 configure 后运行 `ctest --test-dir <build> -R '^core\.(bf16_grouped_linear|attention_output_projection)$' --verbose --output-on-failure --no-tests=error`。仅注册 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope；驱动支持 `--suite` 与重复 `--case`，只收集新增测试，错误、skip、无匹配均非零退出。环境限 ENV-A；旧组件与 P0038 证据继承，不重跑旧套件或真实验收。完整模型形状用受控接线探针，小尺寸完成实际数值求值；覆盖与验收分别见 MODEL §4、P0039。[代码]
+
+P0040 参照入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_rope.py`，可从任意目录运行；支持 `--suite all|numeric|wiring|contract|environment` 与重复 `--case <片段>`，错误、skip、无匹配均非零退出。`core.rope` 仅注册正常 Debug/Release，命令为 `ctest --test-dir <build> -R '^core\.rope$' --verbose --output-on-failure --no-tests=error`；纯 Python 标准库，无需构建 C++、权重或网络，不进入 sanitizer scope。运行仅收集新增套件，不重跑旧组件或真实权重验收；覆盖与证据分别见 MODEL §4、P0040。[代码]
+
+P0040 生产增量只构建 `df_rope_exec`、`df_rope_consumer`、`df_rope_contract`，运行 `ctest --test-dir <build> -R '^core\.(rope\.scalar\.|compile_flags$)' --verbose --output-on-failure --no-tests=error`；适用正常 Debug/Release 与既有 core ASan+UBSan，环境沿用 §3，quant-only 无新增适用目标。Python 驱动为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_rope_scalar.py --exe <build>/tests/core/df_rope_exec --suite all`，支持 `parity|numeric|wiring|harness` 与重复 `--case`；不重跑上段参照或旧真实验收。执行器为测试专用 `rope-v1` 协议，不是模型加载器。[代码]
 
 P0039 生产增量仅构建 `df_bf16_grouped_linear_exec`、`df_bf16_grouped_linear_consumer`、`df_bf16_grouped_linear_contract`、`df_attention_output_projection_exec`、`df_attention_output_projection_consumer`、`df_attention_output_projection_contract` 与 `df_attention_output_projection_ckpt_exec`。运行 `ctest --test-dir <build> -R '^(core\.(bf16_grouped\.scalar\.|attention_output\.|compile_flags$)|tools\.ckpt_attention_output_projection$)' --verbose --output-on-failure --no-tests=error`；适用 Debug/Release 与既有 core ASan+UBSan scope，环境沿用 §3。quant-only 无新增生产入口，不扩大 scope；不复跑已审参照、旧全量或旧真实验收。[代码]
 
