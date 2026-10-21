@@ -4,19 +4,20 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0040 — 模型固定双配置 RoPE 闭环](p0040-rope-closure.md) | active | 已审实现阶段合入，独立干净三配置各 9/9；最终知识处置与结项待人工审议 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/rope.py` 固定双配置频率与正逆旋转参照 | [ROPE](../docs/ROPE.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0040](p0040-rope-closure.md) |
+| `df::core::rope_qkv` / `rope_attention_inverse` 生产 scalar | [ROPE §3～§4](../docs/ROPE.md#3-参照与生产接口)；覆盖边界见 MODEL §4 | [P0040](p0040-rope-closure.md) |
 | `ref/formats.py`、`ref/dequant.py` | [QUANT §2～§5](../docs/QUANT.md#2-位模式与零符号) | [P0006](p0006-ref-format-oracle.md) |
 | `ref/mhc.py` mHC/RMSNorm 参照与受控子层接线 | [MHC](../docs/MHC.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0035](p0035-mhc-rmsnorm-oracle.md) |
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |

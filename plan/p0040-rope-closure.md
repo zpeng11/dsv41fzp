@@ -1,10 +1,10 @@
 ---
 id: P0040
 title: 建立单 token 模型固定双配置 RoPE 的频率生成、正逆参照与生产 scalar 闭环
-status: active
+status: completed
 created: 2026-10-21
 updated: 2026-10-21
-knowledge: pending
+knowledge: updated
 docs: [docs/ROPE.md, docs/MODEL.md, docs/BUILD.md, docs/ATTENTION_PROJECTION.md, docs/QUANT.md]
 bench: []
 decisions: [D0011, D0030, D0031, D0032]
@@ -23,7 +23,7 @@ followups: []
 - [x] **数值、布局与接线检出**：两种配置覆盖位置起点、非零位置、长位置及合法上界，YaRN 频段边界、全部复数对、各 head 与共享 KV，验证未旋转区不变及 BF16 落点。错位置/配置、错相邻配对、错尾部或跨 head 串线、正逆符号颠倒、遗漏写回舍入等错误，须在同例正确基线下完成错误求值并产生阶段或输出差异；拒绝或执行器故障不计作数值检出。正向后逆向近似还原仅作辅助性质，不能代替逐阶段独立验证，不要求两次 BF16 舍入后精确还原。
 - [x] **存储、失败与环境**：按已审契约验证位置/配置拒绝、尺寸与字节计数、别名、输入与未使用尾部保护、工作区及结果/观测提交语义；方向由固定正逆入口约束，并由前项误接线检出承接，不为拒绝用例新增方向参数。分别覆盖外部非法输入和中间数值域失败。消费前投影结果时不得把上游成功等同于有限输入。新增成功/失败路径核对完整 MXCSR 与适用的舍入/下溢环境保证，不从已有算术组件外推新组合保证。
 - [x] **增量复现与证据成本**：只运行新增频率/旋转参照、生产、公共消费及实际修改影响的定向回归；在已提交干净检出、源码外完成 ENV-A 的 Debug/Release 与既有 sanitizer 范围内适用增量，无 skip、告警或非预期报告。用可复现 BF16 输入核对完整模型布局和约定数值边界；新增证明方法与位置覆盖范围明确，不重跑旧全量、旧数值全域证明或 P0038/P0039 真实权重验收。RoPE 无可学习权重，不人为增加 checkpoint 绑定闭环，不称为真实 attention 激活、官方 GPU parity 或性能证据。
-- [ ] **治理、知识与人工收尾**：实现走本项短命分支，计算提交携带有效 `Oracle:`；完成严格范围审计、差异格式及修改页引用核对。契约、参照、生产及最终知识处置分别人工审议；依 D0011 归档唯一数值契约与决策理由，交付后分别登记参照/生产覆盖与运行入口，回填 knowledge/followups 并同步 STATUS。阶段合入不替代结项。
+- [x] **治理、知识与人工收尾**：实现走本项短命分支，计算提交携带有效 `Oracle:`；完成严格范围审计、差异格式及修改页引用核对。契约、参照、生产及最终知识处置分别人工审议；依 D0011 归档唯一数值契约与决策理由，交付后分别登记参照/生产覆盖与运行入口，回填 knowledge/followups 并同步 STATUS。阶段合入不替代结项。
 
 ## 记录
 
@@ -32,12 +32,12 @@ followups: []
 - 前置 [P0038](p0038-attention-projection-closure.md) 与 [P0039](p0039-attention-output-projection-closure.md) 均已结项，本项不接收其遗留义务。前后边界见 [ATTENTION_PROJECTION §1～§2](../docs/ATTENTION_PROJECTION.md#1-输入与输出) 与 [§6](../docs/ATTENTION_PROJECTION.md#6-输出投影输入分组与输出)；既有量化/转换规则见 [QUANT](../docs/QUANT.md)，验证链与环境分别引用 [MODEL §4](../docs/MODEL.md#4-精确性链条)、[BUILD §1](../docs/BUILD.md#1-支持环境)。只复用需要的已验证机制，不改写旧 oracle 或公开语义。
 - 模型形状、固定配置及官方来源归 [MODEL §1、§2.4.1](../docs/MODEL.md#241-rope-位置配置)，新增数值和接口只见 [ROPE](../docs/ROPE.md)，实现取舍见 [D0032](decisions/d0032-rope-numerics.md)。同一 P 覆盖一个显式位置的两种配置、完整 Q/共享 KV 正向与 attention 输出逆向；不包含压缩 latent 的位置分组选择、生成或缓存，不扩成通用数学/rotary/tensor 框架。
 - 范围外：KV 动态量化与 cache 生命周期、打分/softmax/attn_sink/值聚合、Compressor/Indexer 与跨层共享、mHC/attn_norm attention 子层包装、完整 attention/block/模型、生产权重加载器与解码循环、多 token/batch/prefill 编排、Engram/DSpark/视觉路径、SIMD/CUDA、多卡、融合及性能优化；不承接 P0005、CI 或 bench 工作流。只读镜像与冻结工件不变，VERSION 仅随合并流程递增。
-- 知识去向：唯一契约归 ROPE，模型配置澄清归 MODEL §2.4.1，理由归 D0032；前后投影仅引用，不复制或改写其覆盖。参照/生产实际交付后才登记 MODEL §4、BUILD §7，STATUS 只记状态。契约与 D0032 已获批准，覆盖登记随实际交付推进；最终知识审议前 knowledge 保持 pending。
+- 知识去向：唯一契约归 ROPE，模型配置澄清归 MODEL §2.4.1，参照/生产覆盖归 MODEL §4，运行入口归 BUILD §7，理由归 D0032；前后投影仅引用，不复制或改写其覆盖。用户本次通过最终知识审议，knowledge 为 updated，STATUS 仅记录状态。
 
 ### 最终证据
 
 - 参照阶段，ENV-A：`ref/rope.py` / `_rope_math.py` 的双配置频率及正逆旋转，以独立 pi 恒等式、格点/中点与区间构造核对；新增 20/20 已人工通过，沿用 `scratch/p0040-reference/run-1792586381796190042/`，本次不重跑参照。生产普通/trace 共核心，完整模型公共消费、存储/环境与数值链已人工通过；审阅边界见 `scratch/p0040-production/review.md`。工作树阶段的数值证据由下述已提交干净复现接续，早期分配计数钩子告警已修复，不保留重复配置计数。
-- 已提交干净增量，ENV-A：实现 `642d9f087fec0868a2550828d940c8cc5a98a5ad` 以 `git clone --no-local --no-checkout` 独立克隆并 detached 检出至 `/tmp/p0040-clean-e0o38azo/repo`，三个构建目录均在该源码树外。只构建 `df_rope_exec`、`df_rope_consumer`、`df_rope_contract`；Debug/Release/core ASan+UBSan 各 9/9 CTest 通过，仅新增生产及受影响编译选项检查，无 skip、告警或 sanitizer 报告。起止 dirty=false、已跟踪文件指纹一致；命令、完整源码/执行器指纹及日志见 `scratch/p0040-clean/report.json` 与同目录配置/构建/运行日志。未重跑旧全量、旧参照、旧真实验收或 quant-only；RoPE 无可学习权重，不新增 checkpoint 闭环。独立只读证据核验无阻塞，377 个已跟踪文件及九个执行器身份一致；报告 SHA256：`f3c94ee13bae11aac0969890fde0d37159a05f61369934c490cd8060ae61475b`。提交范围 `8edd674..642d9f0` 严格审计 E=0 W=0 I=0，差异格式与修改页引用通过；最终知识处置及结项人工关口保留。
+- 已提交干净增量，ENV-A：实现 `642d9f087fec0868a2550828d940c8cc5a98a5ad` 以 `git clone --no-local --no-checkout` 独立克隆并 detached 检出至 `/tmp/p0040-clean-e0o38azo/repo`，三个构建目录均在该源码树外。只构建 `df_rope_exec`、`df_rope_consumer`、`df_rope_contract`；Debug/Release/core ASan+UBSan 各 9/9 CTest 通过，仅新增生产及受影响编译选项检查，无 skip、告警或 sanitizer 报告。起止 dirty=false、已跟踪文件指纹一致；命令、完整源码/执行器指纹及日志见 `scratch/p0040-clean/report.json` 与同目录配置/构建/运行日志。未重跑旧全量、旧参照、旧真实验收或 quant-only；RoPE 无可学习权重，不新增 checkpoint 闭环。独立只读证据核验无阻塞，377 个已跟踪文件及九个执行器身份一致；报告 SHA256：`f3c94ee13bae11aac0969890fde0d37159a05f61369934c490cd8060ae61475b`。提交范围 `8edd674..642d9f0` 严格审计 E=0 W=0 I=0，差异格式与修改页引用通过；最终知识处置及结项关口随本次人工审议完成，见评审处置。
 
 ### 评审处置
 
@@ -46,15 +46,17 @@ followups: []
 - 2026-10-21：用户审议同意 ROPE 契约与 D0032 并要求继续；契约关口通过，D0032 转 accepted，进入独立 Python 参照与新增定向验证，参照验收仍先于生产编码。
 - 2026-10-21：用户审议同意已交付参照并要求继续；参照关口通过，继承新增 20/20 及只读审阅证据，进入生产 scalar、公共消费与定向验证，生产及最终知识处置保留人工审议。
 - 2026-10-21：用户审议通过生产交付并要求推进下一步；生产关口通过，提交已审实现，推进独立干净检出增量及阶段合入，最终知识处置与结项仍待人工审议。
+- 2026-10-21：用户在已说明阶段合入、干净复现通过及剩余最终人工关口后审议通过并要求推进；据此接受最终证据与知识处置，完成结项，同步 completed、knowledge updated 与 STATUS，不重跑测试或改写阶段合入时的授权边界。
 
 ### 提交
 
 - `642d9f0`：已审契约、独立参照、生产 scalar、公共消费与定向验证入库，携带两条有效 Oracle；VERSION 未变。
 - `c6a1708`：归档独立干净增量并保留最终人工关口。
-- 本次 `--no-ff` 阶段合入已审实现与证据，合并流程将 VERSION 从 0.1.39 递增至 0.1.40；本项保持 active、knowledge pending，不据合入结项。
+- `60d9e61`：`--no-ff` 阶段合入已审实现与证据，合并流程将 VERSION 从 0.1.39 递增至 0.1.40；当时保留 active、knowledge pending，未据合入结项。
+- 本次仅提交最终人工批准与结项簿记，不重复合并或递增 VERSION。
 
 ## 收尾
 
-- 验收或停止依据：契约、参照与生产已获人工审议；干净增量见最终证据，最终知识处置及结项待人工审议。
-- 知识处置：pending；新增契约、决策及覆盖/运行入口的去向见范围与依据。
-- 剩余义务：待验收时核定；当前未移交义务，followups 为空。
+- 验收或停止依据：用户本次通过最终审议；继承已审参照、生产与 `642d9f0` 的独立干净三配置增量及证据核验，全部约定交付和人工关口完成。合入后实现未变、报告指纹一致，不重跑测试；不宣称完整 attention/block、真实模型激活、官方 GPU 等价或性能成立。
+- 知识处置：updated；频率及正逆旋转契约归 [ROPE](../docs/ROPE.md)，模型配置及验证覆盖归 [MODEL](../docs/MODEL.md)，操作入口归 [BUILD §7](../docs/BUILD.md#7-测试清单)，取舍理由归 [D0032](decisions/d0032-rope-numerics.md)。本次复用已归档知识，无需新增 docs 正文。
+- 剩余义务：无本项遗留或对外移交义务，followups 为空。KV 动态量化/cache、attention 打分及后续组合为独立未立项方向，不作为本项欠账；P0005 等既有范围外工作不变。
