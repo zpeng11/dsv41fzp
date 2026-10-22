@@ -11,11 +11,13 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0042 — 显式窗口快照上的单 token 纯 SWA 注意力闭环](p0042-swa-attention-closure.md) | active | 生产及工作树阶段证据已获人工审议，推进提交、独立干净增量与正式真实组合验收；最终知识处置及结项仍待人工审议 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/swa_attention.py` 纯 SWA 单步组合参照 | [SWA_ATTENTION](../docs/SWA_ATTENTION.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0042](p0042-swa-attention-closure.md) 已获人工审议的参照阶段 |
 | `ref/rope.py` 固定双配置频率与正逆旋转参照 | [ROPE](../docs/ROPE.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0040](p0040-rope-closure.md) |
 | `df::core::rope_qkv` / `rope_attention_inverse` 生产 scalar | [ROPE §3～§4](../docs/ROPE.md#3-参照与生产接口)；覆盖边界见 MODEL §4 | [P0040](p0040-rope-closure.md) |
 | `ref/sparse_attention.py` 单 query 无状态稀疏注意力参照 | [SPARSE_ATTENTION](../docs/SPARSE_ATTENTION.md)；覆盖边界见 MODEL §4 | [P0041](p0041-sparse-attention-closure.md) 参照阶段 |
@@ -63,7 +65,7 @@
 | `tools/ckpt_shared_expert.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定共享专家完整三矩阵边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作约束 | [P0033](p0033-checkpoint-shared-expert.md) |
 | `tools/ckpt_full_moe.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定层完整 MoE 真实 checkpoint 边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作与运行成本约束 | [P0034](p0034-checkpoint-full-moe.md) |
 
-复现命令与 CTest 入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。尚未立项：动态 KV 量化、同契约计算快路径、K-E1/K-E2 参照、SIMD/CUDA 与官方 GPU parity。
+复现命令与 CTest 入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。尚未立项：压缩 KV 与索引 K 的 FP4 动态量化、同契约计算快路径、K-E1/K-E2 参照、SIMD/CUDA 与官方 GPU parity。
 
 ## 其他入口与阻塞
 

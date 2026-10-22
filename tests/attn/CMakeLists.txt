@@ -31,3 +31,31 @@ target_link_libraries(df_sparse_attention_ckpt_exec PRIVATE df_attn df_cxx_basel
 df_add_python_test(attn.sparse_attention.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_sparse_attention.py"
   --exe "$<TARGET_FILE:df_sparse_attention_ckpt_exec>")
+
+add_executable(df_swa_attention_exec swa_attention_exec.cpp)
+target_include_directories(df_swa_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_swa_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_swa_attention_consumer swa_attention_consumer.cpp)
+target_link_libraries(df_swa_attention_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.swa_attention.scalar.consumer COMMAND df_swa_attention_consumer)
+
+add_executable(df_swa_attention_contract swa_attention_contract.cpp)
+target_include_directories(df_swa_attention_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_swa_attention_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME attn.swa_attention.scalar.${_suite}
+    COMMAND df_swa_attention_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract harness)
+  df_add_python_test(attn.swa_attention.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_attention_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_attention_exec>" --suite ${_suite})
+endforeach()
+
+add_executable(df_swa_attention_ckpt_exec swa_attention_ckpt_exec.cpp)
+target_include_directories(df_swa_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_swa_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.swa_attention.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_attention.py"
+  --exe "$<TARGET_FILE:df_swa_attention_ckpt_exec>")
