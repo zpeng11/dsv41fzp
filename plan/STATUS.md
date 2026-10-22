@@ -4,13 +4,14 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0041 — 单 query 无状态稀疏注意力计算核闭环](p0041-sparse-attention-closure.md) | active | 已审实现与正式干净验收证据已阶段合入 main；最终知识处置与结项保留人工关口 |
 
 ## 已验收入口
 
@@ -18,6 +19,9 @@
 | --- | --- | --- |
 | `ref/rope.py` 固定双配置频率与正逆旋转参照 | [ROPE](../docs/ROPE.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0040](p0040-rope-closure.md) |
 | `df::core::rope_qkv` / `rope_attention_inverse` 生产 scalar | [ROPE §3～§4](../docs/ROPE.md#3-参照与生产接口)；覆盖边界见 MODEL §4 | [P0040](p0040-rope-closure.md) |
+| `ref/sparse_attention.py` 单 query 无状态稀疏注意力参照 | [SPARSE_ATTENTION](../docs/SPARSE_ATTENTION.md)；覆盖边界见 MODEL §4 | [P0041](p0041-sparse-attention-closure.md) 参照阶段 |
+| `df::attn::sparse_attention` 生产 scalar | [SPARSE_ATTENTION §4](../docs/SPARSE_ATTENTION.md#4-生产接口工作区与失败)；覆盖边界见 MODEL §4 | [P0041](p0041-sparse-attention-closure.md) 生产阶段 |
+| `tools/ckpt_sparse_attention.py` 与 `df_sparse_attention_ckpt_exec` 固定层 sink 真实权重组合 | [SPARSE_ATTENTION §5](../docs/SPARSE_ATTENTION.md#5-固定层-sink-绑定与知识路由)；覆盖边界见 MODEL §4 | [P0041](p0041-sparse-attention-closure.md) 已提交干净增量 |
 | `ref/formats.py`、`ref/dequant.py` | [QUANT §2～§5](../docs/QUANT.md#2-位模式与零符号) | [P0006](p0006-ref-format-oracle.md) |
 | `ref/mhc.py` mHC/RMSNorm 参照与受控子层接线 | [MHC](../docs/MHC.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0035](p0035-mhc-rmsnorm-oracle.md) |
 | `df_core` mHC/RMSNorm 生产 scalar | [MHC §6](../docs/MHC.md#6-生产-c-scalar)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0036](p0036-mhc-rmsnorm-scalar.md) |
