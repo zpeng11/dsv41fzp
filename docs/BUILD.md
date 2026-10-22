@@ -57,8 +57,9 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
 | `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
+| `df_attn` | STATIC | 单 query 无状态稀疏注意力 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
 
-缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
+缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层、稀疏注意力及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
 
 ## 5. 数值前提
 
@@ -96,6 +97,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `quant.fp8_linear` / `core.attention_projection` | `tests/quant/test_fp8_linear.py`、`tests/core/test_attention_projection.py`：矩阵与前投影参照增量；契约见 [COMPUTE §9](COMPUTE.md#9-单-token-fp8-矩阵投影)、[ATTENTION_PROJECTION](ATTENTION_PROJECTION.md) |
 | `core.bf16_grouped_linear` / `core.attention_output_projection` | `tests/core/test_bf16_grouped_linear.py`、`tests/core/test_attention_output_projection.py`：BF16 分组归约与输出投影参照、独立期望、布局/边界错误检出和环境检查；契约见 [ATTENTION_PROJECTION §6～§9](ATTENTION_PROJECTION.md#6-输出投影输入分组与输出) |
 | `core.rope` | `tests/core/test_rope.py`：模型固定双配置频率与正逆旋转参照、独立认证、完整布局及存储/环境边界；契约见 [ROPE](ROPE.md) |
+| `attn.sparse_attention.math` / `attn.sparse_attention` | `tests/attn/test_sparse_attention_math.py`、`tests/attn/test_sparse_attention.py`：固定常量/指数独立认证、分块注意力参照、索引读取、舍入边界及环境检查；契约见 [SPARSE_ATTENTION](SPARSE_ATTENTION.md) |
+| `attn.sparse_attention.scalar.*` / `attn.sparse_attention.ckpt` | 公共消费者、联合存储/失败与环境、`tests/attn/test_sparse_attention_scalar.py` 对照已审参照及协议负控、`tests/tools/test_ckpt_sparse_attention.py` 合成 sink 绑定；契约见 [SPARSE_ATTENTION §4～§5](SPARSE_ATTENTION.md#4-生产接口工作区与失败) |
 | `core.rope.scalar.*` | 公共消费者、存储/失败与环境契约、`tests/core/test_rope_scalar.py` 对照已审参照及执行器负控；生产契约见 [ROPE §3～§4](ROPE.md#3-参照与生产接口) |
 | `quant.fp8_linear.scalar.*` | 矩阵公共消费者、存储/环境契约及 `test_fp8_linear_scalar.py` 参照对照、协议负控 |
 | `core.attention.scalar.*` | 完整模型形状公共消费者、组合存储/环境契约及 `test_attention_projection_scalar.py` 逐边界对照、错误接线和协议负控 |
@@ -176,6 +179,12 @@ P0038 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 p
 P0039 参照仅需标准库：从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_bf16_grouped_linear.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_attention_output_projection.py`，或 configure 后运行 `ctest --test-dir <build> -R '^core\.(bf16_grouped_linear|attention_output_projection)$' --verbose --output-on-failure --no-tests=error`。仅注册 Debug/Release，无需 C++ build、权重或网络，不进入 sanitizer scope；驱动支持 `--suite` 与重复 `--case`，只收集新增测试，错误、skip、无匹配均非零退出。环境限 ENV-A；旧组件与 P0038 证据继承，不重跑旧套件或真实验收。完整模型形状用受控接线探针，小尺寸完成实际数值求值；覆盖与验收分别见 MODEL §4、P0039。[代码]
 
 P0040 参照入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_rope.py`，可从任意目录运行；支持 `--suite all|numeric|wiring|contract|environment` 与重复 `--case <片段>`，错误、skip、无匹配均非零退出。`core.rope` 仅注册正常 Debug/Release，命令为 `ctest --test-dir <build> -R '^core\.rope$' --verbose --output-on-failure --no-tests=error`；纯 Python 标准库，无需构建 C++、权重或网络，不进入 sanitizer scope。运行仅收集新增套件，不重跑旧组件或真实权重验收；覆盖与证据分别见 MODEL §4、P0040。[代码]
+
+P0041 参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/attn/test_sparse_attention_math.py` 与 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/attn/test_sparse_attention.py`；后者支持 `--suite all|numeric|contract|environment` 与重复 `--case <片段>`，无匹配非零退出，两套件均拒绝 skip。仅注册正常 Debug/Release，configure 后可用 `ctest --test-dir <build> -R '^attn\.sparse_attention(\.math)?$' --verbose --output-on-failure --no-tests=error`；纯 Python 标准库，无需 C++ build、权重或网络，不进入 sanitizer scope。只运行新增套件，旧组件及旧真实权重验收不重跑；覆盖与证据分别见 MODEL §4、P0041。[代码]
+
+P0041 生产增量只构建 `df_sparse_attention_exec`、`df_sparse_attention_consumer`、`df_sparse_attention_contract`、`df_sparse_attention_ckpt_exec` 及其生产库依赖，运行 `ctest --test-dir <build> -R '^(attn\.sparse_attention\.(scalar\.|ckpt$)|(bb|core)\.compile_flags$)' --verbose --output-on-failure --no-tests=error`。适用正常 Debug/Release 与既有 core ASan+UBSan；不新增 scope、不运行上段参照或旧真实验收。Python 驱动为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/attn/test_sparse_attention_scalar.py --exe <build>/tests/attn/df_sparse_attention_exec --suite all`；测试专用协议 `sparse-attention-v1` 不作生产模型加载器。[代码]
+
+P0041 固定 sink 离线入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tools/ckpt_sparse_attention.py <snapshot> --exe <build>/tests/attn/df_sparse_attention_ckpt_exec --json <new-report.json>`，可重复 `--exe` 比较多个执行器；`--reference` 只指定 inventory 使用的官方配置镜像，不替换本仓数值参照。正式 CLI 要求已提交干净检出，无 dirty 绕过开关；内部工作树验证报告须标为非正式阶段证据，不能替代干净验收。只读取固定 sink 的完整载荷，与人工 Q/KV/索引求值；缺材料、协议或身份稳定性故障非零退出、不 skip。覆盖与验收证据分别见 MODEL §4、P0041。[代码]
 
 P0040 生产增量只构建 `df_rope_exec`、`df_rope_consumer`、`df_rope_contract`，运行 `ctest --test-dir <build> -R '^core\.(rope\.scalar\.|compile_flags$)' --verbose --output-on-failure --no-tests=error`；适用正常 Debug/Release 与既有 core ASan+UBSan，环境沿用 §3，quant-only 无新增适用目标。Python 驱动为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/core/test_rope_scalar.py --exe <build>/tests/core/df_rope_exec --suite all`，支持 `parity|numeric|wiring|harness` 与重复 `--case`；不重跑上段参照或旧真实验收。执行器为测试专用 `rope-v1` 协议，不是模型加载器。[代码]
 

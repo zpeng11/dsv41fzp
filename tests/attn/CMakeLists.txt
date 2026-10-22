@@ -1,0 +1,33 @@
+# P0041 production sparse-attention executor, public consumer and contract suites.
+
+add_executable(df_sparse_attention_exec sparse_attention_exec.cpp)
+target_include_directories(df_sparse_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_sparse_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_sparse_attention_consumer sparse_attention_consumer.cpp)
+target_link_libraries(df_sparse_attention_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.sparse_attention.scalar.consumer COMMAND df_sparse_attention_consumer)
+
+add_executable(df_sparse_attention_contract sparse_attention_contract.cpp)
+target_include_directories(df_sparse_attention_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_sparse_attention_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME attn.sparse_attention.scalar.${_suite}
+    COMMAND df_sparse_attention_contract --suite ${_suite})
+endforeach()
+
+foreach(_suite IN ITEMS parity math harness)
+  df_add_python_test(attn.sparse_attention.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_sparse_attention_scalar.py"
+    --exe "$<TARGET_FILE:df_sparse_attention_exec>" --suite ${_suite})
+endforeach()
+df_add_python_test(attn.sparse_attention.scalar.contract_parity
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_sparse_attention_scalar.py"
+  --exe "$<TARGET_FILE:df_sparse_attention_exec>" --suite contract)
+
+add_executable(df_sparse_attention_ckpt_exec sparse_attention_ckpt_exec.cpp)
+target_include_directories(df_sparse_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_sparse_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.sparse_attention.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_sparse_attention.py"
+  --exe "$<TARGET_FILE:df_sparse_attention_ckpt_exec>")

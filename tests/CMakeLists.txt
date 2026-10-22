@@ -13,6 +13,7 @@ if(NOT DF_TEST_SCOPE STREQUAL "core")
 endif()
 if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(core)
+  add_subdirectory(attn)
 endif()
 
 if(DF_TEST_SCOPE STREQUAL "quant")
@@ -46,6 +47,8 @@ df_add_python_test(core.attention_projection "${PROJECT_SOURCE_DIR}/tests/core/t
 df_add_python_test(core.bf16_grouped_linear "${PROJECT_SOURCE_DIR}/tests/core/test_bf16_grouped_linear.py")
 df_add_python_test(core.attention_output_projection "${PROJECT_SOURCE_DIR}/tests/core/test_attention_output_projection.py")
 df_add_python_test(core.rope "${PROJECT_SOURCE_DIR}/tests/core/test_rope.py")
+df_add_python_test(attn.sparse_attention.math "${PROJECT_SOURCE_DIR}/tests/attn/test_sparse_attention_math.py")
+df_add_python_test(attn.sparse_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_sparse_attention.py")
 df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_router_expert.py"
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")

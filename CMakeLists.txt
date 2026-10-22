@@ -16,6 +16,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_subdirectory(src/quant)
 if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(src/core)
+  add_subdirectory(src/attn)
 endif()
 
 enable_testing()
