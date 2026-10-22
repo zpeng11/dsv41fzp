@@ -11,7 +11,6 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0041 — 单 query 无状态稀疏注意力计算核闭环](p0041-sparse-attention-closure.md) | active | 已审实现与正式干净验收证据已阶段合入 main；最终知识处置与结项保留人工关口 |
 
 ## 已验收入口
 
