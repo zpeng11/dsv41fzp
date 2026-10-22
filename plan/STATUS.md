@@ -4,18 +4,22 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环，以及显式窗口快照上的单 token 纯 SWA 组合参照、生产 scalar 与固定层真实权重组合验证。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0042 — 显式窗口快照上的单 token 纯 SWA 注意力闭环](p0042-swa-attention-closure.md) | active | 已依据人工批准阶段合入；独立干净三配置增量及正式真实组合通过，最终知识处置及结项仍待人工审议 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/swa_attention.py` 纯 SWA 单步组合参照 | [SWA_ATTENTION](../docs/SWA_ATTENTION.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0042](p0042-swa-attention-closure.md) 已获人工审议的参照阶段 |
+| `df::attn::swa_attention` 纯 SWA 单步生产 scalar | [SWA_ATTENTION §5](../docs/SWA_ATTENTION.md#5-c-生产接口与存储)；覆盖边界见 MODEL §4 | [P0042](p0042-swa-attention-closure.md) 已获人工审议的生产与独立干净增量 |
+| `tools/ckpt_swa_attention.py` 与 `df_swa_attention_ckpt_exec` 固定层真实组合 | [SWA_ATTENTION §6](../docs/SWA_ATTENTION.md#6-固定层绑定与验证路由)；覆盖边界见 MODEL §4 | [P0042](p0042-swa-attention-closure.md) 正式干净真实组合 |
 | `ref/rope.py` 固定双配置频率与正逆旋转参照 | [ROPE](../docs/ROPE.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0040](p0040-rope-closure.md) |
 | `df::core::rope_qkv` / `rope_attention_inverse` 生产 scalar | [ROPE §3～§4](../docs/ROPE.md#3-参照与生产接口)；覆盖边界见 MODEL §4 | [P0040](p0040-rope-closure.md) |
 | `ref/sparse_attention.py` 单 query 无状态稀疏注意力参照 | [SPARSE_ATTENTION](../docs/SPARSE_ATTENTION.md)；覆盖边界见 MODEL §4 | [P0041](p0041-sparse-attention-closure.md) 参照阶段 |
@@ -63,7 +67,7 @@
 | `tools/ckpt_shared_expert.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定共享专家完整三矩阵边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作约束 | [P0033](p0033-checkpoint-shared-expert.md) |
 | `tools/ckpt_full_moe.py` | [MODEL §4](../docs/MODEL.md#4-精确性链条) 的固定层完整 MoE 真实 checkpoint 边界；[BUILD §7](../docs/BUILD.md#7-测试清单) 的操作与运行成本约束 | [P0034](p0034-checkpoint-full-moe.md) |
 
-复现命令与 CTest 入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。尚未立项：动态 KV 量化、同契约计算快路径、K-E1/K-E2 参照、SIMD/CUDA 与官方 GPU parity。
+复现命令与 CTest 入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。尚未立项：压缩 KV 与索引 K 的 FP4 动态量化、同契约计算快路径、K-E1/K-E2 参照、SIMD/CUDA 与官方 GPU parity。
 
 ## 其他入口与阻塞
 
