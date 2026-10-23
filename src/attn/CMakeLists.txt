@@ -1,7 +1,8 @@
 # P0041 production single-query sparse attention.
 add_library(df_attn STATIC sparse_attention.cpp sparse_attention_detail.h
   sparse_attention_math.cpp sparse_attention_math.h
-  swa_attention.cpp swa_attention_detail.h)
+  swa_attention.cpp swa_attention_detail.h
+  swa_sublayer.cpp swa_sublayer_detail.h)
 target_include_directories(df_attn PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(df_attn PUBLIC cxx_std_20)
 target_link_libraries(df_attn PRIVATE df_core df_quant df_cxx_baseline df_strict_fp df_sanitize)

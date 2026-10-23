@@ -11,11 +11,13 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0043 — 纯 SWA Attention 子层闭环](p0043-swa-attention-sublayer-closure.md) | active | 生产及工作树证据已获人工批准；提交已审实现后推进独立干净增量、正式真实组合与阶段合入，最终人工收尾保留 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/swa_sublayer.py` 纯 SWA Attention 子层参照 | [SWA_SUBLAYER §1～§3](../docs/SWA_SUBLAYER.md#1-输入与结果)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0043](p0043-swa-attention-sublayer-closure.md) 已获人工审议的参照阶段 |
 | `ref/swa_attention.py` 纯 SWA 单步组合参照 | [SWA_ATTENTION](../docs/SWA_ATTENTION.md)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0042](p0042-swa-attention-closure.md) 已获人工审议的参照阶段 |
 | `df::attn::swa_attention` 纯 SWA 单步生产 scalar | [SWA_ATTENTION §5](../docs/SWA_ATTENTION.md#5-c-生产接口与存储)；覆盖边界见 MODEL §4 | [P0042](p0042-swa-attention-closure.md) 已获人工审议的生产与独立干净增量 |
 | `tools/ckpt_swa_attention.py` 与 `df_swa_attention_ckpt_exec` 固定层真实组合 | [SWA_ATTENTION §6](../docs/SWA_ATTENTION.md#6-固定层绑定与验证路由)；覆盖边界见 MODEL §4 | [P0042](p0042-swa-attention-closure.md) 正式干净真实组合 |
