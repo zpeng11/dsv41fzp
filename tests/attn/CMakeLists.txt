@@ -59,3 +59,31 @@ target_link_libraries(df_swa_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline
 df_add_python_test(attn.swa_attention.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_attention.py"
   --exe "$<TARGET_FILE:df_swa_attention_ckpt_exec>")
+
+add_executable(df_swa_sublayer_exec swa_sublayer_exec.cpp)
+target_include_directories(df_swa_sublayer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_swa_sublayer_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_swa_sublayer_consumer swa_sublayer_consumer.cpp)
+target_link_libraries(df_swa_sublayer_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.swa_sublayer.scalar.consumer COMMAND df_swa_sublayer_consumer)
+
+add_executable(df_swa_sublayer_contract swa_sublayer_contract.cpp)
+target_include_directories(df_swa_sublayer_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_swa_sublayer_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME attn.swa_sublayer.scalar.${_suite}
+    COMMAND df_swa_sublayer_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract harness)
+  df_add_python_test(attn.swa_sublayer.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_sublayer_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_sublayer_exec>" --suite ${_suite})
+endforeach()
+
+add_executable(df_swa_sublayer_ckpt_exec swa_sublayer_ckpt_exec.cpp)
+target_include_directories(df_swa_sublayer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_swa_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.swa_sublayer.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_sublayer.py"
+  --exe "$<TARGET_FILE:df_swa_sublayer_ckpt_exec>")
