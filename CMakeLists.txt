@@ -17,6 +17,7 @@ add_subdirectory(src/quant)
 if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(src/core)
   add_subdirectory(src/attn)
+  add_subdirectory(src/block)
 endif()
 
 enable_testing()
