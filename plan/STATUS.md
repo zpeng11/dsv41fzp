@@ -11,7 +11,6 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0043 — 纯 SWA Attention 子层闭环](p0043-swa-attention-sublayer-closure.md) | active | 已审实现及独立干净/正式真实组合证据已阶段合入 main；仅余最终知识处置与结项人工审议 |
 
 ## 已验收入口
 
