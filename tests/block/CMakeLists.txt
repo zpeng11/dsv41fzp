@@ -1,0 +1,44 @@
+# P0044 production SWA-Block scalar executor, public consumer and contract suites.
+
+add_executable(df_swa_block_exec swa_block_exec.cpp)
+target_include_directories(df_swa_block_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_swa_block_exec PRIVATE
+  df_block df_attn df_core df_cxx_baseline df_sanitize)
+
+add_executable(df_swa_block_consumer swa_block_consumer.cpp)
+target_link_libraries(df_swa_block_consumer PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+add_test(NAME block.swa_block.scalar.consumer COMMAND df_swa_block_consumer)
+
+add_executable(df_swa_block_contract swa_block_contract.cpp)
+target_include_directories(df_swa_block_contract PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_swa_block_contract PRIVATE
+  df_block df_attn df_core df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME block.swa_block.scalar.${_suite}
+    COMMAND df_swa_block_contract --suite ${_suite})
+endforeach()
+
+foreach(_suite IN ITEMS parity contract harness)
+  df_add_python_test(block.swa_block.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_block_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_block_exec>" --suite ${_suite})
+endforeach()
+
+# P0044 test-only fixed-layer checkpoint executor.
+add_executable(df_swa_block_ckpt_exec swa_block_ckpt_exec.cpp)
+target_include_directories(df_swa_block_ckpt_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_swa_block_ckpt_exec PRIVATE
+  df_block df_attn df_core df_cxx_baseline df_sanitize)
+df_add_python_test(block.swa_block.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_block.py"
+  --exe "$<TARGET_FILE:df_swa_block_ckpt_exec>")

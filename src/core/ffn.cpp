@@ -22,7 +22,7 @@ using MutableBytes = std::span<std::byte>;
 using df::quant::SharedExpertMatrix;
 
 constexpr std::size_t kStatisticLimit = std::size_t{1} << 24;
-constexpr std::size_t kWorkspacePrefixCount = 33;
+constexpr std::size_t kWorkspacePrefixCount = detail::kFfnWorkspacePrefixCount;
 
 std::size_t checked_product(std::size_t left, std::size_t right, const char* message) {
   if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left) {
@@ -49,29 +49,7 @@ template <class Visit>
 void for_each_read(std::span<const std::uint16_t> residual,
                    std::span<const std::uint32_t> incoming_pre,
                    const FfnParams& params, Visit visit) {
-  visit(residual);
-  visit(incoming_pre);
-  visit(params.hc.fn_bits);
-  visit(params.hc.scale_bits);
-  visit(params.hc.base_bits);
-  visit(params.norm_weight);
-  visit(params.gate.weight_bf16);
-  visit(params.bias);
-  visit(params.experts);
-  if (params.bias_vl.has_value()) {
-    visit(*params.bias_vl);
-  }
-  for (const RoutedExpert& expert : params.experts) {
-    for (const df::quant::ExpertMatrix matrix : {expert.w1, expert.w2, expert.w3}) {
-      visit(matrix.w_packed);
-      visit(matrix.scale_b);
-    }
-  }
-  for (const SharedExpertMatrix matrix :
-       {params.shared_w1, params.shared_w2, params.shared_w3}) {
-    visit(matrix.w_codes);
-    visit(matrix.scale_b);
-  }
+  detail::for_each_ffn_read(residual, incoming_pre, params, visit);
 }
 
 template <class Visit>
@@ -129,21 +107,11 @@ void check_all_ranges(std::span<const std::uint16_t> residual,
   }
 }
 
-struct Sizes {
-  std::size_t d;
-  std::size_t length;
-  std::size_t routed_h;
-  std::size_t routed_input_groups;
-  std::size_t routed_hidden_groups;
-  std::size_t shared_input_groups;
-  std::size_t shared_hidden_groups;
-};
-
-Sizes validate_metadata(std::span<const std::uint16_t> residual,
-                        std::span<const std::uint32_t> incoming_pre,
-                        const FfnParams& params, const FfnWorkspace& work,
-                        std::span<std::uint16_t> out,
-                        const detail::FfnTrace* trace) {
+detail::FfnSizes validate_metadata(std::span<const std::uint16_t> residual,
+                                   std::span<const std::uint32_t> incoming_pre,
+                                   const FfnParams& params, const FfnWorkspace& work,
+                                   std::span<std::uint16_t> out,
+                                   const detail::FfnTrace* trace) {
   check_all_ranges(residual, incoming_pre, params, work, out, trace);
 
   const std::size_t d = params.hc.dim;
@@ -199,13 +167,13 @@ Sizes validate_metadata(std::span<const std::uint16_t> residual,
     throw std::invalid_argument("FFN routed and shared experts must use D and one common I");
   }
 
-  return Sizes{d,
-               length,
-               routed.h,
-               routed.input_groups,
-               routed.hidden_groups,
-               shared.input_groups,
-               shared.hidden_groups};
+  return detail::FfnSizes{d,
+                          length,
+                          routed.h,
+                          routed.input_groups,
+                          routed.hidden_groups,
+                          shared.input_groups,
+                          shared.hidden_groups};
 }
 
 template <class T, std::size_t N>
@@ -215,46 +183,12 @@ void push(std::array<MutableBytes, N>& writes, std::size_t& count,
 }
 
 std::array<MutableBytes, kWorkspacePrefixCount> workspace_prefixes(
-    const FfnWorkspace& work, const FfnParams& params, const Sizes& sizes) {
+    const FfnWorkspace& work, const FfnParams& params, const detail::FfnSizes& sizes) {
   std::array<MutableBytes, kWorkspacePrefixCount> writes{};
   std::size_t count = 0;
-  push(writes, count, work.pre.collapsed_bits.first(sizes.d));
-  push(writes, count, work.norm.normalized_bits.first(sizes.d));
-  push(writes, count, work.norm.weighted_bits.first(sizes.d));
-  push(writes, count, work.moe.routed.router.linear_bits.first(params.gate.n));
-  push(writes, count, work.moe.routed.router.temp_bits.first(params.gate.n));
-  push(writes, count, work.moe.routed.router.softplus_bits.first(params.gate.n));
-  push(writes, count, work.moe.routed.router.score_bits.first(params.gate.n));
-  push(writes, count, work.moe.routed.router.selection_bits.first(params.gate.n));
-  push(writes, count, work.moe.routed.expert.input_codes.first(sizes.d));
-  push(writes, count,
-       work.moe.routed.expert.input_scales.first(sizes.routed_input_groups));
-  push(writes, count, work.moe.routed.expert.gate.first(sizes.routed_h));
-  push(writes, count, work.moe.routed.expert.up.first(sizes.routed_h));
-  push(writes, count, work.moe.routed.expert.hidden.first(sizes.routed_h));
-  push(writes, count, work.moe.routed.expert.hidden_codes.first(sizes.routed_h));
-  push(writes, count,
-       work.moe.routed.expert.hidden_scales.first(sizes.routed_hidden_groups));
-  push(writes, count, work.moe.routed.expert_output.first(sizes.d));
-  push(writes, count, work.moe.routed.accumulator_bits.first(sizes.d));
-  push(writes, count, work.moe.shared.input_codes.first(sizes.d));
-  push(writes, count,
-       work.moe.shared.input_scales.first(sizes.shared_input_groups));
-  push(writes, count, work.moe.shared.gate.first(sizes.routed_h));
-  push(writes, count, work.moe.shared.up.first(sizes.routed_h));
-  push(writes, count, work.moe.shared.hidden.first(sizes.routed_h));
-  push(writes, count, work.moe.shared.hidden_codes.first(sizes.routed_h));
-  push(writes, count,
-       work.moe.shared.hidden_scales.first(sizes.shared_hidden_groups));
-  push(writes, count, work.moe.routed_bits.first(sizes.d));
-  push(writes, count, work.moe.shared_output.first(sizes.d));
-  push(writes, count, work.moe.merged_bits.first(sizes.d));
-  push(writes, count, work.post.expanded_bits.first(sizes.length));
-  push(writes, count, work.post.mixed_bits.first(sizes.length));
-  push(writes, count, work.post.merged_bits.first(sizes.length));
-  push(writes, count, work.collapsed_bf16.first(sizes.d));
-  push(writes, count, work.normalized_bf16.first(sizes.d));
-  push(writes, count, work.moe_bf16.first(sizes.d));
+  detail::for_each_ffn_workspace_prefix(
+      work, params, sizes,
+      [&](auto values) { push(writes, count, values); });
   if (count != writes.size()) {
     throw std::logic_error("FFN workspace prefix inventory is inconsistent");
   }
@@ -265,7 +199,8 @@ void validate_storage(std::span<const std::uint16_t> residual,
                       std::span<const std::uint32_t> incoming_pre,
                       const FfnParams& params, const FfnWorkspace& work,
                       std::span<std::uint16_t> out,
-                      const detail::FfnTrace* trace, const Sizes& sizes) {
+                      const detail::FfnTrace* trace,
+                      const detail::FfnSizes& sizes) {
   const auto workspace = workspace_prefixes(work, params, sizes);
   const MutableBytes out_full = std::as_writable_bytes(out);
   for (std::size_t i = 0; i < workspace.size(); ++i) {
@@ -342,11 +277,7 @@ void require_finite_fp32(std::span<const std::uint32_t> values,
   }
 }
 
-void validate_external_contents(std::span<const std::uint16_t> residual,
-                                std::span<const std::uint32_t> incoming_pre,
-                                const FfnParams& params) {
-  require_finite_bf16(residual, "FFN residual contains nonfinite BF16 values");
-  require_finite_fp32(incoming_pre, "FFN incoming pre contains nonfinite FP32 values");
+void validate_parameter_contents(const FfnParams& params) {
   require_finite_fp32(params.hc.fn_bits, "FFN mHC projection contains nonfinite FP32 values");
   require_finite_fp32(params.hc.scale_bits, "FFN mHC scale contains nonfinite FP32 values");
   require_finite_fp32(params.hc.base_bits, "FFN mHC base contains nonfinite FP32 values");
@@ -361,6 +292,14 @@ void validate_external_contents(std::span<const std::uint16_t> residual,
       params.shared_w3);
 }
 
+void validate_external_contents(std::span<const std::uint16_t> residual,
+                                std::span<const std::uint32_t> incoming_pre,
+                                const FfnParams& params) {
+  require_finite_bf16(residual, "FFN residual contains nonfinite BF16 values");
+  require_finite_fp32(incoming_pre, "FFN incoming pre contains nonfinite FP32 values");
+  validate_parameter_contents(params);
+}
+
 std::array<std::uint32_t, kMhcCopies> evaluate(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, FfnParams params,
@@ -371,7 +310,7 @@ std::array<std::uint32_t, kMhcCopies> evaluate(
   const detail::FfnTrace trace_snapshot =
       trace == nullptr ? detail::FfnTrace{} : *trace;
 
-  const Sizes sizes =
+  const detail::FfnSizes sizes =
       validate_metadata(residual, incoming_pre, params_snapshot, work_snapshot, out,
                         trace == nullptr ? nullptr : &trace_snapshot);
   validate_storage(residual, incoming_pre, params_snapshot, work_snapshot, out,
@@ -411,6 +350,32 @@ std::array<std::uint32_t, kMhcCopies> evaluate(
 }  // namespace
 
 namespace detail {
+
+FfnSizes validate_ffn_metadata(std::span<const std::uint16_t> residual,
+                               std::span<const std::uint32_t> incoming_pre,
+                               const FfnParams& params, const FfnWorkspace& work,
+                               std::span<std::uint16_t> out,
+                               const FfnTrace* trace) {
+  return validate_metadata(residual, incoming_pre, params, work, out, trace);
+}
+
+void validate_ffn_storage(std::span<const std::uint16_t> residual,
+                          std::span<const std::uint32_t> incoming_pre,
+                          const FfnParams& params, const FfnWorkspace& work,
+                          std::span<std::uint16_t> out, const FfnTrace* trace,
+                          const FfnSizes& sizes) {
+  validate_storage(residual, incoming_pre, params, work, out, trace, sizes);
+}
+
+void validate_ffn_contents(std::span<const std::uint16_t> residual,
+                           std::span<const std::uint32_t> incoming_pre,
+                           const FfnParams& params) {
+  validate_external_contents(residual, incoming_pre, params);
+}
+
+void validate_ffn_parameter_contents(const FfnParams& params) {
+  validate_parameter_contents(params);
+}
 
 std::array<std::uint32_t, kMhcCopies> trace_ffn(
     std::span<const std::uint16_t> residual,

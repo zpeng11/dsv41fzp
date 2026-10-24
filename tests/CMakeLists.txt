@@ -14,6 +14,7 @@ endif()
 if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(core)
   add_subdirectory(attn)
+  add_subdirectory(block)
 endif()
 
 if(DF_TEST_SCOPE STREQUAL "quant")
@@ -51,6 +52,7 @@ df_add_python_test(attn.sparse_attention.math "${PROJECT_SOURCE_DIR}/tests/attn/
 df_add_python_test(attn.sparse_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_sparse_attention.py")
 df_add_python_test(attn.swa_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_swa_attention.py")
 df_add_python_test(attn.swa_sublayer "${PROJECT_SOURCE_DIR}/tests/attn/test_swa_sublayer.py")
+df_add_python_test(block.swa_block "${PROJECT_SOURCE_DIR}/tests/block/test_swa_block.py")
 df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_router_expert.py"
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")
