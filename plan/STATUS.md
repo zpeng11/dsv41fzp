@@ -10,6 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0045 — layer.1 单 token Engram 消费闭环](p0045-engram-consumption-closure.md) | active | 生产及工作树证据已获批准；推进独立干净增量与正式真实消费，最终知识及结项保留人工审议 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
