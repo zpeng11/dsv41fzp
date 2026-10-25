@@ -42,3 +42,46 @@ target_link_libraries(df_swa_block_ckpt_exec PRIVATE
 df_add_python_test(block.swa_block.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_block.py"
   --exe "$<TARGET_FILE:df_swa_block_ckpt_exec>")
+
+# P0046 layer.1 production composition and fixed-layer test executor.
+add_executable(df_layer1_block_exec layer1_block_exec.cpp)
+target_include_directories(df_layer1_block_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_layer1_block_exec PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+
+add_executable(df_layer1_block_consumer layer1_block_consumer.cpp)
+target_link_libraries(df_layer1_block_consumer PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+add_test(NAME block.layer1_block.scalar.consumer COMMAND df_layer1_block_consumer)
+
+add_executable(df_layer1_block_contract layer1_block_contract.cpp)
+target_include_directories(df_layer1_block_contract PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_layer1_block_contract PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment certification)
+  add_test(NAME block.layer1_block.scalar.${_suite}
+    COMMAND df_layer1_block_contract --suite ${_suite})
+endforeach()
+
+foreach(_suite IN ITEMS parity contract harness certification)
+  df_add_python_test(block.layer1_block.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_layer1_block_scalar.py"
+    --exe "$<TARGET_FILE:df_layer1_block_exec>" --suite ${_suite})
+endforeach()
+
+add_executable(df_layer1_block_ckpt_exec layer1_block_ckpt_exec.cpp)
+target_include_directories(df_layer1_block_ckpt_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_layer1_block_ckpt_exec PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+df_add_python_test(block.layer1_block.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_layer1_block.py"
+  --exe "$<TARGET_FILE:df_layer1_block_ckpt_exec>")

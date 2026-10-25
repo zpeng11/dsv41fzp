@@ -27,19 +27,14 @@ using df::core::detail::FfnSizes;
 using detail::SwaBlockShape;
 using detail::SwaBlockTrace;
 
-constexpr std::size_t kBlockTemporaryCount = 2;
-constexpr std::size_t kBlockWriteCount =
-    df::attn::detail::kSwaSublayerWriteCount + kBlockTemporaryCount +
-    df::core::detail::kFfnWorkspacePrefixCount;
+constexpr std::size_t kBlockWriteCount = detail::kSwaBlockWriteCount;
 constexpr std::size_t kTracePrefixCount = 2;
 constexpr std::size_t kFormalOutputCount = 2;
 
 static_assert(kBlockWriteCount == 90,
               "block preflight must cover both sublayers and its two temporaries");
 
-struct Range {
-  std::uintptr_t begin, end;
-};
+using Range = detail::SwaBlockRange;
 
 template <class T>
 Range range(std::span<T> values) {
@@ -66,10 +61,7 @@ void disjoint(Range left, Range right) {
   }
 }
 
-struct Sizes {
-  SwaSublayerCounts attention;
-  FfnSizes ffn;
-};
+using Sizes = detail::SwaBlockCounts;
 
 // The metadata phase touches no payload. The expert descriptor table is range
 // checked before its entries are read, so all descriptors and lengths can be
@@ -135,11 +127,11 @@ Sizes validate_metadata(std::span<const std::uint16_t> residual,
 
 // Writes are the 55 Attention workspace prefixes, the two block temporaries and
 // the 33 FFN workspace prefixes. Formal outputs are not part of this list.
-std::array<Range, kBlockWriteCount> block_writes(
+detail::SwaBlockWrites block_writes(
     const SwaSublayerInventory& attention_inventory,
     const SwaBlockWorkspace& work, const SwaBlockParams& params,
     const Sizes& sizes) {
-  std::array<Range, kBlockWriteCount> writes{};
+  detail::SwaBlockWrites writes{};
   std::size_t count = 0;
   const auto push = [&](Range value) {
     if (count == writes.size()) {
@@ -317,6 +309,38 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
 }  // namespace
 
 namespace detail {
+
+SwaBlockCounts validate_swa_block_metadata(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    std::span<const std::uint16_t> history, const SwaBlockParams& params,
+    const SwaBlockWorkspace& work, std::span<std::uint16_t> out,
+    std::span<std::uint16_t> current_kv_out, const SwaBlockTrace* trace,
+    SwaBlockShape shape, unsigned max_precision) {
+  std::array<std::uint32_t, df::core::kMhcCopies> future_pre{};
+  return validate_metadata(residual, incoming_pre, position, history, params,
+                           work, out, current_kv_out, trace, shape,
+                           max_precision, future_pre);
+}
+
+SwaBlockWrites swa_block_writes(
+    const df::attn::detail::SwaSublayerInventory& attention_inventory,
+    const SwaBlockWorkspace& work, const SwaBlockParams& params,
+    const SwaBlockCounts& counts) {
+  return block_writes(attention_inventory, work, params, counts);
+}
+
+void validate_swa_block_storage(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre,
+    std::span<const std::uint16_t> history, const SwaBlockParams& params,
+    const SwaBlockWorkspace& work, std::span<std::uint16_t> out,
+    std::span<std::uint16_t> current_kv_out, const SwaBlockTrace* trace,
+    const SwaBlockCounts& counts) {
+  std::array<std::uint32_t, df::core::kMhcCopies> future_pre{};
+  validate_storage(residual, incoming_pre, history, params, work, out,
+                   current_kv_out, trace, counts, future_pre);
+}
 
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_block(
     std::span<const std::uint16_t> residual,
