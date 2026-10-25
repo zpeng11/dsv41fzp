@@ -87,3 +87,31 @@ target_link_libraries(df_swa_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline 
 df_add_python_test(attn.swa_sublayer.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_sublayer.py"
   --exe "$<TARGET_FILE:df_swa_sublayer_ckpt_exec>")
+
+add_executable(df_engram_exec engram_exec.cpp)
+target_include_directories(df_engram_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_engram_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_engram_consumer engram_consumer.cpp)
+target_link_libraries(df_engram_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.engram.scalar.consumer COMMAND df_engram_consumer)
+
+add_executable(df_engram_contract engram_contract.cpp)
+target_include_directories(df_engram_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_engram_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME attn.engram.scalar.${_suite}
+    COMMAND df_engram_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract harness)
+  df_add_python_test(attn.engram.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_engram_scalar.py"
+    --exe "$<TARGET_FILE:df_engram_exec>" --suite ${_suite})
+endforeach()
+
+add_executable(df_engram_ckpt_exec engram_ckpt_exec.cpp)
+target_include_directories(df_engram_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_engram_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.engram.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_engram.py"
+  --exe "$<TARGET_FILE:df_engram_ckpt_exec>")

@@ -50,6 +50,7 @@ df_add_python_test(core.attention_output_projection "${PROJECT_SOURCE_DIR}/tests
 df_add_python_test(core.rope "${PROJECT_SOURCE_DIR}/tests/core/test_rope.py")
 df_add_python_test(attn.sparse_attention.math "${PROJECT_SOURCE_DIR}/tests/attn/test_sparse_attention_math.py")
 df_add_python_test(attn.sparse_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_sparse_attention.py")
+df_add_python_test(attn.engram "${PROJECT_SOURCE_DIR}/tests/attn/test_engram.py")
 df_add_python_test(attn.swa_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_swa_attention.py")
 df_add_python_test(attn.swa_sublayer "${PROJECT_SOURCE_DIR}/tests/attn/test_swa_sublayer.py")
 df_add_python_test(block.swa_block "${PROJECT_SOURCE_DIR}/tests/block/test_swa_block.py")

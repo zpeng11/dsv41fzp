@@ -10,12 +10,15 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0045 — layer.1 单 token Engram 消费闭环](p0045-engram-consumption-closure.md) | active | 生产已获批准；独立干净增量、正式真实消费及只读核验通过，已阶段合入 main；最终知识及结项保留人工审议 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/engram.py` layer.1 单 token Engram 消费参照 | [ENGRAM §1～§3](../docs/ENGRAM.md#1-材料与责任边界)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0045](p0045-engram-consumption-closure.md) 已获人工审议的参照阶段 |
+| `df::attn::engram_consume` 生产 scalar | [ENGRAM §4](../docs/ENGRAM.md#4-生产接口与提交)；覆盖边界见 MODEL §4 | [P0045](p0045-engram-consumption-closure.md) 已审生产及独立干净增量 |
 | `ref/swa_block.py` layer.0 单 token 完整 Block 参照 | [SWA_BLOCK §1～§3](../docs/SWA_BLOCK.md#1-输入与结果)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0044](p0044-swa-block-closure.md) 已获人工审议的参照阶段 |
 | `df::block::swa_block` layer.0 完整 Block 生产 scalar | [SWA_BLOCK §4](../docs/SWA_BLOCK.md#4-c-生产接口与存储)；覆盖边界见 MODEL §4 | [P0044](p0044-swa-block-closure.md) 已审生产及独立干净增量 |
 | `tools/ckpt_swa_block.py` 与 `df_swa_block_ckpt_exec` 首层完整 Block 真实组合 | [SWA_BLOCK §5](../docs/SWA_BLOCK.md#5-固定层绑定与验证路由)；覆盖边界见 MODEL §4 | [P0044](p0044-swa-block-closure.md) 正式干净真实组合及最终人工验收 |
