@@ -58,7 +58,7 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
 | `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 | `df_attn` | STATIC | 单 query 无状态稀疏注意力与纯 SWA 单步组合 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
-| `df_block` | STATIC | layer.0 单 token 完整纯 SWA Block scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_attn`、`df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
+| `df_block` | STATIC | layer.0 纯 SWA Block 与 layer.1 Engram 前缀完整层的单 token scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；链接 `df_attn`、`df_core`、`df_quant`，私有链接 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
 
 缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层、稀疏注意力及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
 
@@ -103,6 +103,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `attn.engram.scalar.*` / `attn.engram.ckpt` | 公共完整形状消费、存储/失败/资源/环境，`test_engram_scalar.py` 上级参照对照与协议负控，`test_ckpt_engram.py` 同行字节绑定及身份/协议合成验证；契约见 ENGRAM §4～§5 |
 | `attn.swa_attention` | `tests/attn/test_swa_attention.py`：纯 SWA 组合参照、独立接缝期望、窗口与错误接线、预检/快照及环境；契约见 [SWA_ATTENTION](SWA_ATTENTION.md) |
 | `attn.swa_sublayer` | `tests/attn/test_swa_sublayer.py`：mHC/RMSNorm 与纯 SWA 子层参照、独立接缝期望、系数/残差错误接线、联合预检/快照、失败交付及环境；契约见 [SWA_SUBLAYER §1～§3](SWA_SUBLAYER.md#1-输入与结果) |
+| `block.layer1_block` | `tests/block/test_layer1_block.py`：layer.1 Engram/纯 SWA 组合参照、独立接缝期望、联合预检/快照、错误接线、失败传播及 Python 环境；契约见 [LAYER1_BLOCK §1～§2](LAYER1_BLOCK.md#1-输入接线与结果) |
+| `block.layer1_block.scalar.*` / `block.layer1_block.ckpt` | 完整形状公共消费、存储/失败/资源/环境、`test_layer1_block_scalar.py` 上级参照对照及协议负控、`test_ckpt_layer1_block.py` 同层联合绑定/区间映射/身份合成验证；契约见 LAYER1_BLOCK §3～§4 |
 | `block.swa_block` | `tests/block/test_swa_block.py`：首层 Attention/FFN 组合参照、独立残差/pre 接缝期望、联合预检/快照、失败传播、错误接线及环境；契约见 [SWA_BLOCK §1～§3](SWA_BLOCK.md#1-输入与结果) |
 | `block.swa_block.scalar.*` / `block.swa_block.ckpt` | 公共消费者、整层存储/失败/资源/环境、`tests/block/test_swa_block_scalar.py` 对照 Block 参照及错误接线/协议负控、`tests/tools/test_ckpt_swa_block.py` 合成联合绑定；契约见 [SWA_BLOCK §4～§5](SWA_BLOCK.md#4-c-生产接口与存储) |
 | `attn.swa_sublayer.scalar.*` / `attn.swa_sublayer.ckpt` | 公共消费者、联合存储/失败/资源/环境、`tests/attn/test_swa_sublayer_scalar.py` 直接对照子层参照及错误接线/协议负控、`tests/tools/test_ckpt_swa_sublayer.py` 合成注意力与 hc/norm 绑定；契约见 [SWA_SUBLAYER §4～§5](SWA_SUBLAYER.md#4-c-生产接口与存储) |
@@ -194,6 +196,12 @@ P0041 参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/t
 P0042 参照可从任意目录执行 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/attn/test_swa_attention.py`，支持 `--suite all|combination|contract|environment` 与重复 `--case <片段>`，错误、skip、无匹配均非零退出。`attn.swa_attention` 仅注册正常 Debug/Release，configure 后可用 `ctest --test-dir <build> -R '^attn\.swa_attention$' --verbose --output-on-failure --no-tests=error`；纯 Python 标准库，无需 C++ build、权重或网络，不扩大 sanitizer scope。两个配置使用同一 Python 入口，可仅核对注册并复用一次完整新增套件结果；只导入既有独立期望 helper，不收集或重跑旧套件。小尺寸执行真实组件链，完整模型形状仅作受控接线探针，运行域注入与真实可达证据分开；覆盖与审议归 MODEL §4、P0042。[代码]
 
 P0043 参照入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/attn/test_swa_sublayer.py`，可从任意目录运行；支持 `--suite all|combination|contract|environment` 与重复 `--case <片段>`，错误、skip、无匹配均非零退出。`attn.swa_sublayer` 仅注册正常 Debug/Release，configure 后可用 `ctest --test-dir <build> -R '^attn\.swa_sublayer$' --verbose --output-on-failure --no-tests=error`；纯 Python 标准库，无需 C++ build、权重或网络，不进入 sanitizer scope。两个配置核对同一 Python 入口并复用一次完整新增套件结果，不重跑旧套件；小尺寸真实链、完整模型受控接线和运行域注入分别标记，覆盖与审议归 MODEL §4、P0043。[代码]
+
+P0046 参照入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tests/block/test_layer1_block.py`，可从任意目录运行；支持 `--suite all|combination|contract|environment` 与重复 `--case <片段>`，错误/skip/无匹配非零退出。`block.layer1_block` 仅注册正常 Debug/Release，configure 后可用 `ctest --test-dir <build> -R '^block\.layer1_block$' --verbose --output-on-failure --no-tests=error`；只需 Python 标准库及 ENV-A，不需 C++ build、权重或网络。两配置核对注册并复用一次新增套件结果，不进入 sanitizer scope、不收集导入的旧测试。小尺寸真实数值、完整模型受控接线及边界注入的覆盖区分只归 MODEL §4，证据和人工关口归 P0046。[代码]
+
+P0046 生产增量构建 `df_layer1_block_exec df_layer1_block_consumer df_layer1_block_contract df_layer1_block_ckpt_exec`，适用 Debug/Release 与既有 core ASan+UBSan。CTest 可筛选 `^(block\.layer1_block\.(scalar\.|ckpt$)|(bb|core)\.compile_flags$)`；避免重复参照时只跑 consumer/contract/environment/certification 与编译选项，再各运行一次 `tests/block/test_layer1_block_scalar.py --suite all`、`tests/tools/test_ckpt_layer1_block.py --suite all`，用重复 `--exe` 汇集 Debug/Release。两个驱动的 `--asan-exe` 均为追加执行器，搭配 `--asan-preload <g++ -print-file-name=libasan.so 的结果>`，不要同时把同一 ASan 路径列入 `--exe`；预载仅作用于指定 C++ 子进程，不给 Python/CTest/编译器整体预载。C++ 的 `--suite certification` 与 scalar 同名 suite 可定向复验两个预算来源；不扩大 sanitizer scope，不重跑已审参照或旧昂贵验收。[代码]
+
+P0046 固定层离线入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tools/ckpt_layer1_block.py <snapshot> --exe <debug>/tests/block/df_layer1_block_ckpt_exec --exe <release>/tests/block/df_layer1_block_ckpt_exec --json <new-report.json>`，可用 `--hash-ids '<有序十进制列表或 JSON>'` 提供显式行号。正式 CLI 要求新进程、已提交干净检出、完整模型形状及一次新参照，报告在 checkpoint 外独占创建；内部 worktree/synthetic 不替代 formal_clean。仅按所选行读取表字节，其他载荷按 descriptor 区间映射，不能因共 shard 映射整张表。保留原始/转换载荷与实际源码/模块/执行器身份，支持代码闭包不等于全仓执行溯源；缺材料、协议或身份故障非零退出、不 skip。正式真实消费不进 CTest，待生产获审后集中运行，契约见 LAYER1_BLOCK §4，覆盖与验收归 MODEL §4、P0046。[代码]
 
 P0045 的新增运行入口如下，环境限 ENV-A，数值/存储规则只见 [ENGRAM](ENGRAM.md)，覆盖与审议归 MODEL §4、P0045。[代码]
 

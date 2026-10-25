@@ -11,6 +11,14 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0046 — layer.1 单 token 完整层闭环](p0046-layer1-block-closure.md) | active | 生产及工作树证据已获批准；推进已提交独立干净增量与 layer.1 正式真实权重，保留最终人工审议 |
+
+## 待审入口
+
+| 入口 | 契约 | 审议与证据 |
+| --- | --- | --- |
+| `ref/layer1_block.py` layer.1 单 token 完整层参照 | [LAYER1_BLOCK §1～§2](../docs/LAYER1_BLOCK.md#1-输入接线与结果)；覆盖见 MODEL §4 | [P0046](p0046-layer1-block-closure.md) 参照阶段已获人工批准 |
+| `df::block::layer1_block`、`tools/ckpt_layer1_block.py` 与测试执行器 | LAYER1_BLOCK §3～§4；覆盖见 MODEL §4 | P0046 生产与合成证据已获批准；独立干净及正式真实证据待验收 |
 
 ## 已验收入口
 

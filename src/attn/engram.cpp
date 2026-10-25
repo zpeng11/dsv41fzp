@@ -33,14 +33,8 @@ constexpr std::uint32_t kClampBits = 0x358637BDu;
 constexpr std::size_t kGroup = 32;
 constexpr std::size_t kStatisticLimit = std::size_t{1} << 24;
 
-struct Counts {
-  std::size_t d, c, j;
-  std::size_t hidden, key_length, scale_length, n;
-};
-
-struct Range {
-  std::uintptr_t begin, end;
-};
+using Counts = detail::EngramCounts;
+using Range = detail::EngramRange;
 
 std::size_t product(std::size_t left, std::size_t right, const char* message) {
   if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
@@ -152,19 +146,28 @@ void check_metadata(std::span<const std::uint16_t> residual,
   }
 }
 
+std::array<Range, detail::kEngramReadCount> read_ranges(
+    std::span<const std::uint16_t> residual, const EngramParams& params) {
+  return {range(residual), range(params.rows.hash_ids), range(params.rows.w_codes),
+          range(params.rows.scales), range(params.wkv.w_codes),
+          range(params.wkv.scale_b), range(params.q_weight_bf16),
+          range(params.k_weight_bf16)};
+}
+
+std::array<Range, detail::kEngramWriteCount> write_ranges(
+    const EngramWorkspace& work, const Counts& size) {
+  return {range(work.rows_bf16.first(size.key_length)),
+          range(work.wkv_linear.input_codes.first(size.key_length)),
+          range(work.wkv_linear.input_scales.first(size.scale_length)),
+          range(work.kv_bf16.first(size.n)),
+          range(work.merged_bits.first(size.hidden))};
+}
+
 void check_storage(std::span<const std::uint16_t> residual, const EngramParams& params,
                    const EngramWorkspace& work, std::span<std::uint16_t> out,
                    const detail::EngramTrace* trace, const Counts& size) {
-  const std::array<Range, 8> reads{
-      range(residual), range(params.rows.hash_ids), range(params.rows.w_codes),
-      range(params.rows.scales), range(params.wkv.w_codes), range(params.wkv.scale_b),
-      range(params.q_weight_bf16), range(params.k_weight_bf16)};
-
-  const std::array<Range, 5> workspace_prefixes{
-      range(work.rows_bf16.first(size.key_length)),
-      range(work.wkv_linear.input_codes.first(size.key_length)),
-      range(work.wkv_linear.input_scales.first(size.scale_length)),
-      range(work.kv_bf16.first(size.n)), range(work.merged_bits.first(size.hidden))};
+  const auto reads = read_ranges(residual, params);
+  const auto workspace_prefixes = write_ranges(work, size);
 
   const Range output_full = range(out);
   const Range output_prefix = range(out.first(size.hidden));
@@ -454,6 +457,40 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
 }  // namespace
 
 namespace detail {
+
+EngramCounts validate_engram_metadata(std::span<const std::uint16_t> residual_bf16,
+                                     const EngramParams& params,
+                                     const EngramWorkspace& work,
+                                     std::span<std::uint16_t> out,
+                                     const EngramTrace* trace, EngramShape shape,
+                                     unsigned max_precision) {
+  const Counts size = counts(shape);
+  check_metadata(residual_bf16, params, work, out, trace, size);
+  check_precision(max_precision);
+  return size;
+}
+
+EngramInventory engram_inventory(std::span<const std::uint16_t> residual_bf16,
+                                const EngramParams& params,
+                                const EngramWorkspace& work,
+                                const EngramCounts& size) {
+  return EngramInventory{read_ranges(residual_bf16, params),
+                         write_ranges(work, size)};
+}
+
+void validate_engram_storage(std::span<const std::uint16_t> residual_bf16,
+                             const EngramParams& params,
+                             const EngramWorkspace& work,
+                             std::span<std::uint16_t> out,
+                             const EngramTrace* trace,
+                             const EngramCounts& size) {
+  check_storage(residual_bf16, params, work, out, trace, size);
+}
+
+void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,
+                              const EngramParams& params) {
+  check_contents(residual_bf16, params);
+}
 
 void evaluate_engram(std::span<const std::uint16_t> residual_bf16, EngramParams params,
                      EngramWorkspace work, std::span<std::uint16_t> out,
