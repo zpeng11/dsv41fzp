@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0047 — layer.0→layer.1 单 token 连续前向闭环](p0047-two-layer-forward-closure.md) | active | 生产/联合工具及工作树增量已获批准；进入提交后干净验证与正式双层真实权重，最终人工收尾保留 |
+| [P0047 — layer.0→layer.1 单 token 连续前向闭环](p0047-two-layer-forward-closure.md) | active | 已审实现的独立干净三配置增量及正式双层真实组合通过；阶段合入后保留最终证据/知识人工审议 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
@@ -18,7 +18,7 @@
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
 | `ref/two_layer_forward.py` 固定双层连续前向参照 | [TWO_LAYER_FORWARD §1～§2](../docs/TWO_LAYER_FORWARD.md#1-输入与连续接线)；覆盖见 MODEL §4 | [P0047](p0047-two-layer-forward-closure.md) 已获人工审议的参照及新增验证 |
-| `df::block::two_layer_forward` 固定双层生产 scalar | [TWO_LAYER_FORWARD §3](../docs/TWO_LAYER_FORWARD.md#3-c-接口与整体提交)；覆盖见 MODEL §4 | P0047 已审生产及工作树增量，正式干净验证在办 |
+| `df::block::two_layer_forward` 固定双层生产 scalar | [TWO_LAYER_FORWARD §3](../docs/TWO_LAYER_FORWARD.md#3-c-接口与整体提交)；覆盖见 MODEL §4 | P0047 已审生产及独立干净三配置增量；最终审议保留 |
 | `ref/layer1_block.py` layer.1 单 token 完整层参照 | [LAYER1_BLOCK §1～§2](../docs/LAYER1_BLOCK.md#1-输入接线与结果)；覆盖见 MODEL §4 | [P0046](p0046-layer1-block-closure.md) 已获人工审议的参照阶段 |
 | `df::block::layer1_block` 完整层生产 scalar | [LAYER1_BLOCK §3](../docs/LAYER1_BLOCK.md#3-c-生产接口与整层提交)；覆盖见 MODEL §4 | P0046 已审生产及独立干净三配置增量 |
 | `tools/ckpt_layer1_block.py` 与 `df_layer1_block_ckpt_exec` 固定层真实组合 | [LAYER1_BLOCK §4](../docs/LAYER1_BLOCK.md#4-layer1-真实绑定与知识路由)；覆盖见 MODEL §4 | P0046 正式干净真实组合及最终人工验收 |
