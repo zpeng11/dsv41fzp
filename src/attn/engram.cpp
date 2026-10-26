@@ -247,7 +247,7 @@ void require_finite_fp32(std::uint32_t bits, const char* message) {
   }
 }
 
-void check_contents(std::span<const std::uint16_t> residual, const EngramParams& params) {
+void check_row_contents(const EngramParams& params) {
   for (const std::int64_t row : params.rows.hash_ids) {
     if (row < 0 || static_cast<std::uint64_t>(row) >= detail::kEngramTableRows) {
       throw std::invalid_argument("Engram hash id is outside the table");
@@ -264,11 +264,27 @@ void check_contents(std::span<const std::uint16_t> residual, const EngramParams&
     }
   }
   df::quant::detail::validate_fp8_matrix_contents(params.wkv);
-  require_finite_bf16(residual, "Engram residual contains nonfinite BF16 values");
+}
+
+void check_gate_contents(const EngramParams& params) {
   require_finite_bf16(params.q_weight_bf16,
                       "Engram q weight contains nonfinite BF16 values");
   require_finite_bf16(params.k_weight_bf16,
                       "Engram k weight contains nonfinite BF16 values");
+}
+
+void check_parameter_contents(const EngramParams& params) {
+  check_row_contents(params);
+  check_gate_contents(params);
+}
+
+// Keeps the original first-rejection order: the residual is checked between the
+// row material and the gate weights.
+void check_contents(std::span<const std::uint16_t> residual,
+                    const EngramParams& params) {
+  check_row_contents(params);
+  require_finite_bf16(residual, "Engram residual contains nonfinite BF16 values");
+  check_gate_contents(params);
 }
 
 std::uint32_t widen(std::uint16_t bits) noexcept {
@@ -490,6 +506,10 @@ void validate_engram_storage(std::span<const std::uint16_t> residual_bf16,
 void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,
                               const EngramParams& params) {
   check_contents(residual_bf16, params);
+}
+
+void validate_engram_parameter_contents(const EngramParams& params) {
+  check_parameter_contents(params);
 }
 
 void evaluate_engram(std::span<const std::uint16_t> residual_bf16, EngramParams params,

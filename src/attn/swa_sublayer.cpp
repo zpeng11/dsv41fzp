@@ -442,17 +442,14 @@ void require_finite_fp32(std::span<const std::uint32_t> values, const char* mess
   }
 }
 
-void validate_contents(std::span<const std::uint16_t> residual,
-                       std::span<const std::uint32_t> incoming_pre,
-                       std::span<const std::uint16_t> history,
-                       const SwaSublayerParams& params) {
-  require_finite_bf16(residual, "SWA sublayer requires finite residual BF16");
-  require_finite_fp32(incoming_pre, "SWA sublayer requires finite incoming pre FP32");
+void validate_prefix_parameter_contents(const SwaSublayerParams& params) {
   require_finite_fp32(params.hc.fn_bits, "SWA sublayer requires finite mHC projection FP32");
   require_finite_fp32(params.hc.scale_bits, "SWA sublayer requires finite mHC scale FP32");
   require_finite_fp32(params.hc.base_bits, "SWA sublayer requires finite mHC base FP32");
   require_finite_bf16(params.norm_weight, "SWA sublayer requires finite norm weight BF16");
-  require_finite_bf16(history, "SWA sublayer requires finite history BF16");
+}
+
+void validate_suffix_parameter_contents(const SwaSublayerParams& params) {
   require_finite_bf16(params.attention.projection.q_norm_weight,
                       "SWA sublayer requires finite q norm BF16");
   require_finite_bf16(params.attention.projection.kv_norm_weight,
@@ -467,6 +464,24 @@ void validate_contents(std::span<const std::uint16_t> residual,
   }
   require_finite_fp32(params.attention.sink,
                       "SWA sublayer requires finite sink FP32");
+}
+
+void validate_parameter_contents(const SwaSublayerParams& params) {
+  validate_prefix_parameter_contents(params);
+  validate_suffix_parameter_contents(params);
+}
+
+// The order matches the original entry so the first rejected material does not
+// change when the parameter-only adapter is used by a composing caller.
+void validate_contents(std::span<const std::uint16_t> residual,
+                       std::span<const std::uint32_t> incoming_pre,
+                       std::span<const std::uint16_t> history,
+                       const SwaSublayerParams& params) {
+  require_finite_bf16(residual, "SWA sublayer requires finite residual BF16");
+  require_finite_fp32(incoming_pre, "SWA sublayer requires finite incoming pre FP32");
+  validate_prefix_parameter_contents(params);
+  require_finite_bf16(history, "SWA sublayer requires finite history BF16");
+  validate_suffix_parameter_contents(params);
 }
 
 SwaAttentionWorkspace attention_work(const SwaAttentionWorkspace& work,
@@ -606,6 +621,10 @@ void validate_swa_sublayer_contents(
     std::span<const std::uint32_t> incoming_pre,
     std::span<const std::uint16_t> history, const SwaSublayerParams& params) {
   validate_contents(residual, incoming_pre, history, params);
+}
+
+void validate_swa_sublayer_parameter_contents(const SwaSublayerParams& params) {
+  validate_parameter_contents(params);
 }
 
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_sublayer(

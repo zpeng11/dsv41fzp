@@ -70,6 +70,8 @@ void validate_engram_storage(std::span<const std::uint16_t> residual_bf16,
 void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,
                               const EngramParams& params);
 
+void validate_engram_parameter_contents(const EngramParams& params);
+
 // Trace spans may exceed their stage; only the effective prefix is written while
 // the complete span stays protected from every other output. A private budget of
 // zero or one legal doubling attempt exercises certification failure.

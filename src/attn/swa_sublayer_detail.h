@@ -76,6 +76,8 @@ void validate_swa_sublayer_contents(
     std::span<const std::uint32_t> incoming_pre,
     std::span<const std::uint16_t> history, const SwaSublayerParams& params);
 
+void validate_swa_sublayer_parameter_contents(const SwaSublayerParams& params);
+
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_sublayer(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre,
