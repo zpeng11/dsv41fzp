@@ -85,3 +85,30 @@ target_link_libraries(df_layer1_block_ckpt_exec PRIVATE
 df_add_python_test(block.layer1_block.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_layer1_block.py"
   --exe "$<TARGET_FILE:df_layer1_block_ckpt_exec>")
+
+# P0047 fixed two-layer production consumers and directed acceptance.
+foreach(_target IN ITEMS exec consumer contract ckpt_exec)
+  add_executable(df_two_layer_forward_${_target} two_layer_forward_${_target}.cpp)
+  target_link_libraries(df_two_layer_forward_${_target} PRIVATE
+    df_block df_cxx_baseline df_sanitize)
+  if(NOT _target STREQUAL "consumer")
+    target_include_directories(df_two_layer_forward_${_target} PRIVATE
+      "${PROJECT_SOURCE_DIR}/src/block"
+      "${PROJECT_SOURCE_DIR}/src/attn"
+      "${PROJECT_SOURCE_DIR}/src/core")
+  endif()
+endforeach()
+add_test(NAME block.two_layer_forward.scalar.consumer
+  COMMAND df_two_layer_forward_consumer)
+foreach(_suite IN ITEMS contract environment certification)
+  add_test(NAME block.two_layer_forward.scalar.${_suite}
+    COMMAND df_two_layer_forward_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract harness certification)
+  df_add_python_test(block.two_layer_forward.scalar.${_suite}_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_two_layer_forward_scalar.py"
+    --exe "$<TARGET_FILE:df_two_layer_forward_exec>" --suite ${_suite})
+endforeach()
+df_add_python_test(block.two_layer_forward.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_two_layer_forward.py"
+  --exe "$<TARGET_FILE:df_two_layer_forward_ckpt_exec>")
