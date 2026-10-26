@@ -4,26 +4,21 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环，以及显式窗口快照上的单 token 纯 SWA 组合参照、生产 scalar 与固定层真实权重组合验证，及带 mHC/RMSNorm 残差包装的纯 SWA Attention 子层参照、生产 scalar 与固定层真实组合验证，以及显式窗口快照上的 layer.0 单 token 完整纯 SWA Block 参照、生产 scalar 与固定层真实权重组合验证，及显式有序行材料上的 layer.1 单 token Engram 消费参照、生产 scalar 与固定层真实权重验证。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积与动态激活量化参照及生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环，以及显式窗口快照上的单 token 纯 SWA 组合参照、生产 scalar 与固定层真实权重组合验证，及带 mHC/RMSNorm 残差包装的纯 SWA Attention 子层参照、生产 scalar 与固定层真实组合验证，以及显式窗口快照上的 layer.0 单 token 完整纯 SWA Block 参照、生产 scalar 与固定层真实权重组合验证，及显式有序行材料上的 layer.1 单 token Engram 消费参照、生产 scalar 与固定层真实权重验证，以及显式行材料与窗口快照上的 layer.1 单 token 完整层参照、生产 scalar 与正式真实权重贯通验证。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0046 — layer.1 单 token 完整层闭环](p0046-layer1-block-closure.md) | active | 已阶段合入 main；干净三配置及正式真实组合通过，最终证据/知识处置待人工审议 |
-
-## 待审入口
-
-| 入口 | 契约 | 审议与证据 |
-| --- | --- | --- |
-| `ref/layer1_block.py` layer.1 单 token 完整层参照 | [LAYER1_BLOCK §1～§2](../docs/LAYER1_BLOCK.md#1-输入接线与结果)；覆盖见 MODEL §4 | [P0046](p0046-layer1-block-closure.md) 参照阶段已获人工批准 |
-| `df::block::layer1_block`、`tools/ckpt_layer1_block.py` 与测试执行器 | LAYER1_BLOCK §3～§4；覆盖见 MODEL §4 | P0046 生产已获批准，干净增量/正式真实组合通过，最终证据及知识处置待人工审议 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/layer1_block.py` layer.1 单 token 完整层参照 | [LAYER1_BLOCK §1～§2](../docs/LAYER1_BLOCK.md#1-输入接线与结果)；覆盖见 MODEL §4 | [P0046](p0046-layer1-block-closure.md) 已获人工审议的参照阶段 |
+| `df::block::layer1_block` 完整层生产 scalar | [LAYER1_BLOCK §3](../docs/LAYER1_BLOCK.md#3-c-生产接口与整层提交)；覆盖见 MODEL §4 | P0046 已审生产及独立干净三配置增量 |
+| `tools/ckpt_layer1_block.py` 与 `df_layer1_block_ckpt_exec` 固定层真实组合 | [LAYER1_BLOCK §4](../docs/LAYER1_BLOCK.md#4-layer1-真实绑定与知识路由)；覆盖见 MODEL §4 | P0046 正式干净真实组合及最终人工验收 |
 | `ref/engram.py` layer.1 单 token Engram 消费参照 | [ENGRAM §1～§3](../docs/ENGRAM.md#1-材料与责任边界)；覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条) | [P0045](p0045-engram-consumption-closure.md) 已获人工审议的参照阶段 |
 | `df::attn::engram_consume` 生产 scalar | [ENGRAM §4](../docs/ENGRAM.md#4-生产接口与提交)；覆盖边界见 MODEL §4 | [P0045](p0045-engram-consumption-closure.md) 已审生产及独立干净增量 |
 | `tools/ckpt_engram.py` 与 `df_engram_ckpt_exec` 固定层真实消费 | [ENGRAM §5](../docs/ENGRAM.md#5-固定层绑定与知识路由)；覆盖边界见 MODEL §4 | [P0045](p0045-engram-consumption-closure.md) 正式干净真实消费及最终人工验收 |
