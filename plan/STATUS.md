@@ -10,6 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0051 — 单 query Full Indexer 闭环](p0051-full-indexer-closure.md) | active | checkpoint 实现、23 项合成及工作树真实六模式已获审；进入独立干净三配置新增增量与正式真实对照，最终验收及合入关口保留 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
