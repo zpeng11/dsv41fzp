@@ -14,7 +14,8 @@ add_custom_command(
   VERBATIM)
 
 add_library(df_quant STATIC codec.cpp dequant.cpp compute.cpp fp8_compute.cpp act_quant.cpp linear.cpp swiglu.cpp
-            expert.cpp shared_expert.cpp fp8_linear.cpp contract.h detail.h fp8_linear_detail.h
+            expert.cpp shared_expert.cpp fp8_linear.cpp fp4_act_quant.cpp
+            contract.h detail.h fp8_linear_detail.h fp4_act_quant_detail.h
             "${DF_SILU_TABLE_HEADER}")
 target_include_directories(df_quant PUBLIC "${PROJECT_SOURCE_DIR}/include"
                             PRIVATE "${PROJECT_BINARY_DIR}/generated")
