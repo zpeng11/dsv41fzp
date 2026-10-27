@@ -41,6 +41,29 @@ foreach(_suite IN ITEMS parity contract environment harness)
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
 endforeach()
 
+# Fixed-profile FP4 quantization: public consumption, storage/environment contract,
+# and direct-reference parity through a dedicated executor (P0048).
+add_executable(df_fp4_act_quant_exec fp4_act_quant_exec.cpp)
+target_include_directories(df_fp4_act_quant_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/quant")
+target_link_libraries(df_fp4_act_quant_exec PRIVATE df_quant df_cxx_baseline df_sanitize)
+
+add_executable(df_fp4_act_quant_consumer fp4_act_quant_consumer.cpp)
+target_link_libraries(df_fp4_act_quant_consumer PRIVATE df_quant df_cxx_baseline df_sanitize)
+add_test(NAME quant.fp4_act_quant.scalar.consumer COMMAND df_fp4_act_quant_consumer)
+
+add_executable(df_fp4_act_quant_contract fp4_act_quant_contract.cpp)
+target_include_directories(df_fp4_act_quant_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/quant")
+target_link_libraries(df_fp4_act_quant_contract PRIVATE df_quant df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME quant.fp4_act_quant.scalar.${_suite} COMMAND df_fp4_act_quant_contract --suite ${_suite})
+endforeach()
+
+foreach(_suite IN ITEMS parity harness)
+  df_add_python_test(quant.fp4_act_quant.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_fp4_act_quant_scalar.py"
+    --exe "$<TARGET_FILE:df_fp4_act_quant_exec>" --suite ${_suite})
+endforeach()
+
 # P0038 production FP8 matrix projection: public consumer, private contract and
 # environment suites, and parity/harness through the dedicated executor.
 add_executable(df_fp8_linear_exec fp8_linear_exec.cpp)

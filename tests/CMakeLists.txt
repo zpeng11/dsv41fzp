@@ -34,6 +34,7 @@ df_add_python_test(quant.compute "${PROJECT_SOURCE_DIR}/tests/quant/test_compute
 df_add_python_test(quant.fp8_compute "${PROJECT_SOURCE_DIR}/tests/quant/test_fp8_compute.py")
 df_add_python_test(quant.fp8_linear "${PROJECT_SOURCE_DIR}/tests/quant/test_fp8_linear.py")
 df_add_python_test(quant.act_quant "${PROJECT_SOURCE_DIR}/tests/quant/test_act_quant.py")
+df_add_python_test(quant.fp4_act_quant "${PROJECT_SOURCE_DIR}/tests/quant/test_fp4_act_quant.py")
 df_add_python_test(quant.expert "${PROJECT_SOURCE_DIR}/tests/quant/test_expert.py")
 df_add_python_test(quant.shared_expert "${PROJECT_SOURCE_DIR}/tests/quant/test_shared_expert.py")
 df_add_python_test(quant.shared_expert.sensitivity "${PROJECT_SOURCE_DIR}/tests/quant/shared_expert_sensitivity.py")

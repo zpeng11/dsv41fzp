@@ -82,6 +82,8 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 
 CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Python 测试经 configure 时确定的解释器绝对路径运行，并设 `PYTHONDONTWRITEBYTECODE=1`，不在源码树留下缓存。[代码][实测]
 
+P0048 生产增量只构建 `df_fp4_act_quant_exec df_fp4_act_quant_consumer df_fp4_act_quant_contract`，精确选择 `^quant\.fp4_act_quant\.scalar\.`（不含已审独立参照）；编译选项检查沿用正常/quant sanitizer 对应 profile。系统预载库抢占 ASan 顺序时，直接 C++ 消费/合同命令设置 `LD_PRELOAD=<g++ -print-file-name=libasan.so 的结果>`；Python scalar 驱动用 `--asan-preload <path>`，只把预载传给 C++ 执行器子进程，不给 Python/CTest/编译器整体预载。真实生产变体检查为 `tests/quant/fp4_act_quant_sensitivity.py --exe <Release executor> --library <Release libdf_quant.a> [--report <path>]`，仅在临时源码副本编译并比较，不改工作树；不为每配置重复编译变体。[代码]
+
 | 测试 | 内容 |
 | --- | --- |
 | `bb.smoke` | 静态库与消费者跨 TU 链接 |
@@ -90,6 +92,8 @@ CTest 统一入口注册以下测试，任一失败使 `ctest` 非零退出；Py
 | `bb.contract.strict` / `bb.contract.fast_control` | 严格 target 不收缩；`-ffp-contract=fast` 对照版须收缩，证明探针敏感 |
 | `bb.compile_flags` | 从 `compile_commands.json` 验证严格选项只出现在应有的 target（含 `df_quant`，不含其执行器），全部 target 无 fast-math、`-march` 与 `-fsanitize` |
 | `quant.formats` | `tests/quant/test_formats.py` |
+| `quant.fp4_act_quant` | `tests/quant/test_fp4_act_quant.py`：固定双配置 FP4 参照、独立数值/重建期望、错误检出、合同及 MXCSR；契约见 [FP4_ACTQUANT](FP4_ACTQUANT.md)。支持任意 cwd、`--suite all\|numeric\|sensitivity\|contract\|environment` 和重复 `--case`；error/skip/无匹配非零。仅正常 Debug/Release 注册同一 Python 入口，两个 sanitizer scope 不注册；证据归 P0048。 |
+| `quant.fp4_act_quant.scalar.*` | P0048 公共消费、合同/环境与 `test_fp4_act_quant_scalar.py` 的参照对照/协议检查；构建 `df_fp4_act_quant_{exec,consumer,contract}`，正常与既有 quant sanitizer scope 注册。只比较新增范围，不重跑独立参照或旧全量。契约见 FP4_ACTQUANT §4，覆盖归 MODEL §4。 |
 | `quant.expert` | `tests/quant/test_expert.py`：独立 SiLU 区间与三矩阵逐阶段期望、错误链反例及环境检查；契约见 [EXPERT](EXPERT.md) |
 | `core.router` | `tests/core/test_router.py`：投影、softplus/sqrt、选择及权重的独立阶段期望、定向错误链、输入和环境；契约见 [ROUTER](ROUTER.md) |
 | `core.router.expert` | `tests/core/test_router_expert.py`：合成路由编号/权重映射至既有专家普通与 trace 入口，不依赖 checkpoint |
