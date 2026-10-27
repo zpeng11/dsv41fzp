@@ -11,11 +11,14 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0049 — ratio-2 Compressor 闭环](p0049-compressor-closure.md) | active | checkpoint 实现与工作树真实对照已获批准，提交已审实现并并行推进独立干净三配置及 formal 真实对照；知识充分性、最终人工验收及合入关口保留 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/compressor.py` ratio-2 单 token 压缩参照 | [COMPRESSOR §1～§3](../docs/COMPRESSOR.md)；覆盖见 MODEL §4 | [P0049](p0049-compressor-closure.md) 已获人工审议的参照及 36 项新增验证 |
+| `df::attn::compressor_step` ratio-2 生产 scalar | [COMPRESSOR §4](../docs/COMPRESSOR.md#4-c-接口与整体提交)；覆盖见 MODEL §4 | P0049 已审公共消费、工作树三配置增量与实际源码变体；独立干净及真实权重验收保留 |
 | `ref/fp4_act_quant.py` 压缩 KV / Indexer Q/K 固定双配置量化参照 | [FP4_ACTQUANT §1～§3](../docs/FP4_ACTQUANT.md)；覆盖见 MODEL §4 | [P0048](p0048-fp4-kv-index-quant-closure.md) 已获人工审议的参照及 34 项新增验证 |
 | `df::quant::fp4_act_quant` 固定双配置生产 scalar | [FP4_ACTQUANT §4](../docs/FP4_ACTQUANT.md#4-c-接口与失败保证)；覆盖见 MODEL §4 | P0048 已审生产、真实生产变体、独立干净三配置增量及最终人工验收 |
 | `ref/two_layer_forward.py` 固定双层连续前向参照 | [TWO_LAYER_FORWARD §1～§2](../docs/TWO_LAYER_FORWARD.md#1-输入与连续接线)；覆盖见 MODEL §4 | [P0047](p0047-two-layer-forward-closure.md) 已获人工审议的参照及新增验证 |
