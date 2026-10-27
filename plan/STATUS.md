@@ -11,11 +11,15 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0050 — ratio-2 压缩 latent 到主 KV/索引 K 双路闭环](p0050-compressed-kv-closure.md) | active | layer.2 五张量绑定及工作树真实证据已审，推进已审实现提交、独立干净三配置增量与正式真实对照；最终关口保留 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/compressed_kv.py` ratio-2 主 KV/索引 K 双路参照 | [COMPRESSED_KV §1～§3](../docs/COMPRESSED_KV.md)；覆盖见 MODEL §4 | [P0050](p0050-compressed-kv-closure.md) 已获人工审议的参照及 33 项新增验证 |
+| `df::attn::compressed_kv` 主 KV/索引 K 双路生产 scalar | [COMPRESSED_KV §4](../docs/COMPRESSED_KV.md#4-c-接口与整体提交)；覆盖见 MODEL §4 | P0050 已获人工审议的生产、工作树三配置增量及证据限定，不替代独立干净验收 |
+| `tools/ckpt_compressed_kv.py` 与 `df_compressed_kv_ckpt_exec` layer.2 双路真实贯通 | [COMPRESSED_KV §5](../docs/COMPRESSED_KV.md#5-layer2-绑定与知识路由)；覆盖见 MODEL §4 | P0050 已审五张量绑定、合成及工作树真实六模式对照；正式干净证据留后续验收 |
 | `ref/compressor.py` ratio-2 单 token 压缩参照 | [COMPRESSOR §1～§3](../docs/COMPRESSOR.md)；覆盖见 MODEL §4 | [P0049](p0049-compressor-closure.md) 已获人工审议的参照及 36 项新增验证 |
 | `df::attn::compressor_step` ratio-2 生产 scalar | [COMPRESSOR §4](../docs/COMPRESSOR.md#4-c-接口与整体提交)；覆盖见 MODEL §4 | P0049 已审公共消费、实际源码变体、独立干净三配置增量及最终人工验收 |
 | `tools/ckpt_compressor.py` 与 `df_compressor_ckpt_exec` layer.2 真实跨步对照 | [COMPRESSOR §5](../docs/COMPRESSOR.md#5-layer2-绑定与知识路由)；覆盖见 MODEL §4 | P0049 formal_clean 三配置真实六模式对照及最终人工验收 |

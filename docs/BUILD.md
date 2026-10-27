@@ -57,7 +57,7 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
 | `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
-| `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合及 ratio-2 Compressor scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
+| `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合、ratio-2 Compressor 及主 KV/索引 K 双路压缩行 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
 | `df_block` | STATIC | layer.0 纯 SWA Block、layer.1 完整层及固定双层连续前向 scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；链接 `df_attn`、`df_core`、`df_quant`，私有链接 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
 
 缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层、稀疏注意力及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]
@@ -79,6 +79,10 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 - 版本信息只反映最近一次 build 时的工作树；build 之后再改动不会反映到二进制，bench 工具须在运行时自行判定 dirty 并比对。[D]
 
 ## 7. 测试清单
+
+P0050 生产增量构建 `df_compressed_kv_{exec,consumer,contract}`，选择 `^attn\.compressed_kv\.scalar\.`；checkpoint 另构建 `df_compressed_kv_ckpt_exec` 并选 `^attn\.compressed_kv\.ckpt$`。三配置独立构建目录可并行，Python 驱动以重复 `--exe` 共用一次上级参照期望。ASan 预载沿用本节的 C++ 子进程定向方式，配对 `--asan-exe <exact executor path> --asan-preload <path>`，不预载 Python/CTest/编译器。实际源码变体入口为 `tests/attn/compressed_kv_sensitivity.py --exe <Release executor> --build <Release build dir> --report <new path> [--case <mutation>]`；仅临时副本编译，已有报告拒绝覆盖，完成求值后数值/接缝差异才计检出。RoPE 私有共核心改动只补直接受影响的生产消费/合同/环境与选定正逆旋转对照，不重跑旧频率/三角证明或已审独立参照；具体证据及成本归 P0050。[代码]
+
+P0050 真实离线入口为 `PYTHONDONTWRITEBYTECODE=1 python3 <repo>/tools/ckpt_compressed_kv.py <snapshot> --exe <checkpoint executor> [--exe <another executor>] --reference <repo>/third_party/reference --steps 5 --json <new report path>`。新进程从源码加载复用 helper 与参照，拒绝预加载；五张量有界读取、实际状态/latent 连续传递，一次新组合参照供普通/trace 及多执行器复用。默认 formal 要求已提交干净检出；`--stage worktree` 仅为非正式证据，报告在 checkpoint 外独占创建，故障非零、不 skip，原始退出/stdout/stderr 保留。ASan 定向环境用 `run(..., executor_env={absolute_executor_path: environment})`，不预载 Python；真实运行不进 CTest，仅在新增合成及审阅稳定后集中执行，不重跑旧真实验收。完整契约见 COMPRESSED_KV §5，覆盖归 MODEL §4、证据及人工关口归 P0050。[代码]
 
 P0049 生产及 checkpoint 增量只构建 `df_compressor_exec df_compressor_consumer df_compressor_contract df_compressor_ckpt_exec`，执行下表新增 scalar、checkpoint 入口及对应编译选项检查；三配置可在分离构建目录并行。ASan 预载仅作用 C++ 子进程：直接 consumer/contract 设置 `LD_PRELOAD=<g++ -print-file-name=libasan.so>`；Python 驱动配对使用 `--asan-preload <path> --asan-exe <exact executor path>`，不对 Python/CTest/编译器整体预载。真实源码变体入口为 `tests/attn/compressor_sensitivity.py --exe <Release executor> --build <Release build dir> --report <path>`，仅在临时源码副本编译，完成求值后的数值差异才算检出，不按配置重复编译变体。[代码]
 
@@ -108,6 +112,9 @@ P0048 生产增量只构建 `df_fp4_act_quant_exec df_fp4_act_quant_consumer df_
 | `core.rope` | `tests/core/test_rope.py`：模型固定双配置频率与正逆旋转参照、独立认证、完整布局及存储/环境边界；契约见 [ROPE](ROPE.md) |
 | `attn.sparse_attention.math` / `attn.sparse_attention` | `tests/attn/test_sparse_attention_math.py`、`tests/attn/test_sparse_attention.py`：固定常量/指数独立认证、分块注意力参照、索引读取、舍入边界及环境检查；契约见 [SPARSE_ATTENTION](SPARSE_ATTENTION.md) |
 | `attn.compressor` | `tests/attn/test_compressor.py`：ratio-2 单 token 压缩参照、独立期望、跨步状态/池化舍入、完成错误求值检出、预检/快照与 Python 环境；契约见 [COMPRESSOR §1～§3](COMPRESSOR.md)。可从任意目录运行，支持 `--suite all\|combination\|contract\|environment`、重复 `--case`，error/skip/真实无匹配非零。仅正常 Debug/Release 注册，同一 Python 命令复用一次新增套件，不进入 sanitizer scope；无 C++ build、权重或网络依赖。证据与审议归 P0049，覆盖归 MODEL §4。 |
+| `attn.compressed_kv` | `tests/attn/test_compressed_kv.py`：双路组合参照、独立接缝/重建期望、完成错误求值、预检/快照、失败交付与 Python 环境；契约见 [COMPRESSED_KV §1～§3](COMPRESSED_KV.md)。支持任意 cwd、`--suite all\|combination\|contract\|environment`、重复 `--case`；error/skip/无匹配及部分无匹配非零。仅正常 Debug/Release 注册同一 Python 命令并复用一次新增套件，两个 sanitizer scope 不注册；无需 C++ build、权重或网络。证据及审议归 P0050，覆盖归 MODEL §4。 |
+| `attn.compressed_kv.scalar.*` | P0050 公共完整形状消费、合同/环境及 `test_compressed_kv_scalar.py` 的上级参照对照/执行器协议负控；构建 `df_compressed_kv_{exec,consumer,contract}`，正常及既有 core sanitizer scope 注册六入口。驱动支持 `--suite all\|parity\|contract\|harness`、重复 `--exe`/`--case`，无匹配/部分无匹配/error/skip 非零；不重跑已审独立参照。契约见 [COMPRESSED_KV §4](COMPRESSED_KV.md#4-c-接口与整体提交)，覆盖归 MODEL §4。 |
+| `attn.compressed_kv.ckpt` | `tests/tools/test_ckpt_compressed_kv.py`：layer.2 五张量合成绑定、独立字节/精确拓宽、实际返回状态与 latent 双路贯通、身份及故障负控；构建 `df_compressed_kv_ckpt_exec`，正常及既有 core sanitizer scope 注册。支持重复 `--exe`/`--case`，以 `--asan-exe` 标记已列出的执行器并配 `--asan-preload`，不重复追加；无匹配/部分无匹配/error/skip 非零。合成不读取真实权重，契约见 COMPRESSED_KV §5。 |
 | `attn.compressor.scalar.*` | P0049 公共完整形状两步消费、合同/环境、`test_compressor_scalar.py` 上级参照对照及协议负控；构建 `df_compressor_{exec,consumer,contract}`，正常及既有 core sanitizer scope 注册。仅选择 `^attn\.compressor\.scalar\.`，不重跑已审参照；契约见 [COMPRESSOR §4](COMPRESSOR.md#4-c-接口与整体提交)，覆盖归 MODEL §4。 |
 | `attn.compressor.ckpt` | `tests/tools/test_ckpt_compressor.py` 的 layer.2 三张量合成绑定、BF16 精确拓宽、实际跨步状态、普通/trace 与身份/故障负控；构建 `df_compressor_ckpt_exec`，正常及既有 core sanitizer scope 注册。支持重复 `--exe`、`--case` 及上述 ASan 定向参数，无匹配/error/skip 非零；合成不依赖真实权重，契约见 COMPRESSOR §5，真实入口见本节说明。 |
 | `attn.engram` | `tests/attn/test_engram.py`：消费参照、独立期望、门控/舍入错误检出、预检/快照与 Python 环境；契约见 [ENGRAM §1～§3](ENGRAM.md#1-材料与责任边界) |

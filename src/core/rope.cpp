@@ -24,10 +24,6 @@ constexpr unsigned kMaximumPrecision = 12288;
 using ReadBytes = std::span<const std::byte>;
 using WriteBytes = std::span<std::byte>;
 
-struct Factors {
-  std::array<std::uint32_t, kRopePairs> frequency{}, phase{}, cosine{}, sine{};
-};
-
 template <class T>
 void check_span(std::span<T> values) {
   detail::check_rope_range(reinterpret_cast<std::uintptr_t>(values.data()), values.size(), sizeof(T));
@@ -55,6 +51,19 @@ std::uint32_t add(std::uint32_t left, std::uint32_t right) {
   const auto result = df::quant::detail::add_fp32(left, right);
   require_finite(result);
   return result;
+}
+
+struct RotatedPair {
+  std::uint32_t real, imaginary;
+};
+
+RotatedPair rotate_pair(std::uint32_t a, std::uint32_t b, std::uint32_t cosine,
+                        std::uint32_t sine) {
+  const auto ac = multiply(a, cosine);
+  const auto bt = multiply(b, sine);
+  const auto at = multiply(a, sine);
+  const auto bc = multiply(b, cosine);
+  return {add(ac, bt ^ kSign), add(at, bc)};
 }
 
 void separate(ReadBytes left, ReadBytes right) {
@@ -124,46 +133,27 @@ void validate(std::uint32_t position, RopeProfile profile,
   }
 }
 
-Factors factors(std::uint32_t position, RopeProfile profile, unsigned max_precision) {
-  Factors result;
-  result.frequency = detail::rope_frequencies(profile);
-  const auto encoded_position = df::quant::detail::binary_to_fp32(0, position, 0);
-  for (std::size_t pair = 0; pair < kRopePairs; ++pair) {
-    result.phase[pair] = multiply(encoded_position, result.frequency[pair]);
-    const auto rotation = detail::rope_sincos(result.phase[pair], max_precision);
-    result.cosine[pair] = rotation.cos_bits;
-    result.sine[pair] = rotation.sin_bits;
-  }
-  return result;
-}
-
-void rotate(std::span<const std::uint16_t> input, std::size_t heads,
-            const Factors& rotation, bool inverse, std::span<std::uint32_t> scratch) {
+void rotate(std::span<const std::uint16_t> input, std::size_t heads, std::size_t head_dim,
+            const detail::RopeFactors& rotation, bool inverse, std::span<std::uint32_t> scratch) {
   for (std::size_t head = 0; head < heads; ++head) {
-    const auto start = head * kRopeHeadDim + kRopeHeadDim - kRopeDim;
+    const auto start = head * head_dim + head_dim - kRopeDim;
     for (std::size_t pair = 0; pair < kRopePairs; ++pair) {
       const auto index = start + pair * 2;
       const auto a = static_cast<std::uint32_t>(input[index]) << 16;
       const auto b = static_cast<std::uint32_t>(input[index + 1]) << 16;
-      const auto c = rotation.cosine[pair];
       const auto t = rotation.sine[pair] ^ (inverse ? kSign : 0u);
-      const auto ac = multiply(a, c);
-      const auto bt = multiply(b, t);
-      const auto at = multiply(a, t);
-      const auto bc = multiply(b, c);
-      const auto real = add(ac, bt ^ kSign);
-      const auto imaginary = add(at, bc);
-      scratch[head * kRopeDim + pair * 2] = real;
-      scratch[head * kRopeDim + pair * 2 + 1] = imaginary;
+      const auto result = rotate_pair(a, b, rotation.cosine[pair], t);
+      scratch[head * kRopeDim + pair * 2] = result.real;
+      scratch[head * kRopeDim + pair * 2 + 1] = result.imaginary;
     }
   }
 }
 
-void commit(std::span<const std::uint16_t> input, std::size_t heads,
+void commit(std::span<const std::uint16_t> input, std::size_t heads, std::size_t head_dim,
             std::span<const std::uint32_t> scratch, std::span<std::uint16_t> out) {
   for (std::size_t head = 0; head < heads; ++head) {
-    const auto start = head * kRopeHeadDim;
-    constexpr auto prefix = kRopeHeadDim - kRopeDim;
+    const auto start = head * head_dim;
+    const auto prefix = head_dim - kRopeDim;
     std::copy_n(input.begin() + start, prefix, out.begin() + start);
     for (std::size_t channel = 0; channel < kRopeDim; ++channel) {
       out[start + prefix + channel] = df::quant::detail::bf16_rne(scratch[head * kRopeDim + channel]);
@@ -177,15 +167,15 @@ void evaluate(std::uint32_t position, RopeProfile profile,
               std::span<std::uint16_t> kv_out, const detail::RopeTrace* trace,
               bool inverse, unsigned max_precision) {
   validate(position, profile, input, kv, work, out, kv_out, trace, inverse, max_precision);
-  const auto rotation = factors(position, profile, max_precision);
+  const auto rotation = detail::make_rope_factors(position, profile, max_precision);
   constexpr auto q_tail = kRopeHeads * kRopeDim;
-  rotate(input, kRopeHeads, rotation, inverse, work.rotated_bits.first(q_tail));
+  rotate(input, kRopeHeads, kRopeHeadDim, rotation, inverse, work.rotated_bits.first(q_tail));
   if (!inverse) {
-    rotate(kv, 1, rotation, false, work.rotated_bits.subspan(q_tail, kRopeDim));
+    rotate(kv, 1, kRopeHeadDim, rotation, false, work.rotated_bits.subspan(q_tail, kRopeDim));
   }
-  commit(input, kRopeHeads, work.rotated_bits.first(q_tail), out);
+  commit(input, kRopeHeads, kRopeHeadDim, work.rotated_bits.first(q_tail), out);
   if (!inverse) {
-    commit(kv, 1, work.rotated_bits.subspan(q_tail, kRopeDim), kv_out);
+    commit(kv, 1, kRopeHeadDim, work.rotated_bits.subspan(q_tail, kRopeDim), kv_out);
   }
   if (trace != nullptr) {
     std::copy(rotation.frequency.begin(), rotation.frequency.end(), trace->frequency_bits.begin());
@@ -209,6 +199,46 @@ void check_rope_range(std::uintptr_t begin, std::size_t count, std::size_t eleme
   if (bytes != 0 && (begin == 0 || bytes > std::numeric_limits<std::uintptr_t>::max() - begin)) {
     throw std::invalid_argument("RoPE span address range is invalid");
   }
+}
+
+RopeFactors make_rope_factors(std::uint32_t position, RopeProfile profile,
+                              unsigned max_precision) {
+  if (position >= kRopeContext ||
+      (profile != RopeProfile::kBase && profile != RopeProfile::kYarn)) {
+    throw std::invalid_argument("RoPE position or profile is outside the fixed model domain");
+  }
+  if (max_precision == 0 || max_precision > kMaximumPrecision) {
+    throw std::invalid_argument("RoPE certification budget must be between 1 and 12288");
+  }
+  RopeFactors result;
+  result.frequency = rope_frequencies(profile);
+  const auto encoded_position = df::quant::detail::binary_to_fp32(0, position, 0);
+  for (std::size_t pair = 0; pair < kRopePairs; ++pair) {
+    result.phase[pair] = multiply(encoded_position, result.frequency[pair]);
+    const auto rotation = rope_sincos(result.phase[pair], max_precision);
+    result.cosine[pair] = rotation.cos_bits;
+    result.sine[pair] = rotation.sin_bits;
+  }
+  return result;
+}
+
+void rotate_rope_row(std::span<const std::uint16_t> input,
+                     const RopeFactors& factors,
+                     std::span<std::uint32_t> rotated_bits,
+                     std::span<std::uint16_t> out) {
+  if (input.size() < kRopeDim) {
+    throw std::invalid_argument("RoPE row is shorter than the rotary width");
+  }
+  require_capacity(rotated_bits.size(), kRopeDim);
+  require_capacity(out.size(), input.size());
+  for (const auto bits : input) {
+    if ((bits & 0x7F80u) == 0x7F80u) {
+      throw std::invalid_argument("RoPE input contains nonfinite BF16 values");
+    }
+  }
+  const auto scratch = rotated_bits.first(kRopeDim);
+  rotate(input, 1, input.size(), factors, false, scratch);
+  commit(input, 1, input.size(), scratch, out);
 }
 
 void check_rope_storage(std::span<const std::span<const std::byte>> reads,

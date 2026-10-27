@@ -23,7 +23,31 @@ struct RopeSinCosBounds {
   std::uint32_t cos_lower_bits, cos_upper_bits, sin_lower_bits, sin_upper_bits;
 };
 
+// Per-position factors for a fixed rotary width. Callers own factor reuse
+// across rows of the same position.
+struct RopeFactors {
+  std::array<std::uint32_t, kRopePairs> frequency{}, phase{}, cosine{}, sine{};
+};
+
 const std::array<std::uint32_t, kRopePairs>& rope_frequencies(RopeProfile profile);
+
+// Validates the position/profile/certification-budget union before generating
+// factors. A budget between 1 and 12288 is accepted so bounded certification
+// can be exercised; nonconvergence is reported by the sine/cosine core.
+RopeFactors make_rope_factors(std::uint32_t position, RopeProfile profile,
+                              unsigned max_precision = 12288);
+
+// Forward rotation of one row whose last kRopeDim channels form the tail.
+// The caller supplies exactly preflighted prefixes and owns storage/alias
+// separation between input, scratch and output. This helper rechecks the full
+// row's finite domain before any write, requires row and scratch capacity for
+// one tail and output capacity for the complete row, and commits the output
+// only after every rotated value succeeds.
+void rotate_rope_row(std::span<const std::uint16_t> input,
+                     const RopeFactors& factors,
+                     std::span<std::uint32_t> rotated_bits,
+                     std::span<std::uint16_t> out);
+
 RopeSinCos rope_sincos(std::uint32_t phase_bits, unsigned max_precision = 12288);
 RopeSinCosBounds rope_sincos_bounds(std::uint32_t phase_bits, unsigned precision);
 void check_rope_range(std::uintptr_t begin, std::size_t count, std::size_t element_bytes);
