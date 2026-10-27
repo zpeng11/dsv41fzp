@@ -44,6 +44,11 @@ followups: []
 - checkpoint 工作树，ENV-A：新增验证三配置有效覆盖各 24 项；Release/core ASan 各完整通过，Debug 复用未改 23 项并定向补验修正后的非 UTF-8 夹具。编译选项、无匹配/部分无匹配/error/skip 与 CLI 缺材料/脏树 formal 负控通过；最终有效日志无 skip、编译告警或非预期 sanitizer 报告。独立只读评审及修复复核无剩余阻塞，数值内核与已审生产源文件身份不变；开发失败与补证完整保留，不冒称单次全窗或零冗余。
 - 同快照 layer.2 真实对照，ENV-A：一次新参照共五步，复用于三执行器的普通/trace 六种执行，共 58,368 个原始位值比较一致，正式返回状态贯通两个完整组及 pending 尾部，六进程退出 0 且 stderr 为空；138 源文件、14 身份边界稳定。综合 `scratch/p0049-checkpoint/reconciled-checkpoint.json`，SHA-256 `f3bc8655141cb727319859f9f622859e7882e0d023eea1309d4f2a8a71275ede`；真实报告 `scratch/p0049-checkpoint/real-worktree-1793084194521016448/report.json`，SHA-256 `e3b22e70404dde64a2dcf05c664f2d2cb271e9fc181fe6d0166b29432ebd2a5d`。dirty=true、非 formal_clean；用户本次接受实现、工作树证据及限定，正式干净证据留后续验收，不重跑已审参照/生产变体或旧全量。
 
+- 独立干净增量，ENV-A：实现提交 `86af768` 通过 `git clone --no-local --no-checkout` detached 检出至 `/tmp/p0049-clean-ik78dd70/repo`；三个分离构建目录并发，各新增 7/7 入口及对应编译选项通过（parity 8、contract 对照 4、harness 6、checkpoint 24）。540 跟踪文件逐字节/模式匹配提交，372 受测源文件匹配已审实现；三配置共 21 份执行器/库身份起止稳定，44 命令/88 日志，无 skip、编译告警或非预期 sanitizer 报告。报告 `scratch/p0049-clean/verified-1793085647313732956/report.json`，SHA-256 `5f67314c1f004ee6748343dfce678114e2204f65dabb4482a121364492ab68e8`；formal_clean、dirty=false。
+- 正式真实对照复用该干净检出与三执行器，一次新参照五步供普通/trace 六模式复用，58,368 原始位值比较全部一致，运行窗口源码/模块/载荷/执行器身份稳定，六进程退出 0 且 stderr 为空。真实报告 `scratch/p0049-clean/verified-1793085647313732956/formal-checkpoint.json`，SHA-256 `50fd81336cb880c9b7e84835c24ce92fe997dbca132cc21818a812b750faa30f`，formal_clean、dirty=false；仅所测人工输入和位置，不扩大覆盖，实际零/Inf 样本限定归 MODEL §4。只跑本项新增增量，已审独立参照/实际源码变体与旧全量均未重跑；入口采用 CTest 登记 argv/工作目录/环境直跑，不声明全 CTest 调度回归，环境仅封存允许列表覆盖项，不声称完整继承环境已归档。
+
+- 干净证据只读复核及独立审计均通过，无剩余技术阻塞；未复求值数值或读取权重。机械复核摘要 `scratch/p0049-clean/verified-1793085647313732956/audit-summary.json`，SHA-256 `d9b5a298e9df836d168ca7c869e4ab2a9fc45d7c0deb17e1234b1aff2f240cc0`；独立结论转存同目录 `independent-review.json`。实现提交范围严格检查 E=0/W=0/I=0；证据后仅 MODEL 覆盖限定及 P/STATUS 归档变化，不改变受测源码。技术证据通过不代替最终人工审议。
+
 ### 评审处置
 
 - 2026-10-27：用户同意 Compressor 范围并要求起草 P；登记 draft。
@@ -56,10 +61,11 @@ followups: []
 
 ### 提交
 
-- 本次实现提交：已审契约、参照、生产及 layer.2 checkpoint 绑定与新增验证，携带有效 Oracle；VERSION 保持 0.1.48，提交身份由后续干净证据记录。
+- `86af768`：已审契约、参照、生产及 layer.2 checkpoint 绑定与新增验证，携带有效 Oracle；VERSION 保持 0.1.48，是本次独立干净复现的受测提交。
+- 本次归档提交：仅补齐 MODEL 实际覆盖及 P/STATUS 干净证据登记，受测实现不变，保留 active/knowledge pending 与最终人工关口。
 
 ## 收尾
 
-- 验收或停止依据：范围、契约、参照、生产及 checkpoint 工作树阶段已获批准；进入已提交实现的独立干净复现，正式真实权重及最终人工验收尚未完成。
+- 验收或停止依据：范围、契约、参照、生产及 checkpoint 工作树阶段已获批准；`86af768` 的独立干净三配置新增验证和 formal_clean 真实对照已通过，待最终人工审议干净证据、成本限定与知识充分性；未获合入批准，不以测试通过提前结项。
 - 知识处置：pending；COMPRESSOR 契约已获批准，参照/生产/checkpoint 的实际覆盖与运行入口分别归 MODEL §4、BUILD §7；全项知识充分性留最终人工审议，不提前判定 updated。
 - 剩余义务：本项尚未交付；未接收前项遗留，无对外移交，后续消费者属于独立范围外方向。

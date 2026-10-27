@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0049 — ratio-2 Compressor 闭环](p0049-compressor-closure.md) | active | checkpoint 实现与工作树真实对照已获批准，提交已审实现并并行推进独立干净三配置及 formal 真实对照；知识充分性、最终人工验收及合入关口保留 |
+| [P0049 — ratio-2 Compressor 闭环](p0049-compressor-closure.md) | active | `86af768` 独立干净三配置各新增 7/7 及编译选项通过，formal_clean 真实六模式 58,368 原始位值比较一致；待最终人工审议证据、成本限定、知识充分性与合入，VERSION 未变 |
 
 ## 已验收入口
 
