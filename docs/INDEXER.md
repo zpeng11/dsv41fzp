@@ -73,7 +73,7 @@ N=0 是独立空分支：仍完整验证全部外部元数据、x/qr、两张权
 
 ## 3. Python 参照与最小观测
 
-拟由 `ref/full_indexer.py` 定义冻结的 `FullIndexerParams(wq_b, weights_proj_bf16)` 和 `FullIndexerHistory(packed, scales)`，矩阵描述复用既有 FP8 类型；普通结果为不可变 `tuple[int,...]`。[CPU]
+`ref/full_indexer.py` 定义冻结的 `FullIndexerParams(wq_b, weights_proj_bf16)` 和 `FullIndexerHistory(packed, scales)`，矩阵描述复用既有 FP8 类型；普通结果为不可变 `tuple[int,...]`。[CPU]
 
 ```text
 full_indexer(x_bf16, qr_bf16, position, history, params) -> tuple[int, ...]
@@ -97,7 +97,7 @@ trace_full_indexer(...) -> FullIndexerTrace
 
 ## 4. C++ 接口与存储
 
-拟归 `df_attn`，公共头 `include/df/attn/full_indexer.h`，命名空间 `df::attn`。以下 span 均按值传递；BF16/FP32 为 uint16_t/uint32_t 原始位，槽索引为 int32_t，计数为 size_t。[CPU]
+归 `df_attn`，公共头 `include/df/attn/full_indexer.h`，命名空间 `df::attn`。以下 span 均按值传递；BF16/FP32 为 uint16_t/uint32_t 原始位，槽索引为 int32_t，计数为 size_t。[CPU]
 
 ```cpp
 struct FullIndexerParams {
@@ -133,7 +133,7 @@ std::size_t full_indexer(
 
 ## 5. layer.2 真实绑定与知识路由
 
-拟由 `tools/ckpt_full_indexer.py` 与测试专用 `df_full_indexer_ckpt_exec` 固定同一快照的以下材料，依实际张量名称、MODEL 的形状及存储 dtype、字节长度和读取区间核验：[官方][CPU]
+`tools/ckpt_full_indexer.py` 与测试专用 `df_full_indexer_ckpt_exec` 固定同一快照的以下材料，依实际张量名称、MODEL 的形状及存储 dtype、字节长度和读取区间核验：[官方][CPU]
 
 - `layers.2.attn.wq_a.{weight,scale}`、`layers.2.attn.q_norm.weight`，生成 qr；
 - `layers.2.attn.indexer.wq_b.{weight,scale}`、`layers.2.attn.indexer.weights_proj.weight`，供新 Indexer；
