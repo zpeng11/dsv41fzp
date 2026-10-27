@@ -36,11 +36,14 @@ followups: []
 
 ### 最终证据
 
-- **参照（已审）**：33/33、七类完成错误求值；正常两配置核同 argv 后只跑一次，两个 sanitizer scope 不注册。`scratch/p0050-reference/verified-1793096561181724780/report.json`，SHA-256 `5433c3240a1e20f8a9272d14916d7c9077154b1a86499a90509c12cc6dcbe21b`；356 源文件、19 命令/38 日志稳定，dirty=true，非 formal_clean。两路只读审阅归同目录 `review-summary.json`；未跑旧套件或真实权重。
-- **生产（已审）**：Debug/Release/core ASan+UBSan 各六入口、Python 16 项共享上级期望、六类实际源码变体及受影响 RoPE 消费/合同/环境与 24 个正逆代表对照有效。综合 `scratch/p0050-production/reconciled-production.json`，SHA-256 `5379216ffc3b7698a3a1bdf35c98c2a5066225903fca302d51d3c229da7cab3e`；含主/定向补窗、365 源文件、27 工件、158 日志及三路审阅指针。开发修复及恒等夹具改非对称材料后仅按影响补验；原失败/停止窗保留。旧变体窗未封存全部前后基线原始输出的已审限定保留，不回填或冒称单次全过。
-- **checkpoint 工作树（已审）**：新增合成 22 项按有效窗拼接：14 项定向补验、7 项受影响用例补验、1 项未变纯断言继承。三配置并行增量构建、注册及编译选项通过；直接链/拒绝主要使用首执行器，多执行器报告实际比较三配置。新 exec 早期头校验、测试解析/普通返回类型和负控已修；helper fresh/source-only 与实际 binding 身份闭合，三路只读审阅无剩余已识别阻塞，归 `scratch/p0050-checkpoint/review-summary.json`。
-- **真实组合**：同快照五张量总载荷 10,618,112 字节；五步、两个完成组及 pending 尾部，组首/槽为 0/0、2/1。一次新参照（Compressor 五次、双路两次）供三配置普通/trace 六模式复用，54,192 元素相符。`scratch/p0050-checkpoint/real-worktree-1793100918094772826/report.json`，SHA-256 `05e6fa3e7bd46e109e1be164512f70588c508e856daffd953b5e732805fecfb4`；窗口源码/模块/载荷/执行器稳定，dirty=true、stage_worktree_nonformal，不拼旧数值报告。
-- **综合与成本限定**：`scratch/p0050-checkpoint/reconciled-checkpoint.json`，SHA-256 `ba0931da2b09ca251b9caf7a639d84596223916bfa4448358936ca6c86748e9d`；388 源文件、12 工件、56 命令日志及原编译失败/身份漂移窗保留。运行中改 exec 触发身份拒绝的原窗不改判通过；冻结后才补验。136 个生产/参照源文件指纹继承不变，未复跑旧全量、已审参照/生产或旧真实验收；环境仅封存允许列表，不声称完整环境归档。入口按登记 argv 直跑，不称完整 CTest 调度回归；最终严格检查 E=0/W=0/I=0、六页 385 条本地引用/锚点及格式通过。非 formal_clean，后续人工与独立干净关口保留。
+- **参照（已审）**：33 项及七类完成错误求值。`scratch/p0050-reference/reconciled-reference.json`，SHA-256 `848f8da5f693e0162925abf488b74aec2e96b0923b9841e6217db7dfe8281066`；含原窗、两路审阅与成本指针，dirty=true、非 formal_clean。
+- **生产（已审）**：六类实际源码变体、三配置新增六入口及受影响 RoPE 直接回归有效。`scratch/p0050-production/reconciled-production.json`，SHA-256 `5379216ffc3b7698a3a1bdf35c98c2a5066225903fca302d51d3c229da7cab3e`；含有效/失败窗、365 源、27 工件、158 日志及三路审阅。旧变体窗未封存全部前后基线原始输出的已审限定保留，不回填或称单次全过。
+- **checkpoint 工作树（已审）**：合成 22 项按 14 补验+7 受影响补验+1 未变断言继承；三配置普通/trace 真实五步共享一次新参照，54,192 元素相符。`scratch/p0050-checkpoint/reconciled-checkpoint.json`，SHA-256 `ba0931da2b09ca251b9caf7a639d84596223916bfa4448358936ca6c86748e9d`；388 源、12 工件、56 日志、真实报告及三路审阅指针齐备。开发修复与运行中改 exec 触发身份拒绝的原窗保留，不改判通过；136 个生产/参照源不变，dirty=true、非 formal_clean。
+- **独立干净增量**：实现 `4dfe63c` 通过 no-local 独立克隆 detached 检出 `/tmp/p0050-clean-5b5nbeh2/repo`。559 跟踪文件字节/模式匹配提交、388 受测源匹配已审实现；三配置并发构建，各七入口及编译选项有效覆盖，scalar 16 项和 checkpoint 22 项各一次多执行器共享。21 工件起止稳定，34 命令/68 日志，无 skip、告警或非预期 sanitizer 报告。`scratch/p0050-clean/verified-1793101902312235668/report.json`，SHA-256 `410f8ae6c68eb6621cca96b473d068afbc6e554f901aa3021ef5538422b7be02`；formal_clean、dirty=false。
+- **正式真实对照**：复用该干净检出，五步、两个完整组和 pending 尾部；一次新参照（Compressor 五次、双路两次）供三执行器普通/trace 六模式，54,192 元素相符。上述干净目录 `formal-checkpoint.json`，SHA-256 `fff5b228072b486694209ec3212d967f9e5ce2291c08dd8162861e6cdcf03697`；formal_clean、dirty=false，144 源、27 source-only 模块及 14 身份边界稳定，六进程退出 0、stderr 空。
+- **方法与成本限定**：只跑新增增量，已审独立参照、实际源码变体与旧全量/真实验收不重跑。核对 CTest 登记 argv/cwd/环境后，直接 C++ 各配置执行、Python 合并多执行器，不称完整 CTest 调度回归；checkpoint 直接链/拒绝主要使用首执行器，多执行器报告覆盖三配置。环境仅封存允许列表；实际样本边界归 MODEL §4，最终人工关口保留。
+
+- **证据审计**：同目录 `audit-summary.json`，SHA-256 `bf8345cffafb3ab5467912be83035d68b439b6910da1309ba8b783acecac4222`；机械审计与 `independent-review.json` 独立只读结论均无阻塞，不复算数值或读取权重。scratch 审计字段误解修正后仅重核旧证据，受测实现未变。
 
 ### 评审处置
 
@@ -54,10 +57,10 @@ followups: []
 
 ### 提交
 
-- 本次实现提交：已审契约、参照、生产与 layer.2 五张量绑定及新增验证，携带有效 Oracle；VERSION 保持 0.1.49，供独立干净复现。
+- `4dfe63c`：已审契约、参照、生产与 layer.2 五张量绑定及新增验证，携带有效 Oracle；VERSION 保持 0.1.49，为独立干净复现的受测提交。
 
 ## 收尾
 
-- 验收或停止依据：active；契约、独立参照、生产及 checkpoint 工作树证据与限定已获用户审议；本次进入已审实现提交、独立干净三配置增量与正式真实对照，最终人工验收及合入关口保留。
+- 验收或停止依据：active；契约、独立参照、生产及 checkpoint 工作树证据与限定已获用户审议；4dfe63c 的独立干净三配置新增增量及 formal_clean 真实六模式对照已交付，等待最终人工验收、知识充分性及合入批准。
 - 知识处置：pending；契约归 COMPRESSED_KV、理由归 D0042，实际覆盖与运行入口已更新 MODEL §4、BUILD §7，知识充分性保留最终评审。
-- 剩余义务：未接收前项遗留；本项仍有独立干净增量、正式真实证据与最终人工关口，范围外消费者不记为欠账，终态时核定 followups。
+- 剩余义务：未接收前项遗留；独立干净与正式真实证据已交付，仍保留最终人工审议及合入，范围外消费者不记为欠账，终态时核定 followups。
