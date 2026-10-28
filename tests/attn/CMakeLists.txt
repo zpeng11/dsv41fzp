@@ -208,6 +208,39 @@ df_add_python_test(attn.compressed_kv.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressed_kv.py"
   --exe "$<TARGET_FILE:df_compressed_kv_ckpt_exec>")
 
+add_executable(df_compressed_attention_exec compressed_attention_exec.cpp)
+target_include_directories(df_compressed_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_compressed_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_compressed_attention_consumer compressed_attention_consumer.cpp)
+target_link_libraries(df_compressed_attention_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.compressed_attention.scalar.consumer COMMAND df_compressed_attention_consumer)
+
+add_executable(df_compressed_attention_contract compressed_attention_contract.cpp)
+target_include_directories(df_compressed_attention_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_compressed_attention_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME attn.compressed_attention.scalar.${_suite}
+    COMMAND df_compressed_attention_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract_parity harness)
+  if(_suite STREQUAL "contract_parity")
+    set(_driver_suite contract)
+  else()
+    set(_driver_suite ${_suite})
+  endif()
+  df_add_python_test(attn.compressed_attention.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_compressed_attention_scalar.py"
+    --exe "$<TARGET_FILE:df_compressed_attention_exec>" --suite ${_driver_suite})
+endforeach()
+
+add_executable(df_compressed_attention_ckpt_exec compressed_attention_ckpt_exec.cpp)
+target_include_directories(df_compressed_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_compressed_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.compressed_attention.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressed_attention.py"
+  --exe "$<TARGET_FILE:df_compressed_attention_ckpt_exec>")
+
 add_executable(df_compressor_ckpt_exec compressor_ckpt_exec.cpp)
 target_include_directories(df_compressor_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_compressor_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)

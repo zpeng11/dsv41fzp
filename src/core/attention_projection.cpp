@@ -60,7 +60,8 @@ void validate_metadata(std::span<const std::uint16_t> input,
                        const AttentionProjectionParams& params,
                        const AttentionProjectionWorkspace& work,
                        std::span<std::uint16_t> q_out,
-                       std::span<std::uint16_t> kv_out, const Trace* trace,
+                       std::span<std::uint16_t> kv_out,
+                       std::span<std::uint16_t>* qr_out, const Trace* trace,
                        Shape shape, std::size_t q_count) {
   check_range(input);
   check_range(params.q_norm_weight);
@@ -94,6 +95,9 @@ void validate_metadata(std::span<const std::uint16_t> input,
   check_capacity(work.kv_bf16, shape.head_dim);
   check_capacity(q_out, q_count);
   check_capacity(kv_out, shape.head_dim);
+  if (qr_out != nullptr) {
+    check_capacity(*qr_out, shape.r);
+  }
   if (trace != nullptr) {
     check_capacity(trace->q_a_codes, shape.d);
     check_capacity(trace->q_a_scales, shape.d / 32);
@@ -130,11 +134,12 @@ void validate_storage(std::span<const std::uint16_t> input,
                       const AttentionProjectionParams& params,
                       const AttentionProjectionWorkspace& work,
                       std::span<std::uint16_t> q_out,
-                      std::span<std::uint16_t> kv_out, const Trace* trace,
+                      std::span<std::uint16_t> kv_out,
+                      std::span<std::uint16_t>* qr_out, const Trace* trace,
                       Shape shape, std::size_t q_count) {
   const auto readonly = reads(input, params);
   const auto scratch = workspace_prefixes(work, shape, q_count);
-  std::array<MutableBytes, 11> full{}, prefix{};
+  std::array<MutableBytes, 12> full{}, prefix{};
   std::size_t count = 0;
   const auto add_output = [&](auto values, std::size_t size) {
     full[count] = std::as_writable_bytes(values);
@@ -142,6 +147,9 @@ void validate_storage(std::span<const std::uint16_t> input,
   };
   add_output(q_out, q_count);
   add_output(kv_out, shape.head_dim);
+  if (qr_out != nullptr) {
+    add_output(*qr_out, shape.r);
+  }
   if (trace != nullptr) {
     add_output(trace->q_a_codes, shape.d);
     add_output(trace->q_a_scales, shape.d / 32);
@@ -174,10 +182,11 @@ void require_finite(std::span<const std::uint16_t> values) {
 
 void evaluate(std::span<const std::uint16_t> input, AttentionProjectionParams params,
               AttentionProjectionWorkspace work, std::span<std::uint16_t> q_out,
-              std::span<std::uint16_t> kv_out, const Trace* trace, Shape shape) {
+              std::span<std::uint16_t> kv_out, std::span<std::uint16_t>* qr_out,
+              const Trace* trace, Shape shape) {
   const std::size_t q_count = detail::check_attention_projection_shape(shape);
-  validate_metadata(input, params, work, q_out, kv_out, trace, shape, q_count);
-  validate_storage(input, params, work, q_out, kv_out, trace, shape, q_count);
+  validate_metadata(input, params, work, q_out, kv_out, qr_out, trace, shape, q_count);
+  validate_storage(input, params, work, q_out, kv_out, qr_out, trace, shape, q_count);
   require_finite(input);
   require_finite(params.q_norm_weight);
   require_finite(params.kv_norm_weight);
@@ -205,6 +214,9 @@ void evaluate(std::span<const std::uint16_t> input, AttentionProjectionParams pa
 
   std::copy(q.begin(), q.end(), q_out.begin());
   std::copy(kv.begin(), kv.end(), kv_out.begin());
+  if (qr_out != nullptr) {
+    std::copy(qr.begin(), qr.end(), qr_out->begin());
+  }
   if (trace != nullptr) {
     std::copy_n(work.q_a_linear.input_codes.begin(), shape.d, trace->q_a_codes.begin());
     std::copy_n(work.q_a_linear.input_scales.begin(), shape.d / 32, trace->q_a_scales.begin());
@@ -244,7 +256,7 @@ void trace_attention_projection(std::span<const std::uint16_t> input,
                                 std::span<std::uint16_t> q_out,
                                 std::span<std::uint16_t> kv_out,
                                 AttentionProjectionTrace trace) {
-  evaluate(input, params, work, q_out, kv_out, &trace, kModelShape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, &trace, kModelShape);
 }
 
 void attention_projection_for_shape(std::span<const std::uint16_t> input,
@@ -253,7 +265,17 @@ void attention_projection_for_shape(std::span<const std::uint16_t> input,
                                     std::span<std::uint16_t> q_out,
                                     std::span<std::uint16_t> kv_out,
                                     AttentionProjectionShape shape) {
-  evaluate(input, params, work, q_out, kv_out, nullptr, shape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, nullptr, shape);
+}
+
+void attention_projection_with_qr_for_shape(std::span<const std::uint16_t> input,
+                                            AttentionProjectionParams params,
+                                            AttentionProjectionWorkspace work,
+                                            std::span<std::uint16_t> q_out,
+                                            std::span<std::uint16_t> kv_out,
+                                            std::span<std::uint16_t> qr_out,
+                                            AttentionProjectionShape shape) {
+  evaluate(input, params, work, q_out, kv_out, &qr_out, nullptr, shape);
 }
 
 void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
@@ -263,7 +285,7 @@ void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
                                           std::span<std::uint16_t> kv_out,
                                           AttentionProjectionTrace trace,
                                           AttentionProjectionShape shape) {
-  evaluate(input, params, work, q_out, kv_out, &trace, shape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, &trace, shape);
 }
 
 }  // namespace detail
@@ -273,7 +295,7 @@ void attention_projection(std::span<const std::uint16_t> input,
                           AttentionProjectionWorkspace work,
                           std::span<std::uint16_t> q_out,
                           std::span<std::uint16_t> kv_out) {
-  evaluate(input, params, work, q_out, kv_out, nullptr, kModelShape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, nullptr, kModelShape);
 }
 
 }  // namespace df::core

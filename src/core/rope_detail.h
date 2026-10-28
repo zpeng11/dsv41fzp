@@ -66,4 +66,17 @@ void trace_rope_attention_inverse(std::uint32_t position, RopeProfile profile,
                                   std::span<std::uint16_t> out, RopeTrace trace,
                                   unsigned max_precision = 12288);
 
+// P0052 private shape seam: the same numerical core accepts a caller-supplied
+// heads/head_dim pair so small private compositions can certify the new wiring.
+void evaluate_rope_qkv(std::uint32_t position, RopeProfile profile,
+                       std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
+                       RopeWorkspace work, std::span<std::uint16_t> q_out,
+                       std::span<std::uint16_t> kv_out, std::size_t heads,
+                       std::size_t head_dim, unsigned max_precision = 12288);
+void evaluate_rope_attention_inverse(std::uint32_t position, RopeProfile profile,
+                                     std::span<const std::uint16_t> input,
+                                     RopeWorkspace work, std::span<std::uint16_t> out,
+                                     std::size_t heads, std::size_t head_dim,
+                                     unsigned max_precision = 12288);
+
 }  // namespace df::core::detail
