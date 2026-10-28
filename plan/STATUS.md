@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0052 — 单 token Full 压缩注意力组合闭环](p0052-compressed-attention-closure.md) | active | layer.2 checkpoint 工作树实现、证据及限定已获审；封存实现并进行独立干净三配置新增增量与正式真实对照，最终人工关口保留 |
 
 ## 已验收入口
 

@@ -19,10 +19,16 @@ namespace {
 
 constexpr std::uint32_t kSign = 0x80000000u;
 constexpr std::uint32_t kInf = 0x7F800000u;
-constexpr std::size_t kQCount = kRopeHeads * kRopeHeadDim;
 constexpr unsigned kMaximumPrecision = 12288;
 using ReadBytes = std::span<const std::byte>;
 using WriteBytes = std::span<std::byte>;
+
+std::size_t checked_product(std::size_t a, std::size_t b) {
+  if (a != 0 && b > std::numeric_limits<std::size_t>::max() / a) {
+    throw std::invalid_argument("RoPE count overflows size_t");
+  }
+  return a * b;
+}
 
 template <class T>
 void check_span(std::span<T> values) {
@@ -74,7 +80,8 @@ void validate(std::uint32_t position, RopeProfile profile,
               std::span<const std::uint16_t> input, std::span<const std::uint16_t> kv,
               RopeWorkspace work, std::span<std::uint16_t> out,
               std::span<std::uint16_t> kv_out, const detail::RopeTrace* trace,
-              bool inverse, unsigned max_precision) {
+              bool inverse, std::size_t heads, std::size_t head_dim,
+              unsigned max_precision) {
   if (position >= kRopeContext ||
       (profile != RopeProfile::kBase && profile != RopeProfile::kYarn)) {
     throw std::invalid_argument("RoPE position or profile is outside the fixed model domain");
@@ -82,12 +89,16 @@ void validate(std::uint32_t position, RopeProfile profile,
   if (max_precision == 0 || max_precision > kMaximumPrecision) {
     throw std::invalid_argument("RoPE certification budget must be between 1 and 12288");
   }
-  const std::size_t tails = (kRopeHeads + (inverse ? 0 : 1)) * kRopeDim;
-  if (input.size() != kQCount || kv.size() != (inverse ? 0 : kRopeHeadDim)) {
+  if (heads == 0 || head_dim < kRopeDim) {
+    throw std::invalid_argument("RoPE heads or head width is invalid");
+  }
+  const std::size_t q_count = checked_product(heads, head_dim);
+  const std::size_t tails = checked_product(heads + (inverse ? 0 : 1), kRopeDim);
+  if (input.size() != q_count || kv.size() != (inverse ? 0 : head_dim)) {
     throw std::invalid_argument("RoPE requires the complete model Q and shared KV layout");
   }
-  require_capacity(out.size(), kQCount);
-  require_capacity(kv_out.size(), inverse ? 0 : kRopeHeadDim);
+  require_capacity(out.size(), q_count);
+  require_capacity(kv_out.size(), inverse ? 0 : head_dim);
   require_capacity(work.rotated_bits.size(), tails);
   check_span(input);
   check_span(kv);
@@ -98,10 +109,10 @@ void validate(std::uint32_t position, RopeProfile profile,
   std::array<WriteBytes, 7> fulls{}, prefixes{};
   std::size_t count = 0;
   fulls[count] = std::as_writable_bytes(out);
-  prefixes[count++] = std::as_writable_bytes(out.first(kQCount));
+  prefixes[count++] = std::as_writable_bytes(out.first(q_count));
   if (!inverse) {
     fulls[count] = std::as_writable_bytes(kv_out);
-    prefixes[count++] = std::as_writable_bytes(kv_out.first(kRopeHeadDim));
+    prefixes[count++] = std::as_writable_bytes(kv_out.first(head_dim));
   }
   if (trace != nullptr) {
     const std::array stages{trace->frequency_bits, trace->phase_bits, trace->cos_bits,
@@ -165,17 +176,19 @@ void evaluate(std::uint32_t position, RopeProfile profile,
               std::span<const std::uint16_t> input, std::span<const std::uint16_t> kv,
               RopeWorkspace work, std::span<std::uint16_t> out,
               std::span<std::uint16_t> kv_out, const detail::RopeTrace* trace,
-              bool inverse, unsigned max_precision) {
-  validate(position, profile, input, kv, work, out, kv_out, trace, inverse, max_precision);
+              bool inverse, std::size_t heads, std::size_t head_dim,
+              unsigned max_precision) {
+  validate(position, profile, input, kv, work, out, kv_out, trace, inverse, heads,
+           head_dim, max_precision);
   const auto rotation = detail::make_rope_factors(position, profile, max_precision);
-  constexpr auto q_tail = kRopeHeads * kRopeDim;
-  rotate(input, kRopeHeads, kRopeHeadDim, rotation, inverse, work.rotated_bits.first(q_tail));
+  const auto q_tail = heads * kRopeDim;
+  rotate(input, heads, head_dim, rotation, inverse, work.rotated_bits.first(q_tail));
   if (!inverse) {
-    rotate(kv, 1, kRopeHeadDim, rotation, false, work.rotated_bits.subspan(q_tail, kRopeDim));
+    rotate(kv, 1, head_dim, rotation, false, work.rotated_bits.subspan(q_tail, kRopeDim));
   }
-  commit(input, kRopeHeads, kRopeHeadDim, work.rotated_bits.first(q_tail), out);
+  commit(input, heads, head_dim, work.rotated_bits.first(q_tail), out);
   if (!inverse) {
-    commit(kv, 1, kRopeHeadDim, work.rotated_bits.subspan(q_tail, kRopeDim), kv_out);
+    commit(kv, 1, head_dim, work.rotated_bits.subspan(q_tail, kRopeDim), kv_out);
   }
   if (trace != nullptr) {
     std::copy(rotation.frequency.begin(), rotation.frequency.end(), trace->frequency_bits.begin());
@@ -278,14 +291,34 @@ void trace_rope_qkv(std::uint32_t position, RopeProfile profile,
                     std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
                     RopeWorkspace work, std::span<std::uint16_t> q_out,
                     std::span<std::uint16_t> kv_out, RopeTrace trace, unsigned max_precision) {
-  evaluate(position, profile, q, kv, work, q_out, kv_out, &trace, false, max_precision);
+  evaluate(position, profile, q, kv, work, q_out, kv_out, &trace, false, kRopeHeads,
+           kRopeHeadDim, max_precision);
 }
 
 void trace_rope_attention_inverse(std::uint32_t position, RopeProfile profile,
                                   std::span<const std::uint16_t> input, RopeWorkspace work,
                                   std::span<std::uint16_t> out, RopeTrace trace,
                                   unsigned max_precision) {
-  evaluate(position, profile, input, {}, work, out, {}, &trace, true, max_precision);
+  evaluate(position, profile, input, {}, work, out, {}, &trace, true, kRopeHeads,
+           kRopeHeadDim, max_precision);
+}
+
+void evaluate_rope_qkv(std::uint32_t position, RopeProfile profile,
+                       std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
+                       RopeWorkspace work, std::span<std::uint16_t> q_out,
+                       std::span<std::uint16_t> kv_out, std::size_t heads,
+                       std::size_t head_dim, unsigned max_precision) {
+  evaluate(position, profile, q, kv, work, q_out, kv_out, nullptr, false, heads,
+           head_dim, max_precision);
+}
+
+void evaluate_rope_attention_inverse(std::uint32_t position, RopeProfile profile,
+                                     std::span<const std::uint16_t> input,
+                                     RopeWorkspace work, std::span<std::uint16_t> out,
+                                     std::size_t heads, std::size_t head_dim,
+                                     unsigned max_precision) {
+  evaluate(position, profile, input, {}, work, out, {}, nullptr, true, heads,
+           head_dim, max_precision);
 }
 
 }  // namespace detail
@@ -294,13 +327,15 @@ void rope_qkv(std::uint32_t position, RopeProfile profile,
               std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
               RopeWorkspace work, std::span<std::uint16_t> q_out,
               std::span<std::uint16_t> kv_out) {
-  evaluate(position, profile, q, kv, work, q_out, kv_out, nullptr, false, kMaximumPrecision);
+  evaluate(position, profile, q, kv, work, q_out, kv_out, nullptr, false, kRopeHeads,
+           kRopeHeadDim, kMaximumPrecision);
 }
 
 void rope_attention_inverse(std::uint32_t position, RopeProfile profile,
                             std::span<const std::uint16_t> input, RopeWorkspace work,
                             std::span<std::uint16_t> out) {
-  evaluate(position, profile, input, {}, work, out, {}, nullptr, true, kMaximumPrecision);
+  evaluate(position, profile, input, {}, work, out, {}, nullptr, true, kRopeHeads,
+           kRopeHeadDim, kMaximumPrecision);
 }
 
 }  // namespace df::core

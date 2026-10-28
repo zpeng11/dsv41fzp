@@ -55,6 +55,7 @@ df_add_python_test(attn.engram "${PROJECT_SOURCE_DIR}/tests/attn/test_engram.py"
 df_add_python_test(attn.compressor "${PROJECT_SOURCE_DIR}/tests/attn/test_compressor.py")
 df_add_python_test(attn.compressed_kv "${PROJECT_SOURCE_DIR}/tests/attn/test_compressed_kv.py")
 df_add_python_test(attn.full_indexer "${PROJECT_SOURCE_DIR}/tests/attn/test_full_indexer.py")
+df_add_python_test(attn.compressed_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_compressed_attention.py")
 df_add_python_test(attn.swa_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_swa_attention.py")
 df_add_python_test(attn.swa_sublayer "${PROJECT_SOURCE_DIR}/tests/attn/test_swa_sublayer.py")
 df_add_python_test(block.swa_block "${PROJECT_SOURCE_DIR}/tests/block/test_swa_block.py")

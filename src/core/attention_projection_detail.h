@@ -31,6 +31,15 @@ void attention_projection_for_shape(std::span<const std::uint16_t> input,
                                     std::span<std::uint16_t> q_out,
                                     std::span<std::uint16_t> kv_out,
                                     AttentionProjectionShape shape);
+// P0052 private result seam: the shared q_norm(wq_a(input)) output is a formal
+// third result; workspace and trace remain observations, not production inputs.
+void attention_projection_with_qr_for_shape(std::span<const std::uint16_t> input,
+                                            AttentionProjectionParams params,
+                                            AttentionProjectionWorkspace work,
+                                            std::span<std::uint16_t> q_out,
+                                            std::span<std::uint16_t> kv_out,
+                                            std::span<std::uint16_t> qr_out,
+                                            AttentionProjectionShape shape);
 void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
                                           AttentionProjectionParams params,
                                           AttentionProjectionWorkspace work,
