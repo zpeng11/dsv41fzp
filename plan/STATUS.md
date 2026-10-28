@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-**开发阶段初期：已有 CPU 格式、反量化、专家分组点积、动态激活量化及压缩 KV/Indexer Q/K 固定双配置 FP4 动态量化参照与生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环，以及显式窗口快照上的单 token 纯 SWA 组合参照、生产 scalar 与固定层真实权重组合验证，及带 mHC/RMSNorm 残差包装的纯 SWA Attention 子层参照、生产 scalar 与固定层真实组合验证，以及显式窗口快照上的 layer.0 单 token 完整纯 SWA Block 参照、生产 scalar 与固定层真实权重组合验证，及显式有序行材料上的 layer.1 单 token Engram 消费参照、生产 scalar 与固定层真实权重验证，以及显式行材料与窗口快照上的 layer.1 单 token 完整层参照、生产 scalar 与正式真实权重贯通验证，及固定 layer.0→layer.1 单 token 连续前向参照、生产 scalar 与正式双层真实权重组合验证，以及 ratio-2 单 token Compressor 参照、生产 scalar、显式跨步状态与 layer.2 正式真实权重对照，及同一压缩 latent 派生主 KV/索引 K 的双路参照、生产 scalar 与 layer.2 五张量正式真实贯通。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
+**开发阶段初期：已有 CPU 格式、反量化、专家分组点积、动态激活量化及压缩 KV/Indexer Q/K 固定双配置 FP4 动态量化参照与生产 scalar，单 token 线性层、SwiGLU 桥与完整 FP4 专家生产 scalar、主干 MoE 路由 CPU 参照及生产 scalar 与合成专家接口验证、routed 分支 CPU 参照及生产 scalar 与多专家聚合验证、FP8×FP8 块缩放单输出点积 CPU 参照及生产 scalar、单 token FP8 共享专家 CPU 参照及生产 scalar、单 token 主干完整 MoE CPU 参照、生产 scalar 与合流验证，以及官方 checkpoint 清点、选定行、完整 w1、固定 FP4 专家与 FP8 共享专家三矩阵验证入口、固定层完整 MoE 真实 checkpoint 组合验证入口，以及单 token mHC/RMSNorm CPU 参照、同契约生产 scalar 与受控子层 Single-Pass 接线验证，单 token FFN 子层组合参照、生产 scalar 与固定层真实 checkpoint 闭环，以及单 token FP8 矩阵与 RoPE 前完整 Q/共享 KV 投影参照、生产 scalar 和固定层真实 checkpoint 闭环，BF16 分组收缩与完整注意力输出投影参照、生产 scalar 及固定层真实 checkpoint 闭环，以及模型固定双配置 RoPE 频率生成与正逆旋转参照、生产 scalar，单 query 无状态稀疏注意力参照、生产 scalar 及固定层 sink 真实权重闭环，以及显式窗口快照上的单 token 纯 SWA 组合参照、生产 scalar 与固定层真实权重组合验证，及带 mHC/RMSNorm 残差包装的纯 SWA Attention 子层参照、生产 scalar 与固定层真实组合验证，以及显式窗口快照上的 layer.0 单 token 完整纯 SWA Block 参照、生产 scalar 与固定层真实权重组合验证，及显式有序行材料上的 layer.1 单 token Engram 消费参照、生产 scalar 与固定层真实权重验证，以及显式行材料与窗口快照上的 layer.1 单 token 完整层参照、生产 scalar 与正式真实权重贯通验证，及固定 layer.0→layer.1 单 token 连续前向参照、生产 scalar 与正式双层真实权重组合验证，以及 ratio-2 单 token Compressor 参照、生产 scalar、显式跨步状态与 layer.2 正式真实权重对照，及同一压缩 latent 派生主 KV/索引 K 的双路参照、生产 scalar 与 layer.2 五张量正式真实贯通，以及显式完整索引 K 历史上的单 query Full Indexer 参照、生产 scalar 与 layer.2 十一张量正式真实检索贯通。** 推理引擎、CUDA 路径、完整 FP32 模型 oracle、目标机验证与引擎性能基线均未开始，不可部署。
 
 ## 当前工作项
 
@@ -16,6 +16,9 @@
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/full_indexer.py` 单 query Full 检索参照 | [INDEXER §1～§3](../docs/INDEXER.md)；覆盖见 MODEL §4 | [P0051](p0051-full-indexer-closure.md) 已获人工审议的参照及 39 项新增验证 |
+| `df::attn::full_indexer` 单 query Full 检索生产 scalar | [INDEXER §4](../docs/INDEXER.md#4-c-接口与存储)；覆盖见 MODEL §4 | P0051 已审生产、独立干净三配置新增增量、证据限定及最终人工验收 |
+| `tools/ckpt_full_indexer.py` 与 `df_full_indexer_ckpt_exec` layer.2 十一张量真实检索贯通 | [INDEXER §5](../docs/INDEXER.md#5-layer2-真实绑定与知识路由)；覆盖见 MODEL §4 | P0051 formal_clean 三配置真实六模式对照及最终人工验收 |
 | `ref/compressed_kv.py` ratio-2 主 KV/索引 K 双路参照 | [COMPRESSED_KV §1～§3](../docs/COMPRESSED_KV.md)；覆盖见 MODEL §4 | [P0050](p0050-compressed-kv-closure.md) 已获人工审议的参照及 33 项新增验证 |
 | `df::attn::compressed_kv` 主 KV/索引 K 双路生产 scalar | [COMPRESSED_KV §4](../docs/COMPRESSED_KV.md#4-c-接口与整体提交)；覆盖见 MODEL §4 | P0050 已审生产、独立干净三配置新增增量、证据限定及最终人工验收 |
 | `tools/ckpt_compressed_kv.py` 与 `df_compressed_kv_ckpt_exec` layer.2 双路真实贯通 | [COMPRESSED_KV §5](../docs/COMPRESSED_KV.md#5-layer2-绑定与知识路由)；覆盖见 MODEL §4 | P0050 formal_clean 三配置真实六模式对照及最终人工验收 |
