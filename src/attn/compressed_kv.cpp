@@ -82,8 +82,12 @@ CompressedKvRows row_prefixes(CompressedKvRows rows, const Counts& size) {
 void metadata(std::span<const std::uint16_t> latent,
               const CompressedKvParams& params,
               const CompressedKvWorkspace& work, CompressedKvRows out,
-              const Trace* trace, const Counts& size) {
-  exact(latent, size.head);
+              const Trace* trace, const Counts& size, bool latent_ready) {
+  if (latent_ready) {
+    exact(latent, size.head);
+  } else {
+    (void)check_range(latent);
+  }
   exact(params.wk_weight_bf16, size.weight);
   exact(params.k_norm_weight_bf16, size.index);
   capacity(work.wk.accumulator_bits, size.index);
@@ -105,59 +109,50 @@ void metadata(std::span<const std::uint16_t> latent,
   }
 }
 
-void disjoint(ReadBytes left, ReadBytes right) {
-  const auto a = reinterpret_cast<std::uintptr_t>(left.data());
-  const auto b = reinterpret_cast<std::uintptr_t>(right.data());
-  if (!left.empty() && !right.empty() && a < b + right.size() && b < a + left.size()) {
-    throw std::invalid_argument("compressed KV storage ranges overlap");
+void register_storage(std::span<const std::uint16_t> latent,
+                      const CompressedKvParams& params,
+                      const CompressedKvWorkspace& work, CompressedKvRows out,
+                      const Trace* trace, const Counts& size,
+                      detail::RangeCollector& ranges,
+                      bool outputs_are_workspace, bool latent_ready,
+                      bool latent_is_external) {
+  constexpr const char* kOverlap = "compressed KV storage ranges overlap";
+  ranges.add_read(params.wk_weight_bf16, kOverlap);
+  ranges.add_read(params.k_norm_weight_bf16, kOverlap);
+  if (latent_ready && latent_is_external) {
+    ranges.add_read(latent, kOverlap);
   }
-}
 
-void storage(std::span<const std::uint16_t> latent,
-             const CompressedKvParams& params,
-             const CompressedKvWorkspace& work, CompressedKvRows out,
-             const Trace* trace, const Counts& size) {
-  const std::array reads{std::as_bytes(latent), std::as_bytes(params.wk_weight_bf16),
-                         std::as_bytes(params.k_norm_weight_bf16)};
-  const auto staged = row_prefixes(work.staged, size);
-  const std::array scratch{
-      std::as_writable_bytes(work.wk.accumulator_bits.first(size.index)),
-      std::as_writable_bytes(work.k_norm.normalized_bits.first(size.index)),
-      std::as_writable_bytes(work.k_norm.weighted_bits.first(size.index)),
-      std::as_writable_bytes(work.index_rope.rotated_bits.first(df::core::kRopeDim)),
-      std::as_writable_bytes(work.main_rope.rotated_bits.first(df::core::kRopeDim)),
-      std::as_writable_bytes(work.index_projected_bf16.first(size.index)),
-      std::as_writable_bytes(work.index_normalized_bf16.first(size.index)),
-      std::as_writable_bytes(work.index_rotated_bf16.first(size.index)),
-      std::as_writable_bytes(work.main_rotated_bf16.first(size.head)),
-      std::as_writable_bytes(staged.main_packed),
-      std::as_writable_bytes(staged.main_scales),
-      std::as_writable_bytes(staged.index_packed),
-      std::as_writable_bytes(staged.index_scales)};
-  std::array<WriteBytes, 8> fulls{}, prefixes{};
-  std::size_t output_count = 0;
-  const auto add = [&](auto values, std::size_t used) {
-    fulls[output_count] = std::as_writable_bytes(values);
-    prefixes[output_count++] = std::as_writable_bytes(values.first(used));
-  };
-  add(out.main_packed, size.head / 2);
-  add(out.main_scales, size.head / 16);
-  add(out.index_packed, size.index / 2);
-  add(out.index_scales, size.index / 32);
+  if (!latent_ready) {
+    return;
+  }
+  ranges.add_write(work.wk.accumulator_bits, size.index, kOverlap);
+  ranges.add_write(work.k_norm.normalized_bits, size.index, kOverlap);
+  ranges.add_write(work.k_norm.weighted_bits, size.index, kOverlap);
+  ranges.add_write(work.index_rope.rotated_bits, df::core::kRopeDim, kOverlap);
+  ranges.add_write(work.main_rope.rotated_bits, df::core::kRopeDim, kOverlap);
+  ranges.add_write(work.index_projected_bf16, size.index, kOverlap);
+  ranges.add_write(work.index_normalized_bf16, size.index, kOverlap);
+  ranges.add_write(work.index_rotated_bf16, size.index, kOverlap);
+  ranges.add_write(work.main_rotated_bf16, size.head, kOverlap);
+  ranges.add_write(work.staged.main_packed, size.head / 2, kOverlap);
+  ranges.add_write(work.staged.main_scales, size.head / 16, kOverlap);
+  ranges.add_write(work.staged.index_packed, size.index / 2, kOverlap);
+  ranges.add_write(work.staged.index_scales, size.index / 32, kOverlap);
+
+  ranges.add_output(out.main_packed, size.head / 2, outputs_are_workspace,
+                    kOverlap);
+  ranges.add_output(out.main_scales, size.head / 16, outputs_are_workspace,
+                    kOverlap);
+  ranges.add_output(out.index_packed, size.index / 2, outputs_are_workspace,
+                    kOverlap);
+  ranges.add_output(out.index_scales, size.index / 32, outputs_are_workspace,
+                    kOverlap);
   if (trace != nullptr) {
-    add(trace->index_projected_bf16, size.index);
-    add(trace->index_normalized_bf16, size.index);
-    add(trace->index_rotated_bf16, size.index);
-    add(trace->main_rotated_bf16, size.head);
-  }
-  for (std::size_t i = 0; i < scratch.size(); ++i) {
-    for (auto read : reads) disjoint(scratch[i], read);
-    for (std::size_t j = 0; j < i; ++j) disjoint(scratch[i], scratch[j]);
-    for (std::size_t j = 0; j < output_count; ++j) disjoint(scratch[i], fulls[j]);
-  }
-  for (std::size_t i = 0; i < output_count; ++i) {
-    for (auto read : reads) disjoint(prefixes[i], read);
-    for (std::size_t j = 0; j < i; ++j) disjoint(fulls[i], fulls[j]);
+    ranges.add_observation(trace->index_projected_bf16, size.index, kOverlap);
+    ranges.add_observation(trace->index_normalized_bf16, size.index, kOverlap);
+    ranges.add_observation(trace->index_rotated_bf16, size.index, kOverlap);
+    ranges.add_observation(trace->main_rotated_bf16, size.head, kOverlap);
   }
 }
 
@@ -176,24 +171,44 @@ void commit_rows(CompressedKvRows staged, CompressedKvRows out) {
   std::copy(staged.index_scales.begin(), staged.index_scales.end(), out.index_scales.begin());
 }
 
-CompressedKvLocation evaluate(
+void preflight_compressed_kv_metadata_impl(
+    std::span<const std::uint16_t> latent, std::uint32_t position,
+    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
+    const Trace* trace, Shape shape, unsigned max_precision,
+    detail::RangeCollector& ranges, bool outputs_are_workspace, bool latent_ready,
+    bool latent_is_external) {
+  const Counts size = counts(shape);
+  if (position >= kCompressedKvContext || (latent_ready && position % 2 != 1)) {
+    throw std::invalid_argument(
+        "compressed KV position must complete a ratio-2 group");
+  }
+  if (max_precision == 0 || max_precision > 12288) {
+    throw std::invalid_argument(
+        "compressed KV certification budget is outside [1,12288]");
+  }
+  metadata(latent, params, work, out, trace, size, latent_ready);
+  register_storage(latent, params, work, out, trace, size, ranges,
+                   outputs_are_workspace, latent_ready, latent_is_external);
+}
+
+void validate_compressed_kv_contents_impl(
+    std::span<const std::uint16_t> latent, CompressedKvParams params,
+    bool latent_ready) {
+  if (latent_ready) {
+    finite(latent);
+  }
+  finite(params.wk_weight_bf16);
+  finite(params.k_norm_weight_bf16);
+}
+
+CompressedKvLocation run_compressed_kv_impl(
     std::span<const std::uint16_t> latent, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const Trace* trace, Shape shape, unsigned max_precision) {
   const Trace trace_snapshot = trace != nullptr ? *trace : Trace{};
   const Trace* observation = trace != nullptr ? &trace_snapshot : nullptr;
   const Counts size = counts(shape);
-  if (position >= kCompressedKvContext || position % 2 != 1) {
-    throw std::invalid_argument("compressed KV position must complete a ratio-2 group");
-  }
-  if (max_precision == 0 || max_precision > 12288) {
-    throw std::invalid_argument("compressed KV certification budget is outside [1,12288]");
-  }
-  metadata(latent, params, work, out, observation, size);
-  storage(latent, params, work, out, observation, size);
   finite(latent);
-  finite(params.wk_weight_bf16);
-  finite(params.k_norm_weight_bf16);
 
   const auto projected = work.index_projected_bf16.first(size.index);
   const auto normalized = work.index_normalized_bf16.first(size.index);
@@ -231,6 +246,19 @@ CompressedKvLocation evaluate(
   return {group_start, position / 2u};
 }
 
+CompressedKvLocation evaluate(
+    std::span<const std::uint16_t> latent, std::uint32_t position,
+    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
+    const Trace* trace, Shape shape, unsigned max_precision) {
+  detail::RangeCollector ranges;
+  preflight_compressed_kv_metadata_impl(latent, position, params, work, out,
+                                        trace, shape, max_precision, ranges,
+                                        false, true, true);
+  validate_compressed_kv_contents_impl(latent, params, true);
+  return run_compressed_kv_impl(latent, position, params, work, out, trace,
+                                shape, max_precision);
+}
+
 }  // namespace
 
 namespace detail {
@@ -247,6 +275,53 @@ CompressedKvLocation trace_compressed_kv(
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     CompressedKvTrace trace, CompressedKvShape shape, unsigned max_precision) {
   return evaluate(latent_bf16, position, params, work, out, &trace, shape, max_precision);
+}
+
+void preflight_compressed_kv_metadata(
+    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
+    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
+    const CompressedKvTrace* trace, CompressedKvShape shape,
+    unsigned max_precision, RangeCollector& ranges,
+    bool outputs_are_workspace, bool latent_ready, bool latent_is_external) {
+  preflight_compressed_kv_metadata_impl(
+      latent_bf16, position, params, work, out, trace, shape, max_precision,
+      ranges, outputs_are_workspace, latent_ready, latent_is_external);
+}
+
+void validate_compressed_kv_contents(
+    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
+    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
+    const CompressedKvTrace* trace, CompressedKvShape shape,
+    unsigned max_precision, bool latent_ready) {
+  (void)position;
+  (void)work;
+  (void)out;
+  (void)trace;
+  (void)shape;
+  (void)max_precision;
+  validate_compressed_kv_contents_impl(latent_bf16, params, latent_ready);
+}
+
+CompressedKvLocation preflight_compressed_kv(
+    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
+    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
+    const CompressedKvTrace* trace, CompressedKvShape shape,
+    unsigned max_precision, RangeCollector& ranges,
+    bool outputs_are_workspace, bool latent_ready, bool latent_is_external) {
+  preflight_compressed_kv_metadata_impl(
+      latent_bf16, position, params, work, out, trace, shape, max_precision,
+      ranges, outputs_are_workspace, latent_ready, latent_is_external);
+  validate_compressed_kv_contents_impl(latent_bf16, params, latent_ready);
+  return {position - 1u, position / 2u};
+}
+
+CompressedKvLocation run_compressed_kv(
+    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
+    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
+    const CompressedKvTrace* trace, CompressedKvShape shape,
+    unsigned max_precision) {
+  return run_compressed_kv_impl(latent_bf16, position, params, work, out, trace,
+                                shape, max_precision);
 }
 
 }  // namespace detail
