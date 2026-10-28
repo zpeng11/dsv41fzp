@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0053 — 单序列 Full 压缩注意力跨步状态闭环](p0053-compressed-attention-runtime-closure.md) | active | layer.2 checkpoint、合成与工作树真实证据及限定已获审议；封存已审实现，进入独立干净三配置新增增量和正式真实对照，最终人工关口保留 |
+| [P0053 — 单序列 Full 压缩注意力跨步状态闭环](p0053-compressed-attention-runtime-closure.md) | active | ac81be3 独立干净三配置新增增量及 formal_clean 真实六模式已交付，待最终证据、知识充分性与合入人工审议 |
 
 ## 已验收入口
 
