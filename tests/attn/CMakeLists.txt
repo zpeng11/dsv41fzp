@@ -274,6 +274,39 @@ df_add_python_test(attn.compressed_attention_runtime.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressed_attention_runtime.py"
   --exe "$<TARGET_FILE:df_compressed_attention_runtime_ckpt_exec>")
 
+add_executable(df_reuse_compressed_attention_exec reuse_compressed_attention_exec.cpp)
+target_include_directories(df_reuse_compressed_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_reuse_compressed_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_reuse_compressed_attention_consumer reuse_compressed_attention_consumer.cpp)
+target_link_libraries(df_reuse_compressed_attention_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.reuse_compressed_attention.scalar.consumer COMMAND df_reuse_compressed_attention_consumer)
+
+add_executable(df_reuse_compressed_attention_contract reuse_compressed_attention_contract.cpp)
+target_include_directories(df_reuse_compressed_attention_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_reuse_compressed_attention_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment)
+  add_test(NAME attn.reuse_compressed_attention.scalar.${_suite}
+    COMMAND df_reuse_compressed_attention_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract_parity harness)
+  if(_suite STREQUAL "contract_parity")
+    set(_driver_suite contract)
+  else()
+    set(_driver_suite ${_suite})
+  endif()
+  df_add_python_test(attn.reuse_compressed_attention.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_reuse_compressed_attention_scalar.py"
+    --exe "$<TARGET_FILE:df_reuse_compressed_attention_exec>" --suite ${_driver_suite})
+endforeach()
+
+add_executable(df_reuse_compressed_attention_ckpt_exec reuse_compressed_attention_ckpt_exec.cpp)
+target_include_directories(df_reuse_compressed_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_reuse_compressed_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.reuse_compressed_attention.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_reuse_compressed_attention.py"
+  --exe "$<TARGET_FILE:df_reuse_compressed_attention_ckpt_exec>")
+
 add_executable(df_compressor_ckpt_exec compressor_ckpt_exec.cpp)
 target_include_directories(df_compressor_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_compressor_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)

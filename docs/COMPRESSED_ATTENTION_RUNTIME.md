@@ -1,6 +1,6 @@
 # COMPRESSED_ATTENTION_RUNTIME — 单序列 Full 压缩注意力跨步状态契约
 
-本页是 [P0053](../plan/p0053-compressed-attention-runtime-closure.md) 的唯一新增状态、步进及提交契约；取舍与审议状态见 [D0045](../plan/decisions/d0045-compressed-attention-runtime-state.md)，实施与验收状态归 P/STATUS。**[官方]** 指只读镜像 `third_party/reference/inference/model.py:410–426,476–485,527–580,700–778` 的 decode 可见性与接线；**[CPU]** 为本项目显式状态、存储及单步事务选择，不推定官方 GPU 逐位等价。模型常量、形状及 dtype 唯一引用 [MODEL](MODEL.md)，环境限 [BUILD §1](BUILD.md#1-支持环境) ENV-A；下述长度与关系为规格，不是性能测量。
+本页 §1～§5 是 [P0053](../plan/p0053-compressed-attention-runtime-closure.md) 的状态、步进及提交契约；取舍与审议状态见 [D0045](../plan/decisions/d0045-compressed-attention-runtime-state.md)。§6 是 [P0054](../plan/p0054-reuse-compressed-attention-closure.md) 的正式选择发布扩展，取舍与审议状态见 [D0046](../plan/decisions/d0046-reuse-compressed-attention-handoff.md)；实施与验收状态归 P/STATUS，不因新增契约提前声明入口交付。**[官方]** 指只读镜像 `third_party/reference/inference/model.py:410–426,476–485,527–580,700–778` 的 decode 可见性与接线；**[CPU]** 为本项目显式状态、存储及单步事务选择，不推定官方 GPU 逐位等价。模型常量、形状及 dtype 唯一引用 [MODEL](MODEL.md)，环境限 [BUILD §1](BUILD.md#1-支持环境) ENV-A；下述长度与关系为规格，不是性能测量。
 
 ## 1. 输入、状态与正式结果
 
@@ -123,4 +123,42 @@ C++ Attention 和 Indexer 共核心须能读取“已提交连续前缀＋可选
 
 报告身份与故障门禁沿 COMPRESSED_ATTENTION §5，并包含本项状态/容量描述、逐步提交结果和新入口/参照身份；正式证据须 formal_clean、dirty=false、运行窗口身份稳定。人工激活与真实权重的组合不称真实模型激活、完整模型轨迹或质量证明。[CPU]
 
-验收方法、错误检出、增量成本及阶段人工关口只归 P0053，理由只归 D0045；实际交付后才向 [MODEL §4](MODEL.md#4-精确性链条)、[BUILD §7](BUILD.md#7-测试清单) 登记覆盖与入口。不涉及持久化/换出、任意回滚/重放、候选池/Reindex/Reuse、跨层共享或完整层包装。[CPU]
+§1～§5 的验收方法、错误检出、增量成本及阶段人工关口只归 P0053，理由只归 D0045；实际交付后才向 [MODEL §4](MODEL.md#4-精确性链条)、[BUILD §7](BUILD.md#7-测试清单) 登记覆盖与入口。该既有入口不承担持久化/换出、任意回滚/重放、候选池/Reindex/Reuse 消费、跨层调度或完整层包装。[CPU]
+
+## 6. Full 正式选择发布
+
+本节只扩展 Full 同次结果的正式交付，不改变 §1～§5 的旧入口、状态及数值语义；消费侧规则唯一归 [REUSE_COMPRESSED_ATTENTION](REUSE_COMPRESSED_ATTENTION.md)。令 N、M 沿 COMPRESSED_ATTENTION §1。发布描述符 `CompressedAttentionSelection(position, visible_rows, selected)` 的位置是本次 p（不是更新后的 p+1），visible_rows=N；selected 为同次 Attention 实际检索出的 M 个裸压缩槽，编码、严格升序及无补位规则沿 [INDEXER §1](INDEXER.md#1-输入历史与结果)。它不带 SWA 偏移、不包含主行或索引 K 副本，也不认证源层身份。[CPU]
+
+### 6.1 Python 正式出口
+
+`ref/compressed_attention_selection.py` 定义冻结的上述三字段描述符，selected 为不可变 int tuple。`ref/compressed_attention_publish.py` 新增 `compressed_attention_step_publish(input_bf16, position, state, params)`，返回冻结的 `CompressedAttentionPublishedOutput(output, selection)`；output 是既有 CompressedAttentionRuntimeOutput，selection 与其同次状态/输出共同成功返回。`trace_compressed_attention_step_publish` 返回冻结的 `CompressedAttentionPublishedTrace(output, latent_bf16)`，其中 output 是上述 PublishedOutput，latent 的奇偶与内容沿 §3，不重复 selected。[CPU]
+
+Python 只新增模块，不迁移、改写或提取旧 oracle。新发布编排按 §2 的阶段与状态次序组合既有上级参照，投影、归一化、旋转、量化、检索与归约均消费现有组件的正式结果；同次 qr 只生成一次，正式 selected 直接来自该次 Indexer 并供后继候选消费，不调用旧 Full/runtime trace 或通过其旧组合结果重算检索。新普通/trace 共享新增编排核心，允许与新增 Reuse 共用必要私有消费辅助，不复制组件数值算法。全部外部校验、不可变快照、错误类别及环境沿 §3；失败不返回任何部分发布结果，旧模块与私有验证接缝保持不变。[CPU]
+
+### 6.2 C++ 正式出口
+
+只读小头 `include/df/attn/compressed_attention_selection.h` 定义被动描述符，无缓存/状态所有权；`compressed_attention_runtime.h` 新增发布入口：[CPU]
+
+```cpp
+struct CompressedAttentionSelection {
+  std::uint32_t position;
+  std::size_t visible_rows;
+  std::span<const std::int32_t> selected;
+};
+CompressedAttentionSelection compressed_attention_step_publish(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionRuntimeState& state,
+    CompressedAttentionRuntimeParams params,
+    CompressedAttentionRuntimeWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    std::span<std::int32_t> selected_out);
+```
+
+selected_out 容量至少 M，只写有效前缀，额外容量不读不写；M=0 时不写任何元素，但仍完整预检描述符/范围。返回 selected 精确借用 `selected_out.first(M)`，不指向工作区或隐藏全局缓冲；position/visible_rows 作为值返回，构造与返回不分配、不失败。[CPU]
+
+selected_out 的完整范围作为新增正式输出加入 §4.3 联合预检：与 state 对象及全部载荷、外部只读材料、其他完整正式输出/观测范围和全部有效工作区写前缀分离。外部拒绝时全部调用方存储不变；运行失败时 state、selected_out 全范围及其他正式输出不变，只有既有有效工作区可变。成功时从同次核心暂存复制 M 个 selected，与状态、hidden/current KV 在全部可失败操作结束后统一提交；不能先写 selected 后执行剩余数值。已返回描述符只借用调用方缓冲，其寿命及消费者结束前不得覆盖的责任归调用方，不新增锁、指纹或持久引用。[CPU]
+
+私有 `detail::trace_compressed_attention_step_publish` 与发布普通入口共核心并返回同一描述符，额外仅接收 latent 观测 span（至少 L）；奇偶行为沿 §3，selected 已是正式结果，不再接收其观测副本。别名/尾部/资源/预算及普通、trace 的完整 MXCSR 保证沿 §4，但须对新增出口独立验收。旧入口不要求提供 selected_out，也不新增其正式交付义务。[CPU]
+
+本节扩展的验收与成本只归 P0054，理由只归 D0046；不改变格式版本，不建立跨 Full/Reuse 调用的事务、调度或所有权。Full 发布成功后，后续消费者失败不回滚已提交源层状态。[CPU]

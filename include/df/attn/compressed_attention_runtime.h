@@ -1,6 +1,7 @@
 #pragma once
 
 #include "df/attn/compressed_attention.h"
+#include "df/attn/compressed_attention_selection.h"
 #include "df/attn/compressed_kv.h"
 #include "df/attn/compressor.h"
 
@@ -51,5 +52,17 @@ void compressed_attention_step(
     CompressedAttentionRuntimeWorkspace work,
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out);
+
+// P0054 published variant. On success the returned descriptor reports this
+// step's position, its visible compressed row count and the first M entries of
+// selected_out, which must have capacity at least M. The old entry is unchanged.
+CompressedAttentionSelection compressed_attention_step_publish(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionRuntimeState& state,
+    CompressedAttentionRuntimeParams params,
+    CompressedAttentionRuntimeWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    std::span<std::int32_t> selected_out);
 
 }  // namespace df::attn

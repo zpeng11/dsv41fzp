@@ -117,6 +117,7 @@ void validate_capacities(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const detail::CompressedAttentionRuntimeTrace* trace,
+    std::span<std::int32_t> selected_out, bool publish,
     const Counts& size) {
   require_exact(state.pending_kv_bits, size.head_dim,
                 "compressed attention runtime pending kv length must equal L");
@@ -163,8 +164,14 @@ void validate_capacities(
   if (trace != nullptr) {
     require_capacity(trace->latent_bf16, size.head_dim,
                      "compressed attention runtime latent trace capacity is too small");
-    require_capacity(trace->selected, size.selected,
-                     "compressed attention runtime selected trace capacity is too small");
+    if (!publish) {
+      require_capacity(trace->selected, size.selected,
+                       "compressed attention runtime selected trace capacity is too small");
+    }
+  }
+  if (publish) {
+    require_capacity(selected_out, size.selected,
+                     "compressed attention runtime selected output capacity is too small");
   }
 }
 
@@ -242,6 +249,7 @@ detail::CompressedAttentionHistoryView history_view(
 void commit(CompressedAttentionRuntimeState& state,
             const CompressedAttentionRuntimeWorkspace& work,
             const detail::CompressedAttentionRuntimeTrace* trace,
+            std::span<std::int32_t> selected_out, bool publish,
             std::span<std::uint16_t> hidden_out,
             std::span<std::uint16_t> current_kv_out, const Counts& size) {
   std::copy_n(work.next_pending_kv_bits.begin(), size.head_dim,
@@ -286,10 +294,14 @@ void commit(CompressedAttentionRuntimeState& state,
       std::copy_n(work.latent_bf16.begin(), size.head_dim,
                   trace->latent_bf16.begin());
     }
-    if (size.selected != 0) {
+    if (!publish && size.selected != 0) {
       std::copy_n(work.attention.selected.begin(), size.selected,
                   trace->selected.begin());
     }
+  }
+  if (publish && size.selected != 0) {
+    std::copy_n(work.attention.selected.begin(), size.selected,
+                selected_out.begin());
   }
 }
 
@@ -297,13 +309,14 @@ void commit(CompressedAttentionRuntimeState& state,
 
 namespace detail {
 
-void evaluate_compressed_attention_step(
+CompressedAttentionSelection evaluate_step_impl(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressedAttentionRuntimeState& state,
     CompressedAttentionRuntimeParams params,
     CompressedAttentionRuntimeWorkspace work,
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
+    std::span<std::int32_t> selected_out, bool publish,
     const CompressedAttentionRuntimeTrace* trace,
     CompressedAttentionShape shape, unsigned max_precision) {
   const CompressedAttentionRuntimeState state_snapshot = state;
@@ -315,7 +328,7 @@ void evaluate_compressed_attention_step(
   validate_position(state_snapshot, position);
   const Counts size = counts(shape, position, max_precision);
   validate_capacities(state_snapshot, work, hidden_out, current_kv_out,
-                      observation, size);
+                      observation, selected_out, publish, size);
 
   detail::RangeCollector ranges;
   const auto state_begin = reinterpret_cast<std::uintptr_t>(&state);
@@ -373,9 +386,14 @@ void evaluate_compressed_attention_step(
 
   ranges.add_strict_output(hidden_out, kOverlap);
   ranges.add_strict_output(current_kv_out, kOverlap);
+  if (publish) {
+    ranges.add_strict_output(selected_out, kOverlap);
+  }
   if (observation != nullptr) {
     ranges.add_strict_observation(observation->latent_bf16, kOverlap);
-    ranges.add_strict_observation(observation->selected, kOverlap);
+    if (!publish) {
+      ranges.add_strict_observation(observation->selected, kOverlap);
+    }
   }
 
   const CompressorStateIn compressor_in{
@@ -434,8 +452,26 @@ void evaluate_compressed_attention_step(
       work.current_kv_bf16.first(size.head_dim), nullptr, shape,
       max_precision);
 
-  commit(state, work, observation, hidden_out, current_kv_out, size);
+  commit(state, work, observation, selected_out, publish, hidden_out,
+         current_kv_out, size);
   state.next_position = position + 1u;
+  return {position, size.visible,
+          publish ? selected_out.first(size.selected)
+                  : std::span<const std::int32_t>{}};
+}
+
+void evaluate_compressed_attention_step(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionRuntimeState& state,
+    CompressedAttentionRuntimeParams params,
+    CompressedAttentionRuntimeWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    const CompressedAttentionRuntimeTrace* trace,
+    CompressedAttentionShape shape, unsigned max_precision) {
+  (void)evaluate_step_impl(input_bf16, position, state, params, work,
+                           hidden_out, current_kv_out, {}, false, trace, shape,
+                           max_precision);
 }
 
 void trace_compressed_attention_step(
@@ -447,9 +483,43 @@ void trace_compressed_attention_step(
     std::span<std::uint16_t> current_kv_out,
     CompressedAttentionRuntimeTrace trace, CompressedAttentionShape shape,
     unsigned max_precision) {
-  evaluate_compressed_attention_step(input_bf16, position, state, params,
-                                     work, hidden_out, current_kv_out, &trace,
-                                     shape, max_precision);
+  (void)evaluate_step_impl(input_bf16, position, state, params, work,
+                           hidden_out, current_kv_out, {}, false, &trace, shape,
+                           max_precision);
+}
+
+CompressedAttentionSelection evaluate_compressed_attention_step_publish(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionRuntimeState& state,
+    CompressedAttentionRuntimeParams params,
+    CompressedAttentionRuntimeWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    std::span<std::int32_t> selected_out,
+    const CompressedAttentionPublishTrace* trace,
+    CompressedAttentionShape shape, unsigned max_precision) {
+  const CompressedAttentionRuntimeTrace observation =
+      trace != nullptr ? CompressedAttentionRuntimeTrace{trace->latent_bf16, {}}
+                       : CompressedAttentionRuntimeTrace{};
+  return evaluate_step_impl(
+      input_bf16, position, state, params, work, hidden_out, current_kv_out,
+      selected_out, true, trace != nullptr ? &observation : nullptr, shape,
+      max_precision);
+}
+
+CompressedAttentionSelection trace_compressed_attention_step_publish(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionRuntimeState& state,
+    CompressedAttentionRuntimeParams params,
+    CompressedAttentionRuntimeWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    std::span<std::int32_t> selected_out,
+    CompressedAttentionPublishTrace trace, CompressedAttentionShape shape,
+    unsigned max_precision) {
+  return evaluate_compressed_attention_step_publish(
+      input_bf16, position, state, params, work, hidden_out, current_kv_out,
+      selected_out, &trace, shape, max_precision);
 }
 
 }  // namespace detail
@@ -463,6 +533,19 @@ void compressed_attention_step(
     std::span<std::uint16_t> current_kv_out) {
   detail::evaluate_compressed_attention_step(
       input_bf16, position, state, params, work, hidden_out, current_kv_out);
+}
+
+CompressedAttentionSelection compressed_attention_step_publish(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionRuntimeState& state,
+    CompressedAttentionRuntimeParams params,
+    CompressedAttentionRuntimeWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    std::span<std::int32_t> selected_out) {
+  return detail::evaluate_compressed_attention_step_publish(
+      input_bf16, position, state, params, work, hidden_out, current_kv_out,
+      selected_out);
 }
 
 }  // namespace df::attn
