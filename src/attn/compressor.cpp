@@ -31,10 +31,6 @@ struct Counts {
   std::size_t dim, head_dim, projection;
 };
 
-struct Range {
-  std::uintptr_t begin, end;
-};
-
 std::size_t product(std::size_t left, std::size_t right, const char* message) {
   if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
     throw std::invalid_argument(message);
@@ -147,7 +143,7 @@ void check_position(std::uint32_t position, const CompressorStateIn& state) {
 }
 
 template <class T>
-Range range(std::span<T> values) {
+detail::ByteRange range(std::span<T> values) {
   const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
   detail::check_compressor_range(begin, values.size(), sizeof(T));
   if (!values.empty() && values.data() == nullptr) {
@@ -170,13 +166,6 @@ void require_capacity(std::span<T> values, std::size_t required,
   (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument(message);
-  }
-}
-
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end &&
-      left.begin < right.end && right.begin < left.end) {
-    throw std::invalid_argument("Compressor storage ranges overlap");
   }
 }
 
@@ -231,86 +220,43 @@ void check_metadata(std::span<const std::uint16_t> input_bf16,
   }
 }
 
-void check_storage(std::span<const std::uint16_t> input_bf16,
-                   const CompressorParams& params,
-                   const CompressorStateIn& state,
-                   const CompressorStateOut& next_state,
-                   const CompressorWorkspace& work,
-                   std::span<std::uint16_t> latent_out,
-                   const detail::CompressorTrace* trace, const Counts& size) {
-  const std::array<Range, 6> reads{
-      range(input_bf16), range(params.wkv_weight_bf16),
-      range(params.wgate_weight_bf16), range(params.norm_weight_bf16),
-      range(state.pending_kv_bits), range(state.pending_score_bits)};
+void register_storage(std::span<const std::uint16_t> input_bf16,
+                      const CompressorParams& params,
+                      const CompressorStateIn& state,
+                      const CompressorStateOut& next_state,
+                      const CompressorWorkspace& work,
+                      std::span<std::uint16_t> latent_out,
+                      const detail::CompressorTrace* trace,
+                      const Counts& size, detail::RangeCollector& ranges,
+                      bool outputs_are_workspace, bool latent_written) {
+  constexpr const char* kOverlap = "Compressor storage ranges overlap";
+  ranges.add_read(input_bf16, kOverlap);
+  ranges.add_read(params.wkv_weight_bf16, kOverlap);
+  ranges.add_read(params.wgate_weight_bf16, kOverlap);
+  ranges.add_read(params.norm_weight_bf16, kOverlap);
+  ranges.add_read(state.pending_kv_bits, kOverlap);
+  ranges.add_read(state.pending_score_bits, kOverlap);
 
   const std::size_t length = size.head_dim;
-  const std::array<Range, 6> workspace_prefixes{
-      range(work.kv_projected_bits.first(length)),
-      range(work.score_projected_bits.first(length)),
-      range(work.pooled_bits.first(length)),
-      range(work.norm_input_bf16.first(length)),
-      range(work.norm.normalized_bits.first(length)),
-      range(work.norm.weighted_bits.first(length))};
+  ranges.add_write(work.kv_projected_bits, length, kOverlap);
+  ranges.add_write(work.score_projected_bits, length, kOverlap);
+  ranges.add_write(work.pooled_bits, length, kOverlap);
+  ranges.add_write(work.norm_input_bf16, length, kOverlap);
+  ranges.add_write(work.norm.normalized_bits, length, kOverlap);
+  ranges.add_write(work.norm.weighted_bits, length, kOverlap);
 
-  const std::array<Range, 2> state_out{
-      range(next_state.pending_kv_bits), range(next_state.pending_score_bits)};
-  const Range latent_full = range(latent_out);
-  const Range latent_prefix = range(latent_out.first(length));
-
-  std::array<Range, 4> trace_full{};
-  std::array<Range, 4> trace_prefixes{};
+  ranges.add_output(next_state.pending_kv_bits, length, outputs_are_workspace,
+                    kOverlap);
+  ranges.add_output(next_state.pending_score_bits, length,
+                    outputs_are_workspace, kOverlap);
+  if (latent_written) {
+    ranges.add_output(latent_out, length, outputs_are_workspace, kOverlap);
+  }
   if (trace != nullptr) {
-    trace_full = {range(trace->kv_projected_bits),
-                  range(trace->score_projected_bits),
-                  range(trace->pooled_bits), range(trace->norm_input_bf16)};
-    trace_prefixes = {range(trace->kv_projected_bits.first(length)),
-                      range(trace->score_projected_bits.first(length)),
-                      range(trace->pooled_bits.first(length)),
-                      range(trace->norm_input_bf16.first(length))};
-  }
-  const std::size_t trace_count = trace != nullptr ? trace_full.size() : 0;
-
-  for (std::size_t index = 0; index < workspace_prefixes.size(); ++index) {
-    const Range current = workspace_prefixes[index];
-    for (const Range read : reads) {
-      disjoint(current, read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(workspace_prefixes[previous], current);
-    }
-    for (const Range formal : state_out) {
-      disjoint(current, formal);
-    }
-    disjoint(current, latent_full);
-    for (std::size_t observation = 0; observation < trace_count; ++observation) {
-      disjoint(current, trace_full[observation]);
-    }
-  }
-
-  for (std::size_t index = 0; index < state_out.size(); ++index) {
-    for (const Range read : reads) {
-      disjoint(state_out[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(state_out[previous], state_out[index]);
-    }
-    disjoint(state_out[index], latent_full);
-    for (std::size_t observation = 0; observation < trace_count; ++observation) {
-      disjoint(state_out[index], trace_full[observation]);
-    }
-  }
-
-  for (const Range read : reads) {
-    disjoint(latent_prefix, read);
-  }
-  for (std::size_t observation = 0; observation < trace_count; ++observation) {
-    for (const Range read : reads) {
-      disjoint(trace_prefixes[observation], read);
-    }
-    for (std::size_t previous = 0; previous < observation; ++previous) {
-      disjoint(trace_full[previous], trace_full[observation]);
-    }
-    disjoint(latent_full, trace_full[observation]);
+    ranges.add_observation(trace->kv_projected_bits, length, kOverlap);
+    ranges.add_observation(trace->score_projected_bits, length, kOverlap);
+    ranges.add_observation(trace->pooled_bits, length, kOverlap);
+    ranges.add_observation(trace->norm_input_bf16, length, kOverlap);
   }
 }
 
@@ -451,7 +397,7 @@ void commit_completed(std::span<const std::uint32_t> kv,
   }
 }
 
-CompressorStep evaluate(
+CompressorStep run_compressor(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressorStateIn state, CompressorParams params,
     CompressorStateOut next_state, CompressorWorkspace work,
@@ -465,17 +411,7 @@ CompressorStep evaluate(
       trace != nullptr ? *trace : detail::CompressorTrace{};
   const detail::CompressorTrace* const observation =
       trace != nullptr ? &trace_snapshot : nullptr;
-
   const Counts size = counts(shape);
-  check_precision(max_precision);
-  check_position(position, state_snapshot);
-  check_metadata(input_bf16, params_snapshot, state_snapshot,
-                 next_state_snapshot, work_snapshot, latent_out, observation,
-                 size);
-  check_storage(input_bf16, params_snapshot, state_snapshot,
-                next_state_snapshot, work_snapshot, latent_out, observation,
-                size);
-  check_contents(input_bf16, params_snapshot, state_snapshot, position);
 
   const std::size_t length = size.head_dim;
   const auto kv = work_snapshot.kv_projected_bits.first(length);
@@ -510,6 +446,66 @@ CompressorStep evaluate(
   return CompressorStep{position + 1u, true};
 }
 
+void preflight_compressor_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const detail::CompressorTrace* trace,
+    detail::CompressorShape shape, unsigned max_precision,
+    detail::RangeCollector& ranges, bool outputs_are_workspace) {
+  const CompressorStateIn state_snapshot = state;
+  const CompressorParams params_snapshot = params;
+  const CompressorStateOut next_state_snapshot = next_state;
+  const CompressorWorkspace work_snapshot = work;
+  const detail::CompressorTrace trace_snapshot =
+      trace != nullptr ? *trace : detail::CompressorTrace{};
+  const detail::CompressorTrace* const observation =
+      trace != nullptr ? &trace_snapshot : nullptr;
+
+  const Counts size = counts(shape);
+  check_precision(max_precision);
+  check_position(position, state_snapshot);
+  check_metadata(input_bf16, params_snapshot, state_snapshot,
+                 next_state_snapshot, work_snapshot, latent_out, observation,
+                 size);
+  const bool latent_written =
+      !outputs_are_workspace || position % kCompressorRatio != 0;
+  register_storage(input_bf16, params_snapshot, state_snapshot,
+                   next_state_snapshot, work_snapshot, latent_out, observation,
+                   size, ranges, outputs_are_workspace, latent_written);
+}
+
+void validate_compressor_contents(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const detail::CompressorTrace* trace,
+    detail::CompressorShape shape, unsigned max_precision) {
+  (void)next_state;
+  (void)work;
+  (void)latent_out;
+  (void)trace;
+  (void)shape;
+  (void)max_precision;
+  check_contents(input_bf16, params, state, position);
+}
+
+CompressorStep evaluate(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const detail::CompressorTrace* trace,
+    detail::CompressorShape shape, unsigned max_precision) {
+  detail::RangeCollector ranges;
+  preflight_compressor_metadata(input_bf16, position, state, params,
+                                next_state, work, latent_out, trace, shape,
+                                max_precision, ranges, false);
+  validate_compressor_contents(input_bf16, position, state, params, next_state,
+                               work, latent_out, trace, shape, max_precision);
+  return run_compressor(input_bf16, position, state, params, next_state, work,
+                        latent_out, trace, shape, max_precision);
+}
+
 }  // namespace
 
 namespace detail {
@@ -537,6 +533,54 @@ CompressorStep evaluate_compressor_step(
     CompressorShape shape, unsigned max_precision) {
   return evaluate(input_bf16, position, state, params, next_state, work,
                   latent_out, trace, shape, max_precision);
+}
+
+void preflight_compressor_step_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
+    CompressorShape shape, unsigned max_precision, RangeCollector& ranges,
+    bool outputs_are_workspace) {
+  preflight_compressor_metadata(input_bf16, position, state, params,
+                                next_state, work, latent_out, trace, shape,
+                                max_precision, ranges, outputs_are_workspace);
+}
+
+void validate_compressor_step_contents(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
+    CompressorShape shape, unsigned max_precision) {
+  validate_compressor_contents(input_bf16, position, state, params, next_state,
+                               work, latent_out, trace, shape, max_precision);
+}
+
+CompressorStep preflight_compressor_step(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
+    CompressorShape shape, unsigned max_precision, RangeCollector& ranges,
+    bool outputs_are_workspace) {
+  preflight_compressor_step_metadata(
+      input_bf16, position, state, params, next_state, work, latent_out, trace,
+      shape, max_precision, ranges, outputs_are_workspace);
+  validate_compressor_step_contents(input_bf16, position, state, params,
+                                    next_state, work, latent_out, trace, shape,
+                                    max_precision);
+  return CompressorStep{position + 1u, position % kCompressorRatio != 0};
+}
+
+CompressorStep run_compressor_step(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressorStateIn state, CompressorParams params,
+    CompressorStateOut next_state, CompressorWorkspace work,
+    std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
+    CompressorShape shape, unsigned max_precision) {
+  return run_compressor(input_bf16, position, state, params, next_state, work,
+                        latent_out, trace, shape, max_precision);
 }
 
 CompressorStep trace_compressor_step(

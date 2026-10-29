@@ -7,7 +7,9 @@ add_library(df_attn STATIC sparse_attention.cpp sparse_attention_detail.h
   compressor.cpp compressor_detail.h
   compressed_kv.cpp compressed_kv_detail.h
   full_indexer.cpp full_indexer_detail.h
-  compressed_attention.cpp compressed_attention_detail.h)
+  compressed_attention.cpp compressed_attention_detail.h
+  attn_preflight.h
+  compressed_attention_runtime.cpp compressed_attention_runtime_detail.h)
 target_include_directories(df_attn PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(df_attn PUBLIC cxx_std_20)
 target_link_libraries(df_attn PRIVATE df_core df_quant df_cxx_baseline df_strict_fp df_sanitize)
