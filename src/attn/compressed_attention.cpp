@@ -1,5 +1,6 @@
 #include "df/attn/compressed_attention.h"
 
+#include "compressed_attention_core.h"
 #include "compressed_attention_detail.h"
 #include "full_indexer_detail.h"
 #include "sparse_attention_detail.h"
@@ -27,13 +28,9 @@ namespace df::attn {
 namespace {
 
 constexpr std::size_t kRopeWidth = df::core::kRopeDim;
-constexpr std::size_t kWindow = kCompressedAttentionWindow;
-constexpr std::size_t kTopk = kCompressedAttentionTopk;
 constexpr std::size_t kRatio = 2;
-constexpr std::size_t kBlock = kAttentionBlock;
 constexpr std::size_t kPrivateRowCapacity = 128;
 constexpr std::size_t kMaximumPrecision = 12288;
-constexpr std::uint32_t kFiniteFp32 = 0x7F800000u;
 constexpr std::uint32_t kPositiveScaleLimit = 0x7Fu;
 
 std::size_t product(std::size_t left, std::size_t right) {
@@ -41,13 +38,6 @@ std::size_t product(std::size_t left, std::size_t right) {
     throw std::invalid_argument("compressed attention count overflows size_t");
   }
   return left * right;
-}
-
-std::size_t sum(std::size_t left, std::size_t right) {
-  if (left > std::numeric_limits<std::size_t>::max() - right) {
-    throw std::invalid_argument("compressed attention count overflows size_t");
-  }
-  return left + right;
 }
 
 struct Counts {
@@ -63,37 +53,11 @@ struct Counts {
   std::uint32_t scale_bits;
 };
 
-std::uint32_t sparse_scale_bits(std::size_t head_dim) {
-  switch (head_dim) {
-    case 64:
-      return 0x3E000000u;
-    case 96:
-      return 0x3DD105ECu;
-    case 512:
-      return 0x3D3504F3u;
-    default:
-      throw std::invalid_argument(
-          "compressed attention head_dim has no certified sparse scale");
-  }
-}
-
 Counts counts(detail::CompressedAttentionShape shape, std::uint32_t position,
               unsigned max_precision) {
   if (max_precision == 0 || max_precision > kMaximumPrecision) {
     throw std::invalid_argument(
         "compressed attention precision must be between 1 and 12288");
-  }
-  if (position >= df::core::kRopeContext) {
-    throw std::invalid_argument(
-        "compressed attention position is outside the model context");
-  }
-  if (shape.head_dim < kRopeWidth) {
-    throw std::invalid_argument(
-        "compressed attention head_dim must preserve the rotary width");
-  }
-  if (shape.heads == 0 || shape.heads > kAttentionHeads) {
-    throw std::invalid_argument(
-        "compressed attention heads are outside the sparse attention domain");
   }
   if (shape.index_head_dim < kRopeWidth || shape.index_head_dim % 32 != 0) {
     throw std::invalid_argument(
@@ -104,51 +68,41 @@ Counts counts(detail::CompressedAttentionShape shape, std::uint32_t position,
         "compressed attention private index row capacity is insufficient");
   }
 
+  const detail::AttentionCoreCounts core = detail::attention_core_counts(
+      {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
+       shape.o_rank},
+      position);
   Counts size{};
-  size.d = shape.d;
-  size.q_rank = shape.q_rank;
-  size.heads = shape.heads;
-  size.head_dim = shape.head_dim;
-  size.groups = shape.groups;
-  size.o_rank = shape.o_rank;
+  size.d = core.d;
+  size.q_rank = core.q_rank;
+  size.heads = core.heads;
+  size.head_dim = core.head_dim;
+  size.groups = core.groups;
+  size.o_rank = core.o_rank;
   size.index_heads = shape.index_heads;
   size.index_head_dim = shape.index_head_dim;
-  size.q_count = df::core::detail::check_attention_projection_shape(
-      {shape.d, shape.q_rank, shape.heads, shape.head_dim});
-  if (shape.groups == 0 || size.q_count % shape.groups != 0) {
-    throw std::invalid_argument(
-        "compressed attention groups must divide the attention width");
-  }
-  size.group_k = size.q_count / shape.groups;
-  const df::core::detail::Bf16GroupedCounts grouped =
-      df::core::detail::check_bf16_grouped_counts(shape.groups, shape.o_rank,
-                                                  size.group_k);
-  size.middle = df::core::detail::check_attention_output_projection_shape(
-      {shape.d, shape.groups, shape.o_rank, size.group_k});
-  if (grouped.input_count != size.q_count || grouped.output_count != size.middle) {
-    throw std::invalid_argument(
-        "compressed attention output projection shape is inconsistent");
-  }
+  size.q_count = core.q_count;
+  size.group_k = core.group_k;
+  size.middle = core.middle;
+  size.local_rows = core.local_rows;
+  size.source_rows = core.source_rows;
+  size.compressed_rows = core.compressed_rows;
+  size.selected = core.selected;
+  size.local_slots = core.local_slots;
+  size.slots = core.slots;
+  size.blocks = core.blocks;
+  size.candidate_rows = core.candidate_rows;
+  size.main_packed_stride = core.main_packed_stride;
+  size.main_scale_stride = core.main_scale_stride;
+  size.index_packed_stride = shape.index_head_dim / 2;
+  size.index_scale_stride = shape.index_head_dim / 32;
   size.index_q_count = product(shape.index_heads, shape.index_head_dim);
   size.index_weight_count = product(shape.index_heads, shape.d);
   (void)df::quant::detail::check_fp8_linear_counts(size.index_q_count,
                                                    shape.q_rank);
-
-  size.local_rows = std::min<std::size_t>(position, kWindow - 1);
-  size.source_rows = sum(size.local_rows, 1);
-  size.compressed_rows = (static_cast<std::size_t>(position) + 1) / kRatio;
-  size.selected = std::min(size.compressed_rows, kTopk);
-  size.local_slots = position == 0 ? 1 : kWindow;
-  size.slots = sum(size.local_slots, size.selected);
-  size.blocks = size.slots / kBlock + (size.slots % kBlock != 0);
-  size.candidate_rows = sum(size.source_rows, size.selected);
-  size.main_packed_stride = shape.head_dim / 2;
-  size.main_scale_stride = shape.head_dim / 16;
-  size.index_packed_stride = shape.index_head_dim / 2;
-  size.index_scale_stride = shape.index_head_dim / 32;
   size.index_q_packed = product(shape.index_heads, size.index_packed_stride);
   size.index_q_scales = product(shape.index_heads, size.index_scale_stride);
-  size.scale_bits = sparse_scale_bits(shape.head_dim);
+  size.scale_bits = core.scale_bits;
 
   (void)product(size.local_rows, size.head_dim);
   (void)product(size.compressed_rows, size.main_packed_stride);
@@ -167,6 +121,37 @@ Counts counts(detail::CompressedAttentionShape shape, std::uint32_t position,
 struct Range {
   std::uintptr_t begin, end;
 };
+
+detail::AttentionCoreCounts core_counts(const Counts& size) {
+  return {size.d,           size.q_rank,        size.heads,
+          size.head_dim,    size.groups,        size.o_rank,
+          size.q_count,     size.group_k,       size.middle,
+          size.local_rows,  size.source_rows,   size.compressed_rows,
+          size.selected,    size.local_slots,   size.slots,
+          size.blocks,      size.candidate_rows, size.main_packed_stride,
+          size.main_scale_stride, size.scale_bits};
+}
+
+detail::AttentionCoreWorkspace core_workspace(
+    const CompressedAttentionWorkspace& work) {
+  return {work.projection,
+          work.projected_q_bf16,
+          work.projected_kv_bf16,
+          work.forward_rope,
+          work.inverse_rope,
+          work.rotated_q_bf16,
+          work.rotated_kv_bf16,
+          work.kv_codes,
+          work.kv_scales,
+          work.current_kv_bf16,
+          work.candidates_bf16,
+          work.indices,
+          work.attention,
+          work.attention_bf16,
+          work.inverse_bf16,
+          work.output_projection,
+          work.hidden_bf16};
+}
 
 template <class T>
 Range range(std::span<T> values) {
@@ -191,15 +176,6 @@ void require_finite_bf16(std::span<const std::uint16_t> values,
                          const char* message) {
   for (const std::uint16_t value : values) {
     if ((value & 0x7F80u) == 0x7F80u) {
-      throw std::invalid_argument(message);
-    }
-  }
-}
-
-void require_finite_fp32(std::span<const std::uint32_t> values,
-                         const char* message) {
-  for (const std::uint32_t value : values) {
-    if ((value & 0x7FFFFFFFu) >= kFiniteFp32) {
       throw std::invalid_argument(message);
     }
   }
@@ -249,22 +225,9 @@ void validate_metadata(std::span<const std::uint16_t> input,
                        size.index_scale_stride,
                        "compressed attention index history length does not match the position");
 
-  const auto& projection = params.projection;
-  if (projection.q_norm_weight.size() != size.q_rank ||
-      projection.kv_norm_weight.size() != size.head_dim) {
-    throw std::invalid_argument(
-        "compressed attention norm lengths do not match the shape");
-  }
-  if (projection.wq_a.n != size.q_rank || projection.wq_a.k != size.d ||
-      projection.wq_b.n != size.q_count || projection.wq_b.k != size.q_rank ||
-      projection.wkv.n != size.head_dim || projection.wkv.k != size.d) {
-    throw std::invalid_argument(
-        "compressed attention projection matrices do not match the shape");
-  }
-  for (const auto matrix :
-       {projection.wq_a, projection.wq_b, projection.wkv}) {
-    df::quant::detail::validate_fp8_matrix(matrix);
-  }
+  detail::validate_attention_core_metadata(
+      core_counts(size), params.projection, params.output_projection,
+      params.sink);
 
   if (params.indexer.weights_proj_bf16.size() != size.index_weight_count) {
     throw std::invalid_argument(
@@ -276,140 +239,17 @@ void validate_metadata(std::span<const std::uint16_t> input,
         "compressed attention indexer matrix does not match the shape");
   }
   df::quant::detail::validate_fp8_matrix(params.indexer.wq_b);
-
-  const auto& output = params.output_projection;
-  if (output.wo_a.g != size.groups || output.wo_a.n != size.o_rank ||
-      output.wo_a.k != size.group_k) {
-    throw std::invalid_argument(
-        "compressed attention wo_a does not match the shape");
-  }
-  const df::core::detail::Bf16GroupedCounts grouped =
-      df::core::detail::check_bf16_grouped_counts(
-          output.wo_a.g, output.wo_a.n, output.wo_a.k);
-  if (output.wo_a.weight_bf16.size() != grouped.weight_count) {
-    throw std::invalid_argument(
-        "compressed attention wo_a payload length does not match the shape");
-  }
-  if (output.wo_b.n != size.d || output.wo_b.k != size.middle) {
-    throw std::invalid_argument(
-        "compressed attention wo_b does not match the shape");
-  }
-  df::quant::detail::validate_fp8_matrix(output.wo_b);
-
-  if (params.sink.size() != size.heads) {
-    throw std::invalid_argument(
-        "compressed attention sink length does not match the heads");
-  }
 }
 
 void require_capacity_metadata(const Counts& size,
                                const CompressedAttentionWorkspace& work) {
-  const auto& projection = work.projection;
-  require_capacity(projection.q_a_linear.input_codes, size.d,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_a_linear.input_scales, size.d / 32,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_b_linear.input_codes, size.q_rank,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_b_linear.input_scales, size.q_rank / 32,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.kv_linear.input_codes, size.d,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.kv_linear.input_scales, size.d / 32,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_norm.normalized_bits, size.q_rank,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_norm.weighted_bits, size.q_rank,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.kv_norm.normalized_bits, size.head_dim,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.kv_norm.weighted_bits, size.head_dim,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_a_bf16, size.q_rank,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.qr_bf16, size.q_rank,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.kv_projected_bf16, size.head_dim,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.q_bf16, size.q_count,
-                   "compressed attention projection workspace is too small");
-  require_capacity(projection.kv_bf16, size.head_dim,
-                   "compressed attention projection workspace is too small");
-
+  const detail::AttentionCoreCounts core = core_counts(size);
+  const detail::AttentionCoreWorkspace workspace = core_workspace(work);
+  detail::require_attention_core_capacity(core, workspace);
   require_capacity(work.qr_bf16, size.q_rank,
                    "compressed attention qr workspace is too small");
-  require_capacity(work.projected_q_bf16, size.q_count,
-                   "compressed attention projected Q workspace is too small");
-  require_capacity(work.projected_kv_bf16, size.head_dim,
-                   "compressed attention projected KV workspace is too small");
-  require_capacity(work.forward_rope.rotated_bits,
-                   product(size.heads + 1, kRopeWidth),
-                   "compressed attention forward RoPE workspace is too small");
-  require_capacity(work.inverse_rope.rotated_bits,
-                   product(size.heads, kRopeWidth),
-                   "compressed attention inverse RoPE workspace is too small");
-  require_capacity(work.rotated_q_bf16, size.q_count,
-                   "compressed attention rotated Q workspace is too small");
-  require_capacity(work.rotated_kv_bf16, size.head_dim,
-                   "compressed attention rotated KV workspace is too small");
-  require_capacity(work.kv_codes, size.head_dim,
-                   "compressed attention KV code workspace is too small");
-  require_capacity(work.kv_scales, size.head_dim / 32,
-                   "compressed attention KV scale workspace is too small");
-  require_capacity(work.current_kv_bf16, size.head_dim,
-                   "compressed attention current KV workspace is too small");
   require_capacity(work.selected, size.selected,
                    "compressed attention selected workspace is too small");
-  require_capacity(work.candidates_bf16,
-                   product(size.candidate_rows, size.head_dim),
-                   "compressed attention candidate workspace is too small");
-  require_capacity(work.indices, size.slots,
-                   "compressed attention index workspace is too small");
-
-  const std::size_t slot_values = product(size.heads, size.slots);
-  const std::size_t block_values = product(size.heads, size.blocks);
-  const std::size_t output = product(size.heads, size.head_dim);
-  require_capacity(work.attention.score_bits, slot_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.exp_bits, slot_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.weight_bf16, slot_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.max_bits, block_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.rescale_bits, block_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.block_sum_bits, block_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.running_sum_bits, block_values,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.numerator_bits, output,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.normalized_bits, output,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.sink_exp_bits, size.heads,
-                   "compressed attention sparse workspace is too small");
-  require_capacity(work.attention.normalizer_bits, size.heads,
-                   "compressed attention sparse workspace is too small");
-
-  require_capacity(work.attention_bf16, size.q_count,
-                   "compressed attention attention workspace is too small");
-  require_capacity(work.inverse_bf16, size.q_count,
-                   "compressed attention inverse workspace is too small");
-
-  const auto& output_projection = work.output_projection;
-  require_capacity(output_projection.wo_a.accumulator_bits, size.middle,
-                   "compressed attention output workspace is too small");
-  require_capacity(output_projection.wo_a_bf16, size.middle,
-                   "compressed attention output workspace is too small");
-  require_capacity(output_projection.wo_b.input_codes, size.middle,
-                   "compressed attention output workspace is too small");
-  require_capacity(output_projection.wo_b.input_scales, size.middle / 32,
-                   "compressed attention output workspace is too small");
-  require_capacity(output_projection.result_bf16, size.d,
-                   "compressed attention output workspace is too small");
-  require_capacity(work.hidden_bf16, size.d,
-                   "compressed attention hidden workspace is too small");
 
   if (size.compressed_rows == 0) {
     return;
@@ -446,17 +286,6 @@ void require_capacity_metadata(const Counts& size,
                    "compressed attention indexer workspace is too small");
 }
 
-template <class T>
-void add_write(std::array<Range, 64>& writes, std::size_t& count,
-               std::span<T> values, std::size_t used, const char* message) {
-  require_capacity(values, used, message);
-  if (count == writes.size()) {
-    throw std::overflow_error(
-        "compressed attention internal write capacity is insufficient");
-  }
-  writes[count++] = range(values.first(used));
-}
-
 FullIndexerWorkspace indexer_work(const CompressedAttentionWorkspace& work,
                                   const Counts& size);
 
@@ -472,7 +301,6 @@ void register_storage(std::span<const std::uint16_t> input,
                       bool outputs_are_workspace, unsigned max_precision) {
   constexpr const char* kWorkspace =
       "compressed attention workspace or trace capacity is too small";
-  ranges.add_read(input, kWorkspace);
   ranges.add_read(history.swa_bf16, kWorkspace);
   if (history.prefix_is_external) {
     ranges.add_read(history.main_packed.prefix, kWorkspace);
@@ -486,130 +314,17 @@ void register_storage(std::span<const std::uint16_t> input,
       ranges.add_read(history.index_scales.tail, kWorkspace);
     }
   }
-  ranges.add_read(params.projection.q_norm_weight, kWorkspace);
-  ranges.add_read(params.projection.kv_norm_weight, kWorkspace);
-  ranges.add_read(params.projection.wq_a.w_codes, kWorkspace);
-  ranges.add_read(params.projection.wq_a.scale_b, kWorkspace);
-  ranges.add_read(params.projection.wq_b.w_codes, kWorkspace);
-  ranges.add_read(params.projection.wq_b.scale_b, kWorkspace);
-  ranges.add_read(params.projection.wkv.w_codes, kWorkspace);
-  ranges.add_read(params.projection.wkv.scale_b, kWorkspace);
   ranges.add_read(params.indexer.wq_b.w_codes, kWorkspace);
   ranges.add_read(params.indexer.wq_b.scale_b, kWorkspace);
   ranges.add_read(params.indexer.weights_proj_bf16, kWorkspace);
-  ranges.add_read(params.output_projection.wo_a.weight_bf16, kWorkspace);
-  ranges.add_read(params.output_projection.wo_b.w_codes, kWorkspace);
-  ranges.add_read(params.output_projection.wo_b.scale_b, kWorkspace);
-  ranges.add_read(params.sink, kWorkspace);
+  detail::register_attention_core_storage(
+      core_counts(size), input, params.projection, params.output_projection,
+      params.sink, core_workspace(work), hidden_out, current_kv_out, ranges,
+      outputs_are_workspace, kWorkspace);
+  ranges.add_write(work.qr_bf16, size.q_rank, kWorkspace);
 
-  const std::size_t slot_values = product(size.heads, size.slots);
-  const std::size_t block_values = product(size.heads, size.blocks);
-  const std::size_t width = product(size.heads, size.head_dim);
   const std::size_t candidate_values =
       product(size.candidate_rows, size.head_dim);
-
-  std::array<Range, 64> writes{};
-  std::size_t write_count = 0;
-  const auto& projection = work.projection;
-  add_write(writes, write_count, projection.q_a_linear.input_codes, size.d,
-            kWorkspace);
-  add_write(writes, write_count, projection.q_a_linear.input_scales,
-            size.d / 32, kWorkspace);
-  add_write(writes, write_count, projection.q_b_linear.input_codes, size.q_rank,
-            kWorkspace);
-  add_write(writes, write_count, projection.q_b_linear.input_scales,
-            size.q_rank / 32, kWorkspace);
-  add_write(writes, write_count, projection.kv_linear.input_codes, size.d,
-            kWorkspace);
-  add_write(writes, write_count, projection.kv_linear.input_scales, size.d / 32,
-            kWorkspace);
-  add_write(writes, write_count, projection.q_norm.normalized_bits, size.q_rank,
-            kWorkspace);
-  add_write(writes, write_count, projection.q_norm.weighted_bits, size.q_rank,
-            kWorkspace);
-  add_write(writes, write_count, projection.kv_norm.normalized_bits,
-            size.head_dim, kWorkspace);
-  add_write(writes, write_count, projection.kv_norm.weighted_bits,
-            size.head_dim, kWorkspace);
-  add_write(writes, write_count, projection.q_a_bf16, size.q_rank, kWorkspace);
-  add_write(writes, write_count, projection.qr_bf16, size.q_rank, kWorkspace);
-  add_write(writes, write_count, projection.kv_projected_bf16, size.head_dim,
-            kWorkspace);
-  add_write(writes, write_count, projection.q_bf16, size.q_count, kWorkspace);
-  add_write(writes, write_count, projection.kv_bf16, size.head_dim, kWorkspace);
-  add_write(writes, write_count, work.qr_bf16, size.q_rank, kWorkspace);
-  add_write(writes, write_count, work.projected_q_bf16, size.q_count,
-            kWorkspace);
-  add_write(writes, write_count, work.projected_kv_bf16, size.head_dim,
-            kWorkspace);
-  add_write(writes, write_count, work.forward_rope.rotated_bits,
-            product(size.heads + 1, kRopeWidth), kWorkspace);
-  add_write(writes, write_count, work.inverse_rope.rotated_bits,
-            product(size.heads, kRopeWidth), kWorkspace);
-  add_write(writes, write_count, work.rotated_q_bf16, size.q_count, kWorkspace);
-  add_write(writes, write_count, work.rotated_kv_bf16, size.head_dim,
-            kWorkspace);
-  add_write(writes, write_count, work.kv_codes, size.head_dim, kWorkspace);
-  add_write(writes, write_count, work.kv_scales, size.head_dim / 32,
-            kWorkspace);
-  if (!(outputs_are_workspace &&
-        work.current_kv_bf16.data() == current_kv_out.data())) {
-    add_write(writes, write_count, work.current_kv_bf16, size.head_dim,
-              kWorkspace);
-  }
-  add_write(writes, write_count, work.candidates_bf16, candidate_values,
-            kWorkspace);
-  add_write(writes, write_count, work.indices, size.slots, kWorkspace);
-  add_write(writes, write_count, work.attention.score_bits, slot_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.exp_bits, slot_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.weight_bf16, slot_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.max_bits, block_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.rescale_bits, block_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.block_sum_bits, block_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.running_sum_bits, block_values,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.numerator_bits, width,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.normalized_bits, width,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.sink_exp_bits, size.heads,
-            kWorkspace);
-  add_write(writes, write_count, work.attention.normalizer_bits, size.heads,
-            kWorkspace);
-  add_write(writes, write_count, work.attention_bf16, size.q_count, kWorkspace);
-  add_write(writes, write_count, work.inverse_bf16, size.q_count, kWorkspace);
-  add_write(writes, write_count,
-            work.output_projection.wo_a.accumulator_bits, size.middle,
-            kWorkspace);
-  add_write(writes, write_count, work.output_projection.wo_a_bf16, size.middle,
-            kWorkspace);
-  add_write(writes, write_count, work.output_projection.wo_b.input_codes,
-            size.middle, kWorkspace);
-  add_write(writes, write_count, work.output_projection.wo_b.input_scales,
-            size.middle / 32, kWorkspace);
-  add_write(writes, write_count, work.output_projection.result_bf16, size.d,
-            kWorkspace);
-  if (!(outputs_are_workspace &&
-        work.hidden_bf16.data() == hidden_out.data())) {
-    add_write(writes, write_count, work.hidden_bf16, size.d, kWorkspace);
-  }
-
-  for (std::size_t index = 0; index < write_count; ++index) {
-    ranges.add(detail::RangeCollector::kWorkspaceWrite,
-               detail::ByteRange{writes[index].begin, writes[index].end},
-               "compressed attention storage ranges overlap");
-  }
-
-  ranges.add_output(hidden_out, size.d, outputs_are_workspace,
-                    "compressed attention storage ranges overlap");
-  ranges.add_output(current_kv_out, size.head_dim, outputs_are_workspace,
-                    "compressed attention storage ranges overlap");
 
   if (trace != nullptr) {
     ranges.add_observation(trace->qr_bf16, size.q_rank,
@@ -715,24 +430,11 @@ void validate_contents(std::span<const std::uint16_t> input,
   require_finite_bf16(
       history.swa_bf16, "compressed attention requires finite local history");
   require_finite_bf16(
-      params.projection.q_norm_weight,
-      "compressed attention requires finite q norm BF16");
-  require_finite_bf16(
-      params.projection.kv_norm_weight,
-      "compressed attention requires finite kv norm BF16");
-  require_finite_bf16(
       params.indexer.weights_proj_bf16,
       "compressed attention requires finite indexer weights");
-  require_finite_bf16(
-      params.output_projection.wo_a.weight_bf16,
-      "compressed attention requires finite wo_a BF16");
-  for (const auto matrix :
-       {params.projection.wq_a, params.projection.wq_b, params.projection.wkv,
-        params.indexer.wq_b, params.output_projection.wo_b}) {
-    df::quant::detail::validate_fp8_matrix_contents(matrix);
-  }
-  require_finite_fp32(
-      params.sink, "compressed attention requires finite sink FP32");
+  detail::validate_attention_core_contents(
+      params.projection, params.output_projection, params.sink);
+  df::quant::detail::validate_fp8_matrix_contents(params.indexer.wq_b);
   check_main_scales(history, size);
   check_external_index_history(history, size);
 
@@ -744,30 +446,6 @@ void validate_contents(std::span<const std::uint16_t> input,
       params.indexer, FullIndexerWorkspace{}, {},
       nullptr, {size.d, size.q_rank, size.index_heads, size.index_head_dim},
       max_precision, false);
-}
-
-df::core::AttentionProjectionWorkspace projection_work(
-    const CompressedAttentionWorkspace& work, const Counts& size) {
-  const auto linear = [](df::quant::Fp8LinearWorkspace value,
-                         std::size_t codes, std::size_t scales) {
-    return df::quant::Fp8LinearWorkspace{value.input_codes.first(codes),
-                                        value.input_scales.first(scales)};
-  };
-  const auto norm = [](df::core::RmsNormWorkspace value, std::size_t count) {
-    return df::core::RmsNormWorkspace{value.normalized_bits.first(count),
-                                     value.weighted_bits.first(count)};
-  };
-  const auto& projection = work.projection;
-  return {linear(projection.q_a_linear, size.d, size.d / 32),
-          linear(projection.q_b_linear, size.q_rank, size.q_rank / 32),
-          linear(projection.kv_linear, size.d, size.d / 32),
-          norm(projection.q_norm, size.q_rank),
-          norm(projection.kv_norm, size.head_dim),
-          projection.q_a_bf16.first(size.q_rank),
-          projection.qr_bf16.first(size.q_rank),
-          projection.kv_projected_bf16.first(size.head_dim),
-          projection.q_bf16.first(size.q_count),
-          projection.kv_bf16.first(size.head_dim)};
 }
 
 FullIndexerWorkspace indexer_work(const CompressedAttentionWorkspace& work,
@@ -791,54 +469,6 @@ FullIndexerWorkspace indexer_work(const CompressedAttentionWorkspace& work,
           indexer.k_row_bf16.first(size.index_head_dim),
           indexer.score_bf16.first(size.compressed_rows),
           indexer.selected.first(size.selected)};
-}
-
-SparseAttentionWorkspace attention_work(
-    const CompressedAttentionWorkspace& work, const Counts& size) {
-  const std::size_t slot_values = product(size.heads, size.slots);
-  const std::size_t block_values = product(size.heads, size.blocks);
-  const std::size_t width = product(size.heads, size.head_dim);
-  const auto& attention = work.attention;
-  return {attention.score_bits.first(slot_values),
-          attention.exp_bits.first(slot_values),
-          attention.weight_bf16.first(slot_values),
-          attention.max_bits.first(block_values),
-          attention.rescale_bits.first(block_values),
-          attention.block_sum_bits.first(block_values),
-          attention.running_sum_bits.first(block_values),
-          attention.numerator_bits.first(width),
-          attention.normalized_bits.first(width),
-          attention.sink_exp_bits.first(size.heads),
-          attention.normalizer_bits.first(size.heads)};
-}
-
-df::core::AttentionOutputProjectionWorkspace output_projection_work(
-    const CompressedAttentionWorkspace& work, const Counts& size) {
-  const auto& output = work.output_projection;
-  return {df::core::Bf16GroupedLinearWorkspace{
-              output.wo_a.accumulator_bits.first(size.middle)},
-          output.wo_a_bf16.first(size.middle),
-          df::quant::Fp8LinearWorkspace{
-              output.wo_b.input_codes.first(size.middle),
-              output.wo_b.input_scales.first(size.middle / 32)},
-          output.result_bf16.first(size.d)};
-}
-
-void build_indices(std::span<std::int32_t> values, std::uint32_t position,
-                   const Counts& size) {
-  if (position == 0) {
-    values[0] = 0;
-  } else {
-    const std::size_t leading = kWindow - size.source_rows;
-    std::fill_n(values.begin(), leading, std::int32_t{-1});
-    for (std::size_t row = 0; row < size.source_rows; ++row) {
-      values[leading + row] = static_cast<std::int32_t>(row);
-    }
-  }
-  for (std::size_t index = 0; index < size.selected; ++index) {
-    values[size.local_slots + index] =
-        static_cast<std::int32_t>(size.source_rows + index);
-  }
 }
 
 void commit(std::span<const std::uint16_t> hidden,
@@ -941,28 +571,11 @@ void run_compressed_attention(
   const auto attention = work.attention_bf16.first(size.q_count);
   const auto inverse = work.inverse_bf16.first(size.q_count);
   const auto hidden = work.hidden_bf16.first(size.d);
+  const detail::AttentionCoreCounts core = core_counts(size);
+  const detail::AttentionCoreWorkspace workspace = core_workspace(work);
 
-  df::core::detail::attention_projection_with_qr_for_shape(
-      input, params.projection, projection_work(work, size), projected_q,
-      projected_kv, qr,
-      {size.d, size.q_rank, size.heads, size.head_dim});
-
-  const auto forward_rope = df::core::RopeWorkspace{
-      work.forward_rope.rotated_bits.first(
-          product(size.heads + 1, kRopeWidth))};
-  df::core::detail::evaluate_rope_qkv(
-      position, df::core::RopeProfile::kYarn, projected_q, projected_kv,
-      forward_rope, rotated_q, rotated_kv, size.heads, size.head_dim,
-      max_precision);
-
-  df::quant::act_quant(rotated_kv, codes, scales);
-  const std::size_t swa_data_shape_values[1] = {size.head_dim};
-  const std::size_t swa_scale_shape_values[1] = {size.head_dim / 32};
-  const std::span<const std::size_t> swa_data_shape(swa_data_shape_values, 1);
-  const std::span<const std::size_t> swa_scale_shape(swa_scale_shape_values,
-                                                     1);
-  df::quant::dequantize_swa(codes, swa_data_shape, scales, swa_scale_shape,
-                            current);
+  detail::run_projection_stage(input, position, params.projection, workspace,
+                               qr, core, max_precision);
 
   if (size.compressed_rows != 0) {
     const detail::FullIndexerHistoryView index_view{
@@ -976,67 +589,11 @@ void run_compressed_attention(
         max_precision);
   }
 
-  std::copy(history.swa_bf16.begin(), history.swa_bf16.end(),
-            candidates.begin());
-  std::copy(current.begin(), current.end(),
-            candidates.begin() + size.local_rows * size.head_dim);
-  const std::size_t main_data_shape_values[1] = {size.main_packed_stride};
-  const std::size_t main_scale_shape_values[1] = {size.main_scale_stride};
-  const std::span<const std::size_t> main_data_shape(main_data_shape_values, 1);
-  const std::span<const std::size_t> main_scale_shape(main_scale_shape_values,
-                                                      1);
-  for (std::size_t index = 0; index < size.selected; ++index) {
-    const std::int32_t slot = selected[index];
-    if (slot < 0 || static_cast<std::size_t>(slot) >= size.compressed_rows) {
-      throw std::runtime_error(
-          "compressed attention selected slot is outside the history");
-    }
-    const auto row = static_cast<std::size_t>(slot);
-    const bool generated =
-        history.tail_generated && row == history.main_packed.prefix_rows;
-    if (generated) {
-      for (const std::uint8_t code :
-           history.main_scales.row(row, size.main_scale_stride)) {
-        if (code == 0 || code >= kPositiveScaleLimit) {
-          throw std::invalid_argument(
-              "compressed attention generated main KV scale is invalid");
-        }
-      }
-    }
-    const auto destination =
-        candidates.subspan((size.source_rows + index) * size.head_dim,
-                           size.head_dim);
-    df::quant::dequantize_main_kv(
-        history.main_packed.row(row, size.main_packed_stride),
-        main_data_shape,
-        history.main_scales.row(row, size.main_scale_stride),
-        main_scale_shape, destination);
-    if (generated) {
-      require_finite_bf16(
-          destination,
-          "compressed attention generated main KV row is nonfinite");
-    }
-  }
-
-  build_indices(indices, position, size);
-
-  df::attn::detail::evaluate_sparse_attention(
-      rotated_q, candidates, size.candidate_rows, indices, params.sink,
-      attention_work(work, size), attention, nullptr,
-      {size.heads, size.head_dim, kAttentionKvRows, kAttentionSlots,
-       size.scale_bits},
+  detail::run_consume_stage(
+      core, rotated_q, history.swa_bf16, history.main_packed,
+      history.main_scales, history.tail_generated, selected, position,
+      params.sink, params.output_projection, workspace, hidden,
       max_precision);
-
-  const auto inverse_rope = df::core::RopeWorkspace{
-      work.inverse_rope.rotated_bits.first(
-          product(size.heads, kRopeWidth))};
-  df::core::detail::evaluate_rope_attention_inverse(
-      position, df::core::RopeProfile::kYarn, attention, inverse_rope, inverse,
-      size.heads, size.head_dim, max_precision);
-
-  df::core::detail::attention_output_projection_for_shape(
-      inverse, params.output_projection, output_projection_work(work, size),
-      hidden, {size.d, size.groups, size.o_rank, size.group_k});
 
   commit(hidden, current, qr, projected_q, projected_kv, rotated_q, rotated_kv,
          codes, scales, selected, candidates, indices, attention, inverse,
