@@ -46,6 +46,11 @@ followups: []
 - **checkpoint（已审）**，ENV-A：新增三配置执行器、34 张量绑定及双 wo_a 全量独立转换核验、21 项跨窗有效合成与一次真实五步组合已交付。`scratch/p0054-checkpoint/checkpoint-delivery.json`，SHA-256 `57af51b988f3648c8885728ac5ae666e0e7e2aba7cb573fec277425d870dd5db`；七稳定窗、44 顶层命令/88 日志，合成审计另核 117 probe 原始工件。真实普通/trace 三配置共享一份新组合参照，2,015,817 项比较通过；运行 6262.19 秒为成本记录、非性能结论。完整覆盖限定只归 MODEL §4，入口只归 BUILD §7。
 - **checkpoint 失败与成本处置**：首合成窗 21 方法中 13 有效、八方法因运行器向父 Python 传 sanitizer options 而在求值前拒绝；修运行器后仅补八项，六有效。余两项为合成输入 p4 同值及 converted 漂移拖到 oracle_after 才拒；修角色码与双 converted 前置核验后只补两项通过。converted 故障额外消耗一份五步组合，未隐去；最后相同请求缓存委托只静态复核，不重算。三次增量构建均稳定通过，原错误、源码窗、逐调用字节与开发探针披露保留；审阅修正的哨兵/尾部、原始索引位模式、source-only 与测试误报均已定向复核。121 生产、38 参照与 43 冻结工件未改，未重跑已审套件。聚合器首次目录过滤错误仅元数据重试，无数值复跑。全部 dirty=true、非 formal_clean；真实权重、独立干净及最终人工关口保留。
 
+- **独立干净（待最终审议）**，ENV-A：受测 `c40a251`、VERSION `0.1.53`，源码外 detached clone 校验 647 个 tracked blob 的字节/权限与 464 份已审代码/构建材料。三配置新增七入口、编译选项与注册核对、九条 C++ 消费/合同/环境通过；27 项 scalar、21 项 checkpoint 各一次共享三执行器，未复跑已审参照、源码变体或旧组件套件。`scratch/p0054-clean/verified-1793268846050709507/incremental-report.json`，SHA-256 `1fe7e0e39e2890bbc5ccdd07baee7d940b419ea29de3eb5a771b32c90e081655`；35 命令/70 日志、21 运行工件与起止源码身份稳定，无非预期失败/skip/告警/sanitizer 报告，留存范围限定归 MODEL §4。
+- **正式真实**：同受测提交一次新公开五步组合共享六模式，34 张量、两份 wo_a 全量核验、2,015,817 项比较通过。`scratch/p0054-clean/verified-1793268846050709507/formal-1793269229615176259/formal-report.json`，SHA-256 `0a2828bda950865ec4126c21efc85b7907d507159a9880152f7a18269ffbe60c`；formal_clean、dirty=false、18 边界稳定。顶层 `final-report-1793269229016057383.json`，SHA-256 `90aa0b9805353e2652b4623788ea4406e539a307295001362ff3977d4d8ff9c3`，累计 37 命令/74 日志，formal 自有两命令（数值及 diff 检查各一）；正式阶段 6219.57 秒仅记成本。运行器结束时间字段、git_sha 复用与合作式中断清理三问题在集中运行前修复；fake 探针及元数据检查增量成本另披露，不作零冗余或性能论断。
+
+- **干净归档审计**：`scratch/p0054-clean/delivery-c40a251/delivery.json`，SHA-256 `101843108e3f6668546e1d78860ee8f15d348ca2bb4514ace325d720830dadae`；增量与 formal 独立审计分别为 `incremental-audit.json`（`b03e64ef1026722c22d238ea706ccd666c8015557a77699e85f85ceeb7a3952c`）和 `formal-audit.json`（`7ab17d8277f4cdefba1318da9d259668ce4f8e2c1c8af6c1b21ff9086fb212f4`）。独立解析六份真实 raw 响应、501 字段实例与全部比较位流无差异，八子进程正常退出且 stderr 空；审计不重算参照、不读实际权重。归档只改 MODEL/P/STATUS，受测实现、契约与 BUILD 入口不变，最终证据/知识充分性及合入仍待用户审议。
+
 ### 评审处置
 
 - 2026-10-29：用户同意 Reuse 单步注意力、Full 正式选择发布与最小 Full→Reuse 共享交接范围，并要求起草 P；登记 draft，草案及后续各阶段人工关口保留。
@@ -58,10 +63,11 @@ followups: []
 
 ### 提交
 
-- 本提交 — 封存已审参照、Reuse scalar、Full 正式发布与 layer.2→layer.3 checkpoint 交接及契约/治理登记，携带有效 Oracle，作为独立干净受测提交；不合并、不改 VERSION，最终人工关口保留。
+- `c40a251` — 封存已审参照、Reuse scalar、Full 正式发布与 layer.2→layer.3 checkpoint 交接及契约/治理登记，携带有效 Oracle，为独立干净受测提交。
+- 本归档提交 — 仅回填 MODEL/P/STATUS 的独立干净三配置、正式真实对照及审计证据；受测代码不变，不合并、不改 VERSION，最终人工关口保留。
 
 ## 收尾
 
-- 验收或停止依据：待验收，当前 active，参照、生产与 checkpoint 已审，进入独立干净三配置新增增量及正式真实对照；最终人工关口保留。
+- 验收或停止依据：待最终验收，当前 active；参照、生产与 checkpoint 已审，c40a251 的独立干净三配置、formal_clean 真实六模式与独立归档审计已交付；最终证据/知识充分性及合入仍待用户审议。
 - 知识处置：pending；目标见「范围与依据」，形成实际交付后回填。
 - 剩余义务：待收尾核定；当前未接收前项遗留，followups 为空。

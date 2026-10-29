@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0054 — Reuse 单步注意力与 Full→Reuse 正式共享交接闭环](p0054-reuse-compressed-attention-closure.md) | active | 参照、生产与 checkpoint 已审，封存实现并进入独立干净三配置新增增量及正式真实对照；最终人工关口保留 |
+| [P0054 — Reuse 单步注意力与 Full→Reuse 正式共享交接闭环](p0054-reuse-compressed-attention-closure.md) | active | 参照、生产与 checkpoint 已审；独立干净三配置、formal_clean 真实六模式、审计及知识归档已交付，待最终证据/知识充分性及合入审议 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
