@@ -7,6 +7,8 @@ add_library(df_attn STATIC sparse_attention.cpp sparse_attention_detail.h
   compressor.cpp compressor_detail.h
   compressed_kv.cpp compressed_kv_detail.h
   full_indexer.cpp full_indexer_detail.h
+  ratio1_index_k.cpp ratio1_index_k_detail.h
+  candidate_indexer.cpp candidate_indexer_detail.h
   compressed_attention.cpp compressed_attention_detail.h
   attn_preflight.h
   compressed_attention_runtime.cpp compressed_attention_runtime_detail.h
