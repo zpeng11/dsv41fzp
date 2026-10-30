@@ -56,6 +56,13 @@ followups: []
 - 原始窗/流、受测源码身份及选定源码副本、三域静态审阅与失败披露归 `scratch/p0056-checkpoint/`；交付汇总 `checkpoint-delivery.json` SHA-256 `c1b2775c71e4a4493bbb805ca4a8920c5e15e4c1cbe94d6a3df42548f157ebfd`，独立非数值核验 `independent-audit.json` SHA-256 `27a5eeceb17dda8bec5f1b3e7f306074073bc5d80c7430b712bd9980d557edf3`，44类检查通过、零失败；原披露把全树指纹误写为全面源码副本的一处非实质差异保留并另补更正。fixture 原窗仅留哈希，后按原指纹精确恢复字节；不追认为原始捕获，不追改原审计/交付。更正及恢复的定向独立核验归 `audit-addendum.json`，SHA-256 `8d702ad96261e00726c3d686a894d308c5e24a9a2289c8671e4eacc58156bfae`，12类检查通过、原措辞差异闭合；原快照选择性与跨窗限制保留。全部原始流及副本另由 `evidence-seal.json` 绑定。
 - 142份已审参照/生产与只读冻结工件未变。真实阶段人工验收、独立干净新增增量与 formal 真实对照及最终人工关口保留；无提交/合入/推送/VERSION 变化，knowledge 仍 pending。
 
+### 独立干净正式阶段交付（待最终审议）
+
+- 受测候选提交 `88b0f97044f376fd66285897dd5ceb55d7eca3af` 在源码树外 detached 干净检出；ENV-A Debug/Release/core ASan+UBSan 仅构建四个新目标及既有库依赖，编译选项与每配置七项精确注册核对通过，无构建告警。三配置九项新增 C++ 消费/合同/环境、22方法共享 scalar 及21方法共享 checkpoint 合成均一次通过，各自完整稳定窗、无 skip/error 或非预期 sanitizer 报告；不重跑已审独立参照、旧套件/长证明、源码变体或旧 checkpoint。
+- 同受测提交一次新 formal 真实组合共享全部三配置普通/trace，完整形状五步十六张量共419,400项比较一致；六进程 rc0、stderr 为空，报告 formal_clean=true、dirty=false，内外身份窗口稳定。原始报告 `scratch/p0056-formal/real/report.json`，工作树报告未用作数值真值；具体能力及限制只归 MODEL §4。
+- 干净检出保持受测候选不变；25条命令、原始流、起止693份源码指纹、完整候选源码副本、33份构建工件及报告归 `scratch/p0056-formal/`。交付汇总 `formal-delivery.json` SHA-256 `8fa5b20235b86efbe1b473af87d8a5c4342837eb127c2d4884f8b53cf3c3c0b0`；独立非数值核验 `independent-audit.json` SHA-256 `985acebc6128fe5757fa321d068c9a59fa72db865344089183a76bc70da6992c`，1,645份绑定工件及源码/构建/正式进程身份一致、零哈希不匹配，不重算数值，完整工件另由 `evidence-seal.json` 绑定。
+- formal 结论同时要求外层 rc0/clean/stable 与内层正式契约，不单凭 raw report 的 pass 字段。仅 MODEL/P/STATUS 证据归档，未改受测代码；覆盖登记不推定最终人工验收。P 仍 active、knowledge pending，VERSION 不变，未合入 main、推送或打 tag。
+
 ### 评审处置
 
 - 2026-10-30：用户同意索引侧范围并要求起草，登记 draft。
@@ -68,10 +75,10 @@ followups: []
 
 ### 提交
 
-- 准备已审实现的受测候选提交；不合入 main、不推送，VERSION 不变。
+- `88b0f97` — 已审参照/生产与真实交接候选；`Oracle: tests/attn/test_reindex_indexer_scalar.py`。独立干净正式验证只针对该提交；后续证据归档不改代码，不合入 main、不推送，VERSION 不变。
 
 ## 收尾
 
-- 验收或停止依据：参照、生产及真实权重索引交接阶段人工审议已通过；当前 active，进入独立干净正式验证，最终人工验收尚未执行。
-- 知识处置：pending；新契约与真实绑定已集中到 REINDEX_INDEXER 草案，实际覆盖及操作入口在交付后登记，结项前审议知识充分性。
+- 验收或停止依据：参照、生产及工作树真实交接阶段人工审议已通过；受测候选的独立干净新增增量及 formal 真实对照已交付，当前 active，待最终证据/知识充分性与结项合入人工审议。
+- 知识处置：pending；契约与真实绑定归 REINDEX_INDEXER，已交付覆盖归 MODEL §4、操作入口归 BUILD §7，决策理由归 D0048；材料已到位，待最终人工审议充分性后确定 knowledge。
 - 剩余义务：待执行后核定；范围外能力不预记为本项遗留，若出现需移交的剩余义务，另建接收 P 并回填 followups。
