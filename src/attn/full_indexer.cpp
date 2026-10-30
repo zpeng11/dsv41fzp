@@ -49,7 +49,7 @@ std::size_t checked_product(std::size_t left, std::size_t right) {
   return left * right;
 }
 
-Counts counts(Dims shape, std::uint32_t position) {
+Counts counts_rows(Dims shape, std::uint32_t position, std::size_t rows) {
   if (shape.dim == 0 || shape.q_rank == 0 || shape.heads == 0 ||
       shape.index_head_dim == 0) {
     throw std::invalid_argument("full indexer shape must be positive");
@@ -79,7 +79,7 @@ Counts counts(Dims shape, std::uint32_t position) {
   size.index_head_dim = shape.index_head_dim;
   size.q_count = checked_product(shape.heads, shape.index_head_dim);
   size.weight_count = checked_product(shape.heads, shape.dim);
-  size.rows = (static_cast<std::size_t>(position) + 1) / kRatio;
+  size.rows = rows;
   size.emitted = std::min(size.rows, kTopk);
   size.packed_stride = shape.index_head_dim / kRatio;
   size.scale_stride = shape.index_head_dim / kGroup;
@@ -91,6 +91,11 @@ Counts counts(Dims shape, std::uint32_t position) {
   (void)checked_product(size.rows, sizeof(std::uint16_t));
   (void)checked_product(size.rows, sizeof(std::int32_t));
   return size;
+}
+
+Counts counts(Dims shape, std::uint32_t position) {
+  return counts_rows(shape, position,
+                     (static_cast<std::size_t>(position) + 1) / kRatio);
 }
 
 bool finite_bf16(std::uint16_t bits) noexcept {
@@ -371,85 +376,18 @@ std::uint16_t score_row(std::span<const std::uint16_t> q,
   return score;
 }
 
-std::int32_t score_number(std::uint16_t bits) noexcept {
-  const std::int32_t magnitude =
-      static_cast<std::int32_t>(bits & 0x7FFFu);
-  return (bits & 0x8000u) != 0 ? -magnitude : magnitude;
-}
-
 void select(std::span<const std::uint16_t> scores,
             std::span<std::int32_t> selected) {
-  const auto better = [&](std::int32_t left, std::int32_t right) {
-    const std::int32_t left_value =
-        score_number(scores[static_cast<std::size_t>(left)]);
-    const std::int32_t right_value =
-        score_number(scores[static_cast<std::size_t>(right)]);
-    return left_value > right_value ||
-           (left_value == right_value && left < right);
-  };
-  const auto worse = [&](std::int32_t left, std::int32_t right) {
-    return better(right, left);
-  };
-
-  const std::size_t capacity = selected.size();
-  std::size_t size = 0;
-  for (std::size_t index = 0; index < scores.size(); ++index) {
-    const auto slot = static_cast<std::int32_t>(index);
-    if (size < capacity) {
-      selected[size] = slot;
-      std::size_t child = size++;
-      while (child != 0) {
-        const std::size_t parent = (child - 1) / 2;
-        if (!worse(selected[child], selected[parent])) {
-          break;
-        }
-        std::swap(selected[child], selected[parent]);
-        child = parent;
-      }
-    } else if (better(slot, selected[0])) {
-      selected[0] = slot;
-      std::size_t parent = 0;
-      for (;;) {
-        const std::size_t left = parent * 2 + 1;
-        if (left >= size) {
-          break;
-        }
-        std::size_t child = left;
-        const std::size_t right = left + 1;
-        if (right < size && worse(selected[right], selected[left])) {
-          child = right;
-        }
-        if (!worse(selected[child], selected[parent])) {
-          break;
-        }
-        std::swap(selected[parent], selected[child]);
-        parent = child;
-      }
-    }
-  }
-
-  for (std::size_t i = 1; i < size; ++i) {
-    const std::int32_t value = selected[i];
-    std::size_t position = i;
-    while (position != 0 && selected[position - 1] > value) {
-      selected[position] = selected[position - 1];
-      --position;
-    }
-    selected[position] = value;
-  }
+  detail::select_topk(scores, selected);
 }
 
-std::size_t run_full_indexer(std::span<const std::uint16_t> x,
-                             std::span<const std::uint16_t> qr,
-                             std::uint32_t position,
-                             FullIndexerHistoryView history,
-                             FullIndexerParams params,
-                             FullIndexerWorkspace work,
-                             std::span<std::int32_t> out, const Trace* trace,
-                             Dims shape, unsigned max_precision) {
-  const Trace trace_snapshot = trace != nullptr ? *trace : Trace{};
-  const Trace* observation = trace != nullptr ? &trace_snapshot : nullptr;
-  const Counts size = counts(shape, position);
+std::size_t run_full_core(std::span<const std::uint16_t> x,
+                          std::span<const std::uint16_t> qr,
+                          std::uint32_t position,
+                          FullIndexerHistoryView history,
+                          FullIndexerParams params,
+                          FullIndexerWorkspace work,
+                          unsigned max_precision, const Counts& size) {
   if (size.rows == 0) {
     return 0;
   }
@@ -544,8 +482,26 @@ std::size_t run_full_indexer(std::span<const std::uint16_t> x,
 
   const auto selected = work.selected.first(size.emitted);
   select(scores, selected);
+  return size.emitted;
+}
+
+void commit_full(FullIndexerWorkspace work, std::span<std::int32_t> out,
+                 const Trace* observation, const Counts& size) {
+  if (size.rows == 0) {
+    return;
+  }
+  const auto selected = work.selected.first(size.emitted);
   std::copy(selected.begin(), selected.end(), out.begin());
   if (observation != nullptr) {
+    const auto projected = work.q_projected_bf16.first(size.q_count);
+    const auto rotated = work.q_rotated_bf16.first(size.q_count);
+    const auto packed = work.q_packed.first(size.q_packed_count);
+    const auto scales = work.q_scales.first(size.q_scale_count);
+    const auto weights_projected =
+        work.weights_projected_bf16.first(size.heads);
+    const auto weights_scaled =
+        work.weights_scaled_bf16.first(size.heads);
+    const auto scores = work.score_bf16.first(size.rows);
     std::copy(projected.begin(), projected.end(),
               observation->q_projected_bf16.begin());
     std::copy(rotated.begin(), rotated.end(),
@@ -561,7 +517,41 @@ std::size_t run_full_indexer(std::span<const std::uint16_t> x,
     std::copy(scores.begin(), scores.end(),
               observation->score_bf16.begin());
   }
-  return size.emitted;
+}
+
+std::size_t run_full_indexer(std::span<const std::uint16_t> x,
+                             std::span<const std::uint16_t> qr,
+                             std::uint32_t position,
+                             FullIndexerHistoryView history,
+                             FullIndexerParams params,
+                             FullIndexerWorkspace work,
+                             std::span<std::int32_t> out, const Trace* trace,
+                             Dims shape, unsigned max_precision) {
+  const Trace trace_snapshot = trace != nullptr ? *trace : Trace{};
+  const Trace* observation = trace != nullptr ? &trace_snapshot : nullptr;
+  const Counts size = counts(shape, position);
+  const std::size_t emitted =
+      run_full_core(x, qr, position, history, params, work,
+                    max_precision, size);
+  commit_full(work, out, observation, size);
+  return emitted;
+}
+
+void preflight_metadata_impl_rows(
+    std::span<const std::uint16_t> x, std::span<const std::uint16_t> qr,
+    std::uint32_t position, FullIndexerHistoryView history,
+    FullIndexerParams params, FullIndexerWorkspace work,
+    std::span<std::int32_t> out, const Trace* trace, Dims shape,
+    std::size_t rows, unsigned max_precision, detail::RangeCollector& ranges,
+    bool out_is_workspace, bool qr_is_external) {
+  if (max_precision == 0 || max_precision > kMaximumPrecision) {
+    throw std::invalid_argument(
+        "full indexer certification budget is outside [1,12288]");
+  }
+  const Counts size = counts_rows(shape, position, rows);
+  metadata(x, qr, history, params, work, out, trace, size);
+  register_storage(x, qr, history, params, work, out, trace, size, ranges,
+                   out_is_workspace, qr_is_external);
 }
 
 void preflight_metadata_impl(
@@ -571,14 +561,20 @@ void preflight_metadata_impl(
     std::span<std::int32_t> out, const Trace* trace, Dims shape,
     unsigned max_precision, detail::RangeCollector& ranges,
     bool out_is_workspace, bool qr_is_external) {
-  if (max_precision == 0 || max_precision > kMaximumPrecision) {
-    throw std::invalid_argument(
-        "full indexer certification budget is outside [1,12288]");
-  }
-  const Counts size = counts(shape, position);
-  metadata(x, qr, history, params, work, out, trace, size);
-  register_storage(x, qr, history, params, work, out, trace, size, ranges,
-                   out_is_workspace, qr_is_external);
+  preflight_metadata_impl_rows(
+      x, qr, position, history, params, work, out, trace, shape,
+      (static_cast<std::size_t>(position) + 1) / kRatio, max_precision,
+      ranges, out_is_workspace, qr_is_external);
+}
+
+void validate_contents_impl_rows(std::span<const std::uint16_t> x,
+                                 std::span<const std::uint16_t> qr,
+                                 std::uint32_t position,
+                                 FullIndexerHistoryView history,
+                                 FullIndexerParams params, Dims shape,
+                                 std::size_t rows, bool qr_is_external) {
+  const Counts size = counts_rows(shape, position, rows);
+  contents(x, qr, history, params, size, qr_is_external);
 }
 
 void validate_contents_impl(std::span<const std::uint16_t> x,
@@ -587,8 +583,9 @@ void validate_contents_impl(std::span<const std::uint16_t> x,
                             FullIndexerHistoryView history,
                             FullIndexerParams params, Dims shape,
                             bool qr_is_external) {
-  const Counts size = counts(shape, position);
-  contents(x, qr, history, params, size, qr_is_external);
+  validate_contents_impl_rows(
+      x, qr, position, history, params, shape,
+      (static_cast<std::size_t>(position) + 1) / kRatio, qr_is_external);
 }
 
 std::size_t evaluate(std::span<const std::uint16_t> x,
@@ -685,6 +682,118 @@ std::size_t run_full_indexer_view(
     unsigned max_precision) {
   return run_full_indexer(x_bf16, qr_bf16, position, history, params, work,
                           out, trace, shape, max_precision);
+}
+
+void preflight_full_indexer_rows_metadata(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerHistoryView history, FullIndexerParams params,
+    FullIndexerWorkspace work, std::span<std::int32_t> out,
+    const FullIndexerTrace* trace, FullIndexerShape shape,
+    std::size_t visible_rows, unsigned max_precision, RangeCollector& ranges,
+    bool out_is_workspace, bool qr_is_external) {
+  preflight_metadata_impl_rows(x_bf16, qr_bf16, position, history, params,
+                               work, out, trace, shape, visible_rows,
+                               max_precision, ranges, out_is_workspace,
+                               qr_is_external);
+}
+
+void validate_full_indexer_rows_contents(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerHistoryView history, FullIndexerParams params,
+    FullIndexerShape shape, std::size_t visible_rows, bool qr_is_external) {
+  validate_contents_impl_rows(x_bf16, qr_bf16, position, history, params,
+                              shape, visible_rows, qr_is_external);
+}
+
+std::size_t run_full_indexer_core_rows(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerHistoryView history, FullIndexerParams params,
+    FullIndexerWorkspace work, FullIndexerShape shape,
+    std::size_t visible_rows, unsigned max_precision) {
+  const Counts size = counts_rows(shape, position, visible_rows);
+  return run_full_core(x_bf16, qr_bf16, position, history, params, work,
+                       max_precision, size);
+}
+
+void commit_full_indexer_rows(
+    FullIndexerWorkspace work, std::span<std::int32_t> out,
+    const FullIndexerTrace* trace, FullIndexerShape shape,
+    std::uint32_t position, std::size_t visible_rows) {
+  const Counts size = counts_rows(shape, position, visible_rows);
+  commit_full(work, out, trace, size);
+}
+
+void select_topk(std::span<const std::uint16_t> scores,
+                 std::span<std::int32_t> selected) {
+  const auto score_number = [](std::uint16_t bits) noexcept {
+    const std::int32_t magnitude =
+        static_cast<std::int32_t>(bits & 0x7FFFu);
+    return (bits & 0x8000u) != 0 ? -magnitude : magnitude;
+  };
+  const auto better = [&](std::int32_t left, std::int32_t right) {
+    const std::int32_t left_value =
+        score_number(scores[static_cast<std::size_t>(left)]);
+    const std::int32_t right_value =
+        score_number(scores[static_cast<std::size_t>(right)]);
+    return left_value > right_value ||
+           (left_value == right_value && left < right);
+  };
+  const auto worse = [&](std::int32_t left, std::int32_t right) {
+    return better(right, left);
+  };
+
+  const std::size_t capacity = selected.size();
+  if (capacity == 0) {
+    return;
+  }
+  std::size_t size = 0;
+  for (std::size_t index = 0; index < scores.size(); ++index) {
+    const auto slot = static_cast<std::int32_t>(index);
+    if (size < capacity) {
+      selected[size] = slot;
+      std::size_t child = size++;
+      while (child != 0) {
+        const std::size_t parent = (child - 1) / 2;
+        if (!worse(selected[child], selected[parent])) {
+          break;
+        }
+        std::swap(selected[child], selected[parent]);
+        child = parent;
+      }
+    } else if (better(slot, selected[0])) {
+      selected[0] = slot;
+      std::size_t parent = 0;
+      for (;;) {
+        const std::size_t left = parent * 2 + 1;
+        if (left >= size) {
+          break;
+        }
+        std::size_t child = left;
+        const std::size_t right = left + 1;
+        if (right < size && worse(selected[right], selected[left])) {
+          child = right;
+        }
+        if (!worse(selected[child], selected[parent])) {
+          break;
+        }
+        std::swap(selected[parent], selected[child]);
+        parent = child;
+      }
+    }
+  }
+
+  for (std::size_t i = 1; i < size; ++i) {
+    const std::int32_t value = selected[i];
+    std::size_t position = i;
+    while (position != 0 && selected[position - 1] > value) {
+      selected[position] = selected[position - 1];
+      --position;
+    }
+    selected[position] = value;
+  }
 }
 
 }  // namespace detail
