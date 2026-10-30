@@ -381,17 +381,11 @@ void select(std::span<const std::uint16_t> scores,
   detail::select_topk(scores, selected);
 }
 
-std::size_t run_full_core(std::span<const std::uint16_t> x,
-                          std::span<const std::uint16_t> qr,
-                          std::uint32_t position,
-                          FullIndexerHistoryView history,
-                          FullIndexerParams params,
-                          FullIndexerWorkspace work,
-                          unsigned max_precision, const Counts& size) {
-  if (size.rows == 0) {
-    return 0;
-  }
-
+void run_query_weights(std::span<const std::uint16_t> x,
+                       std::span<const std::uint16_t> qr,
+                       std::uint32_t position, const Counts& size,
+                       FullIndexerParams params, FullIndexerWorkspace work,
+                       unsigned max_precision) {
   const auto q_codes =
       work.q_projection.input_codes.first(size.q_rank);
   const auto q_work_scales =
@@ -465,7 +459,29 @@ std::size_t run_full_core(std::span<const std::uint16_t> x,
     require_finite_bf16(scaled, "full indexer scaled weight is nonfinite");
     weights_scaled[head] = scaled;
   }
+}
 
+std::size_t run_full_core(std::span<const std::uint16_t> x,
+                          std::span<const std::uint16_t> qr,
+                          std::uint32_t position,
+                          FullIndexerHistoryView history,
+                          FullIndexerParams params,
+                          FullIndexerWorkspace work,
+                          unsigned max_precision, const Counts& size) {
+  if (size.rows == 0) {
+    return 0;
+  }
+
+  run_query_weights(x, qr, position, size, params, work, max_precision);
+
+  const auto reconstructed =
+      work.q_reconstructed_bf16.first(size.q_count);
+  const auto weights_scaled =
+      work.weights_scaled_bf16.first(size.heads);
+  const std::size_t data_shape_values[1] = {size.packed_stride};
+  const std::size_t scale_shape_values[1] = {size.scale_stride};
+  const std::span<const std::size_t> data_shape(data_shape_values, 1);
+  const std::span<const std::size_t> scale_shape(scale_shape_values, 1);
   const auto k_row = work.k_row_bf16.first(size.index_head_dim);
   const auto scores = work.score_bf16.first(size.rows);
   const std::span<const std::uint16_t> reconstructed_view = reconstructed;
@@ -794,6 +810,25 @@ void select_topk(std::span<const std::uint16_t> scores,
     }
     selected[position] = value;
   }
+}
+
+void run_full_query_weights(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerParams params, FullIndexerWorkspace work,
+    FullIndexerShape shape, unsigned max_precision) {
+  const Counts size = counts_rows(shape, position, 1);
+  run_query_weights(x_bf16, qr_bf16, position, size, params, work,
+                    max_precision);
+}
+
+std::uint16_t score_full_indexer_row(
+    std::span<const std::uint16_t> q_reconstructed_bf16,
+    std::span<const std::uint16_t> k_row_bf16,
+    std::span<const std::uint16_t> weights_scaled_bf16, std::size_t heads,
+    std::size_t index_head_dim) {
+  return score_row(q_reconstructed_bf16, k_row_bf16, weights_scaled_bf16,
+                   heads, index_head_dim);
 }
 
 }  // namespace detail

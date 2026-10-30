@@ -110,4 +110,18 @@ void commit_full_indexer_rows(
 void select_topk(std::span<const std::uint16_t> scores,
                  std::span<std::int32_t> selected);
 
+// P0056 shared seams: the same Q/mixing-weight prefix and one row score used by
+// the Full and pooled Reindex cores. Callers preflight storage and contents.
+void run_full_query_weights(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerParams params, FullIndexerWorkspace work,
+    FullIndexerShape shape, unsigned max_precision);
+
+std::uint16_t score_full_indexer_row(
+    std::span<const std::uint16_t> q_reconstructed_bf16,
+    std::span<const std::uint16_t> k_row_bf16,
+    std::span<const std::uint16_t> weights_scaled_bf16, std::size_t heads,
+    std::size_t index_head_dim);
+
 }  // namespace df::attn::detail
