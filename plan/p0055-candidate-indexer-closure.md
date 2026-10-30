@@ -53,6 +53,13 @@ followups: []
 - 工作树真实窗 `scratch/p0055-checkpoint/real-1793343563101076259-667139/`：同快照 layer.20 十张量，完整模型 p0..4，每步正式行/qr/历史及双产物对照一次新参照；三配置六模式、224340项字段元素比较通过，14个身份边界稳定。实际覆盖与限制只归 MODEL §4，操作入口只归 BUILD §7，原始进程流/报告、三域静态审阅与失败成本记录保留于该阶段目录。
 - 汇总与独立核验分别为 `scratch/p0055-checkpoint/checkpoint-delivery.json`、`independent-audit.json`；用户已审议通过本阶段交付及覆盖/证据限制。真实阶段是 dirty=true、formal_clean=false 的 worktree 非正式证据，不代替后续独立干净 formal 验收；进入独立干净验收准备，不转 completed，knowledge 仍 pending。用户随后明确授权创建本地受测提交并执行独立干净三配置增量与正式真实对照，不授权合并、推送、VERSION 递增或最终结项。
 
+### 独立干净正式证据（已审）
+
+- 受测提交 `77174de47febc572c57377d92c3d1de4098ffbb9`，源码外独立克隆 `/tmp/p0055-clean-zp4jt7_x/checkout`，三个外置构建目录。ENV-A Debug/Release/core ASan+UBSan 新增目标、编译选项及六 scalar/一集成精确注册十三命令通过；新增增量另十三命令单窗通过，含九 C++ 消费/合同/环境、34项 scalar 和25项集成方法，无 skip、告警或非预期 sanitizer 报告。
+- `scratch/p0055-clean/formal-77174de/`：同受测提交正式路径实际五步、三配置六模式、224340项元素比较通过；`evidence_class=formal_clean`、dirty=false、状态项为空，14个身份边界及源码前后稳定。每次真实运行独立生成一份新参照，旧报告不作真值；已审参照、源码变体、旧长验证及既有直接回归继承，不重跑。覆盖限定只归 MODEL §4。
+- 正式原始证据在 `scratch/p0055-clean/{build,incremental,formal}-77174de/`；汇总 `delivery.json` SHA-256 `28b789532f9ac466bfeefb25ebe8b8b457db9d5e7f2bfd077045e3dc505ea498`，独立审计 `independent-audit.json` SHA-256 `e49e44096c57dbe55b556a7b7950bca4abc6aab2aa2db683c2f0f104725c348c`。5740次证据一致性核对，无未解不匹配或阻塞，不重算数值；formal 通用后缀库存诊断不适用，实际24份工件齐全。原执行器/参照/测试/工具均未为正式路径修改；仅 scratch 运行器在执行前修正单条 checkpoint summary 解析并加编译告警检查。
+- 用户已审议通过最终交付、独立审计、覆盖/证据限制及知识充分性，明确授权本地 --no-ff 合入 main、按流程 patch+1 并同步 completed / updated，不授权推送。当前归档提交仍保持 active / pending，终态与 P/STATUS、VERSION 在合并提交同步；范围外 Reindex/会话/完整模型/GPU/性能不是本 P 遗留，followups 为空。
+
 ### 评审处置
 
 - 2026-10-30：用户同意范围并要求起草，登记 draft。
@@ -64,12 +71,14 @@ followups: []
 
 - 2026-10-30：用户审议通过 layer.20 十张量绑定、25项新增合成、五步三配置真实六模式及独立审计并要求继续；登记工作树真实阶段验收，进入独立干净 formal 验收准备。在提交前确认后，用户明确选择授权本地提交与独立干净正式验收；不修改 dirty 门禁或用未提交快照代替受测提交，不合并、不推送、不递增 VERSION，最终验收与知识充分性关口保留。
 
+- 2026-10-30：用户审议通过独立干净正式证据、最终审计、覆盖/成本限制及知识充分性并要求继续；随后明确授权提交正式证据归档，以 --no-ff 本地合入 main、VERSION 从0.1.54递增至0.1.55并同步 completed / knowledge: updated。仅执行治理与合并一致性核对，不重跑已审数值，不推送、不打无 bench 背书的 tag。
+
 ### 提交
 
-- 本地受测实现提交：`P0055 attn: 建立 ratio-1 候选池生产与 layer.20 真实贯通`；仅用于独立干净验收，不合并/推送。
+- `77174de` — `P0055 attn: 建立 ratio-1 候选池生产与 layer.20 真实贯通`；本地受测实现提交，独立干净证据均绑定此提交，不合并/推送。
 
 ## 收尾
 
-- 验收或停止依据：待实施及最终人工验收，当前为 active。
-- 知识处置：pending；新增契约已获审，待实现证据及最终知识充分性审议。
-- 剩余义务：待收尾核定；当前不接收前项遗留，followups 为空。
+- 验收或停止依据：约定交付、独立干净三配置新增增量及正式真实证据已到位，最终人工验收与本地合并授权已明确通过；归档提交保持 active，合并提交同步 completed，不以运行通过替代人工验收。
+- 知识处置：最终审议通过 updated；新增长期契约及真实绑定归 [CANDIDATE_INDEXER](../docs/CANDIDATE_INDEXER.md)，实际覆盖和限制归 [MODEL §4](../docs/MODEL.md#4-精确性链条)、操作归 [BUILD §7](../docs/BUILD.md#7-测试清单)、理由归 [D0047](decisions/d0047-candidate-indexer-production.md)。归档提交暂留 pending，合并提交同步 updated。
+- 剩余义务：仅执行已授权的本地合并及治理核对；未发现需另 P 接收的实现或知识遗留，followups 为空，不含远端推送义务。

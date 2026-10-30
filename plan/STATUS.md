@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0055 — ratio-1 Full Indexer 与候选池生产闭环](p0055-candidate-indexer-closure.md) | active | layer.20 工作树真实阶段及独立审计已获审；本地受测提交与独立干净三配置增量/正式真实对照已获明确授权，进入正式验收；不合并/推送，最终验收与知识充分性关口保留 |
+| [P0055 — ratio-1 Full Indexer 与候选池生产闭环](p0055-candidate-indexer-closure.md) | active | 最终验收、知识充分性及本地 --no-ff 合并已获明确授权；归档后在合并提交同步 completed / updated 与0.1.55，不重跑数值、不推送 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
