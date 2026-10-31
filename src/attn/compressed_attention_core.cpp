@@ -169,8 +169,9 @@ void require_finite_fp32(std::span<const std::uint32_t> values,
   }
 }
 
-AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
-                                          std::uint32_t position) {
+AttentionCoreCounts attention_core_counts_rows(AttentionCoreShape shape,
+                                               std::uint32_t position,
+                                               std::size_t visible_rows) {
   if (position >= df::core::kRopeContext) {
     throw std::invalid_argument(
         "compressed attention position is outside the model context");
@@ -211,7 +212,7 @@ AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
   size.local_rows = std::min<std::size_t>(position, kWindow - 1);
   size.source_rows = checked_sum(
       size.local_rows, 1, "compressed attention count overflows size_t");
-  size.compressed_rows = (static_cast<std::size_t>(position) + 1) / kRatio;
+  size.compressed_rows = visible_rows;
   size.selected = std::min(size.compressed_rows, kTopk);
   size.local_slots = position == 0 ? 1 : kWindow;
   size.slots = checked_sum(size.local_slots, size.selected,
@@ -238,6 +239,12 @@ AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
   (void)checked_product(size.heads, size.head_dim,
                         "compressed attention count overflows size_t");
   return size;
+}
+
+AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
+                                          std::uint32_t position) {
+  return attention_core_counts_rows(
+      shape, position, (static_cast<std::size_t>(position) + 1) / kRatio);
 }
 
 void require_attention_core_capacity(const AttentionCoreCounts& size,
