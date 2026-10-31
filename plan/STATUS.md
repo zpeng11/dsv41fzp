@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0058 — ratio-1 Full 主注意力单步闭环](p0058-ratio1-attention-closure.md) | active | 真实阶段实现、证据及限制已获审；已授权本地候选提交与源码外独立干净正式验证，最终人工验收及合入仍待批准 |
+| [P0058 — ratio-1 Full 主注意力单步闭环](p0058-ratio1-attention-closure.md) | active | 受测提交 `3a42c62` 的正式证据、知识充分性及限制已获最终人工验收，已授权本地 --no-ff 合入与同步结项；待执行合并 |
 
 ## 已验收入口
 
