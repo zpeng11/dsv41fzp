@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0057 — ratio-1 同源主 KV／索引 K 双路行生产与真实权重闭环](p0057-ratio1-kv-closure.md) | active | 真实阶段已获审且本地受测提交获授权；进入独立干净三配置新增增量及正式真实对照，最终人工关口保留 |
+| [P0057 — ratio-1 同源主 KV／索引 K 双路行生产与真实权重闭环](p0057-ratio1-kv-closure.md) | active | 受测提交9024828独立干净三配置新增增量及正式真实六模式已通过；最终证据与知识处置待人工审议 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
@@ -19,6 +19,7 @@
 | --- | --- | --- |
 | `ref/ratio1_kv.py` | [RATIO1_KV §1～§3](../docs/RATIO1_KV.md)；覆盖见 MODEL §4 | [P0057](p0057-ratio1-kv-closure.md) 已审独立参照、33项新增验证、覆盖限制与独立核验 |
 | `df::attn::ratio1_kv` | [RATIO1_KV §4](../docs/RATIO1_KV.md#4-c-接口存储与整体交付)；覆盖见 MODEL §4 | P0057 已审生产、三配置新增验证、26方法共享对照、三类源码变体及独立核验 |
+| `tools/ckpt_ratio1_kv.py` 与 `df_ratio1_kv_ckpt_exec` layer.20 双路行真实闭环 | [RATIO1_KV §5](../docs/RATIO1_KV.md#5-layer20-真实绑定与知识路由)；覆盖见 MODEL §4 | P0057 已审四张量工作树真实阶段及25项合成/独立核验；独立干净正式证据待最终人工审议 |
 | `ref/reindex_indexer.py` | [REINDEX_INDEXER §1～§3](../docs/REINDEX_INDEXER.md)；覆盖见 MODEL §4 | [P0056](p0056-reindex-indexer-closure.md) 已审独立参照及41项新增验证、最终人工验收 |
 | `df::attn::reindex_indexer` | [REINDEX_INDEXER §4](../docs/REINDEX_INDEXER.md#4-c-接口存储与交付)；覆盖见 MODEL §4 | P0056 已审生产及三类实际源码变体、受测提交 `88b0f97` 的独立干净三配置新增增量、最终人工验收 |
 | `tools/ckpt_reindex_indexer.py` 与 `df_reindex_indexer_ckpt_exec` layer.20→layer.24 真实索引交接 | [REINDEX_INDEXER §5](../docs/REINDEX_INDEXER.md#5-layer20layer24-真实绑定与知识路由)；覆盖见 MODEL §4 | P0056 同受测提交 formal_clean 五步三配置六模式、独立核验及最终人工验收，已本地 --no-ff 合入，版本0.1.56 |

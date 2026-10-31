@@ -31,41 +31,33 @@ followups: []
 
 - 前置 [P0048](p0048-fp4-kv-index-quant-closure.md)、[P0050](p0050-compressed-kv-closure.md)、[P0055](p0055-candidate-indexer-closure.md)、[P0056](p0056-reindex-indexer-closure.md) 已结项，无移交；沿 [D0039](decisions/d0039-two-layer-forward-composition.md) 非逐层包装。模型事实只归 [MODEL](../docs/MODEL.md)，环境限 [BUILD §1](../docs/BUILD.md#1-支持环境) ENV-A。
 - 官方依据及新增接线、位置、接口/观测、失败和真实绑定唯一归 [RATIO1_KV](../docs/RATIO1_KV.md)，取舍归 [D0049](decisions/d0049-ratio1-kv-composition.md)；契约与决策已获审，不在本 P 重复规则正文。
-- 拟交付独立双路入口、Python 编排参照、df_attn scalar/公共头、最小私有观测、增量验证及 layer.20 测试侧真实绑定工具/执行器。允许必要生产私有共核心提取，不重复 wkv/norm，不改旧 `ratio1_index_k`、ratio-2 入口或量化/pack 格式，不泛化任意 ratio/shape。
-- 范围外：Full/Reindex/Reuse 主注意力及其选择发布/消费，Compressor pending 状态机、历史追加/缓存所有权/跨步事务/会话 runtime，mHC/attn_norm、FFN/MoE/完整 Block、跨层 hidden 连续前向，CED、通用 prefill/batch/多序列、生产加载器、新 pack、SIMD/CUDA/多卡与性能优化。P0005、只读镜像与冻结工件不变，不声明 minor 里程碑。
+- 交付限独立双路入口、Python 参照、df_attn scalar/公共头、最小私有观测、增量验证及 layer.20 测试侧绑定。旧 `ratio1_index_k`、ratio-2 与量化/pack 语义不变，不泛化 ratio/shape。
+- 范围外：Full/Reindex/Reuse 主注意力及选择交接、状态/历史/cache/session runtime、上游残差及 FFN/MoE/Block/跨层前向、CED、通用批量/多序列、生产加载器、新 pack、SIMD/CUDA/多卡与性能。P0005、只读镜像与冻结工件不变，不声明 minor 里程碑。
 - 按 [D0011](decisions/d0011-doc-single-source.md)，新知识集中单页，旧组件正文留原位，MODEL §4 与 BUILD §7 仅在实际交付后登记覆盖/入口；本 P 只留范围、验收与证据指针，knowledge 保持 pending。
 
 ### 最终证据
 
-- **参照（已审）**，ENV-A：33方法有效证据跨两稳定窗、36次执行；首窗32项通过，审阅后仅四项补强通过。Debug/Release 各注册一项，sanitizer scope 不注册；84份继承工件未变。原始窗/源码副本、方法映射及披露归 `scratch/p0057-reference/`，`reference-delivery.json` SHA-256 `28cac0e408858ba34d7b85f5c05ddeabbf23a419fc3edb3b9ecb61de3bf80406`；独立核验 `independent-audit.json` SHA-256 `9f4817595147134ccc69f29e7f442e6bec661c931b113fac24f06fc9e1599aec`，36类零不匹配，完整工件由 `evidence-seal.json` 绑定。修复仅测试辅助/守卫，未改参照或独立期望，不重跑旧套件。实际覆盖归 MODEL §4，运行归 BUILD §7，不在本 P 重述。
+以下均限 ENV-A；实际覆盖归 MODEL §4，运行入口归 BUILD §7。各阶段目录保存原始流、源码、失败披露及 `evidence-seal.json`，历史工作树证据非正式，不追认为最终源码单窗全过。
 
-### 生产阶段交付（已审）
-
-- ENV-A 三配置增量构建/选项及各七入口注册通过，新增 C++ 12入口、26方法共享上级对照及三类实际源码变体通过；审阅补强仅合同重建与六入口定向通过。首轮合同辅助类型编译失败、静态修正及守卫补强留存，不改数值核心/已审参照，不重跑旧套件，不称最终源码单窗全过。
-- 26条命令原始窗/源码副本、变体编译/执行及三域审阅归 `scratch/p0057-production/`；`production-delivery.json` SHA-256 `9d950637cf89e0a0afb430a5a3dd8f41623882adbe04b5d1fa7962669640a3d5`；独立核验 `independent-audit.json` SHA-256 `7da9ee7677718afadde107e9a55ab7ce4f7cdd992726106b22f1f8a2260cb7a1`，14类零实质不匹配，完整工件由 `evidence-seal.json` 绑定。90份继承材料未变，工作树非正式；生产已获审，不外推真实绑定或独立干净验收。
-
-### 真实权重阶段交付（已审）
-
-- ENV-A 新增四张量工具/执行器及25方法合成；三配置构建/编译选项/各一入口注册通过。合成跨三稳定窗共29次执行：首25项23通过/2辅助error，修复后仅三项补证2通过/1诊断断言失败，再仅该方法通过；不改已审算术，不称最终源码单窗全过。
-- 一次完整模型五步真实组合共享三配置普通/trace，51,000项比较一致，六进程rc0、stderr空，内外身份窗稳定；报告 `scratch/p0057-checkpoint/real-1793383613985844222/report.json` SHA-256 `dbeab1b5f1ddba5bc885f919c5918929fb9f406c9f62fac29e3d1c788de1e082`。原始窗/源码副本、三域审阅及披露归同阶段目录，`checkpoint-delivery.json` SHA-256 `cd421256f5a165700bee7e706dce8204a5d6a66214cf0fa72f39575e9a70ab06`。
-- 独立非数值核验 `scratch/p0057-checkpoint/independent-audit.json` SHA-256 `78294431da480b46b5f1da5fb9ba9bba00fe4c02655e5db348fe8f293eed8630`，17类零实质不匹配；同目录 `evidence-seal.json` 绑定14,372工件。
-- 230份继承工件未变；初始清单误含新执行器，原表保留且仅排除此项。工作树dirty=true、formal_clean=false；真实阶段已获审，独立干净及最终人工关口保留，knowledge pending，未提交/合入/推送/改版本。
+- **参照（已审）**：33方法跨两稳定窗、36次执行；首32项及审阅后四项定向补证通过，84份继承材料未变。`scratch/p0057-reference/reference-delivery.json` SHA-256 `28cac0e408858ba34d7b85f5c05ddeabbf23a419fc3edb3b9ecb61de3bf80406`；同目录独立核验 SHA-256 `9f4817595147134ccc69f29e7f442e6bec661c931b113fac24f06fc9e1599aec`，36类零不匹配。
+- **生产（已审）**：三配置12个原生入口、26方法共享对照及三类源码变体通过；合同辅助类型首编译失败及守卫补强保留，仅六入口定向补证，90份继承材料未变。`scratch/p0057-production/production-delivery.json` SHA-256 `9d950637cf89e0a0afb430a5a3dd8f41623882adbe04b5d1fa7962669640a3d5`；同目录独立核验 SHA-256 `7da9ee7677718afadde107e9a55ab7ce4f7cdd992726106b22f1f8a2260cb7a1`，14类零实质不匹配。
+- **工作树真实阶段（已审）**：25方法有效证据跨三窗29次执行；两辅助error及一次诊断断言失败仅定向修复。完整形状五步三配置六模式51,000项一致，230份继承工件未变；初始清单误含新执行器的原表保留。`scratch/p0057-checkpoint/checkpoint-delivery.json` SHA-256 `cd421256f5a165700bee7e706dce8204a5d6a66214cf0fa72f39575e9a70ab06`；同目录独立核验 SHA-256 `78294431da480b46b5f1da5fb9ba9bba00fe4c02655e5db348fe8f293eed8630`，17类零实质不匹配；14,372工件封存。
+- **独立干净正式阶段（待审）**：受测提交 `9024828` 在源码外独立检出，715份受跟踪源码起止一致。三配置仅构建四个新增目标及依赖，编译选项/注册和12个原生入口通过；共享 scalar26方法、合成25方法各单窗通过，无skip或非预期sanitizer报告。继承已审参照/源码变体，不重跑旧套件。一次新参照五次trace、零普通调用供六模式，51,000项一致，六进程rc0/stderr空，formal_clean=true、dirty=false、内外身份稳定。`scratch/p0057-formal/real/report.json` SHA-256 `b0d0798a8eaacb7f319ac8f002979e066aa7e81332da3d6483588ef42e3b2489`；同目录 `formal-delivery.json` SHA-256 `7e3da6c9a228b5f2b3988c5b1c4ff2c9bcf7cbad629eafe9cfcf2cbb35451838`，绑定28命令、源码及构建工件。装配摘要三字段误读仅按未变报告补齐，原稿保留，未重算数值；知识/治理审阅无阻塞。独立非数值核验 `independent-audit.json` SHA-256 `61074ff389b33592483b8f99189d356466be10affdc89f5f90a1c12cc9605867`，29组零实质不匹配；同目录 `evidence-seal.json` 封存1,895工件，全部哈希核对通过。
 
 ### 评审处置
 
-- 2026-10-30：用户同意同源双路行生产及 layer.20 真实权重闭环范围，并要求起草新 P；登记 draft。
-- 2026-10-30：用户审议同意本 P 草案，并要求沿既定文档减负原则继续；转 active，起草单页 RATIO1_KV 契约及 D0049 提案，进入契约审议关口。
-- 2026-10-31：用户审议通过契约及 D0049 并要求继续；D 转 accepted，建立 p0057-ratio1-kv-closure 分支，进入独立 Python 参照与新增验证。
-- 2026-10-31：用户审议通过独立参照、33项新增验证、覆盖限制及独立核验并要求继续；登记参照验收，进入 C++ scalar、公共消费与新增生产验证。
-- 2026-10-31：用户审议通过生产 scalar、三配置新增验证、共享上级对照、源码变体及独立核验/覆盖限制并要求继续；登记生产验收，进入 layer.20 四张量真实绑定与双路行组合验证，后续人工关口保留。
-- 2026-10-31：用户审议通过真实阶段交付及独立核验并要求继续；登记真实阶段验收。随后明确授权仅在当前分支创建本地受测提交，供独立干净正式验证；不合入、不推送、不改 VERSION，最终人工关口保留。
+- 2026-10-30：用户同意范围，要求起草 P；随后审议同意草案，沿 D0011 减负推进，转 active。
+- 2026-10-31：用户审议通过契约及 D0049，D 转 accepted；建立本项分支，进入独立参照。
+- 2026-10-31：用户审议通过参照、33项新增验证、覆盖限制及独立核验，进入生产。
+- 2026-10-31：用户审议通过生产、三配置增量、共享对照、源码变体及独立核验，进入四张量真实阶段。
+- 2026-10-31：用户审议通过真实阶段及独立核验；另明确授权仅本地受测提交供独立干净验证，保留最终人工关口。
 
 ### 提交
 
-本地受测提交已获授权；固定本次已审源码供独立干净验证，提交身份由正式交付清单绑定。未授权合入、推送或改版本。
+- `902482808b9f864b87d0127b14737d2c5b562ed0`：已审参照、生产及真实绑定的本地受测提交，带 Oracle 尾注；未合入/推送，VERSION 0.1.56。
 
 ## 收尾
 
-- 验收或停止依据：待阶段交付及最终人工验收后填写。
-- 知识处置：pending；待新契约、取舍理由及实际覆盖/运行入口归档后回填。
-- 剩余义务：待收尾核定；followups 暂为空，不为范围外候选预建接收 P。
+- 验收或停止依据：各实现阶段已获审，独立干净正式证据已交付；最终证据、接缝/错误检出及知识充分性待用户最终人工审议，P 保持 active。
+- 知识处置：pending；拟在最终确认后记 updated。组合契约归 RATIO1_KV，取舍归 D0049，实际覆盖归 MODEL §4，复现入口归 BUILD §7；不另立平行文档。
+- 剩余义务：未发现本项范围内的实现或必要知识缺口；最终人工验收与获准后的合入/版本簿记保留，followups 暂为空，范围外候选不预建接收 P。
