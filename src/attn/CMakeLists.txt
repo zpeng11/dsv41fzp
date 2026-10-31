@@ -15,6 +15,7 @@ add_library(df_attn STATIC sparse_attention.cpp sparse_attention_detail.h
   attn_preflight.h
   compressed_attention_runtime.cpp compressed_attention_runtime_detail.h
   reuse_compressed_attention.cpp reuse_compressed_attention_detail.h
+  ratio1_attention.cpp ratio1_attention_detail.h
   compressed_attention_core.cpp compressed_attention_core.h)
 target_include_directories(df_attn PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(df_attn PUBLIC cxx_std_20)

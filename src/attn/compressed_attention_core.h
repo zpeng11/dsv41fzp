@@ -27,7 +27,12 @@ struct AttentionCoreCounts {
   std::uint32_t scale_bits;
 };
 
-// Shared counts for one position; Full adds its index dimensions.
+// Shared counts for one position; Full adds its index dimensions. The rows
+// form takes an explicit visible main-history count, while the plain form keeps
+// the ratio-2 derivation used by the existing entries.
+AttentionCoreCounts attention_core_counts_rows(AttentionCoreShape shape,
+                                               std::uint32_t position,
+                                               std::size_t visible_rows);
 AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
                                           std::uint32_t position);
 

@@ -47,4 +47,27 @@ std::size_t select_candidate_blocks(
     std::span<std::uint16_t> block_score_out,
     std::span<std::int32_t> blocks_out);
 
+// Joint metadata/range preflight for callers that stage both formal exits in
+// their own workspace before committing later stages. The workspace booleans
+// register the corresponding exit prefix as a workspace write.
+void preflight_candidate_indexer_rows_metadata(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerHistoryView history, FullIndexerParams params,
+    CandidateIndexerWorkspace work, std::span<std::int32_t> selected_out,
+    std::span<std::int32_t> blocks_out, const CandidateIndexerTrace* trace,
+    CandidateIndexerShape shape, std::size_t visible_rows,
+    unsigned max_precision, RangeCollector& ranges,
+    bool selected_is_workspace, bool qr_is_external,
+    bool blocks_is_workspace);
+
+CandidateIndexerOutput run_candidate_indexer_rows(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerHistoryView history, FullIndexerParams params,
+    CandidateIndexerWorkspace work, CandidateIndexerShape shape,
+    std::size_t visible_rows, unsigned max_precision,
+    std::span<std::int32_t> selected_out, std::span<std::int32_t> blocks_out,
+    const CandidateIndexerTrace* trace = nullptr);
+
 }  // namespace df::attn::detail
