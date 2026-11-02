@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0059 — ratio-1 Reindex 主注意力单步消费与真实交接闭环](p0059-reindex-attention-closure.md) | active | 独立参照、生产与真实交接阶段均已获审并获准推进合入；固定受测提交后执行源码外独立干净正式增量与真实对照，最终正式证据/知识验收关口保留 |
+| [P0059 — ratio-1 Reindex 主注意力单步消费与真实交接闭环](p0059-reindex-attention-closure.md) | active | 受测提交 df8aa4f 的正式证据、覆盖限制及知识处置已获最终人工验收；已授权本地归档/合入，终态与 patch 在合并流程同步，不复跑数值 |
 
 ## 已验收入口
 

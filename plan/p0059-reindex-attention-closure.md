@@ -3,7 +3,7 @@ id: P0059
 title: 建立 ratio-1 Reindex 主注意力单步组合参照、生产 scalar 与 layer.20→layer.24 真实权重闭环
 status: active
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-11-02
 knowledge: pending
 docs: [docs/REINDEX_ATTENTION.md, docs/REINDEX_INDEXER.md, docs/RATIO1_KV.md, docs/RATIO1_ATTENTION.md, docs/CANDIDATE_INDEXER.md, docs/COMPRESSED_ATTENTION.md, docs/SPARSE_ATTENTION.md, docs/ATTENTION_PROJECTION.md, docs/ROPE.md, docs/QUANT.md, docs/MODEL.md, docs/BUILD.md]
 bench: []
@@ -51,6 +51,12 @@ followups: []
 - 主线非数值真实核验 `audit-real-1793470883847797499.json` SHA-256 `30e63a0200746c0cd9e72dc03fcbb578c1d0e46a03f89c80ca74f88c9161d597` 零问题；独立核验 `audit-real-independent-1793476580865604878.json` SHA-256 `6f0a2596e21165caf39bbb93c6a0641e6cb4075d7ce560b4d0b5f068d391d21a` 零实质问题，核35份原始工件、510份mode字段指纹、正式双路前缀/池交接与各自current KV递推，不重新读取权重或复算模型数值。报告command省略-I、消费转换canonical标签沿源helper键及内层197源闭包窄于外层757，均明确记为元数据/覆盖限制，actual argv、layer.24原始区间及外层稳定证据保留。覆盖与限制只归 MODEL §4，操作入口只归 BUILD §7。
 - checkpoint 阶段全部证据归 `scratch/p0059-checkpoint/`；交付 `checkpoint-delivery-1793476834535415309.json` SHA-256 `b86993857ef357301cac6accb6691741dfefe0e1409ae45cd1786c5f893b7b65`。本阶段独占封存入口 `scratch/p0059-checkpoint/evidence-seal.json` 纳入原始窗口/源码快照、审计/继承说明及后置文档身份，不覆盖旧交付。初始实现期语法/结构辅助失败无原始日志或失败源副本的限制已披露，正式方法窗有同期完整快照；不重造历史工件。未开始独立干净正式阶段，无commit、merge、push、tag、VERSION变更或性能论断；真实/正式证据及最终知识充分性人工关口保留。
 
+- **独立干净正式证据（已审）**，ENV-A：受测提交 `df8aa4fde4d32a3421df81b31f0b0b6fadcf841b`、VERSION 0.1.58 的源码外独立 clone 完成三配置构建/编译选项与9/9/8注册精确核对、12个原生结果、一次34方法 scalar 及一次30方法 checkpoint 合成，各新增套件于固定候选单窗全部通过，无error/skip、构建告警或非预期sanitizer报告。757份源码起止稳定；二进制有效哈希链自注册开始，configure/build/flags的空监视映射不称构建产物前后恒定。已审45方法独立参照、三类源码变体与旧直接回归只核身份继承，不重跑；原80/2480/5959份阶段封存字节未变，不重标历史跨窗结论。
+- 正式真实 `scratch/p0059-formal/real-1793507335776492954/report.json` SHA-256 `ffa66726d053fe863da4d7c83fa30a403dfe306c98a99463ae549eefffa45377`：同快照完整形状五步、新组合参照共享三配置普通/trace，共3,431,658项载荷比较、双转换与六模式共八进程全部成功，子进程stderr全空；dirty=false、formal_clean=true，内外源码/二进制身份稳定。人工双输入与短池全选等限制只归 MODEL §4，不冒称连续hidden或质量证明。
+- 主线非数值审计 `scratch/p0059-formal/audit-formal-1793514752764932898.json` SHA-256 `db7fa94f786c841acffea187aefe301e15570d8645826cab0f8798ddd169ba3f`，1477项检查通过、零失败/未完成；核原始字节、510字段指纹及正式前缀/池和双current KV递推，不复算模型或重新读取权重。独立增量审计 `independent-incremental-audit-1793509838745858301.json` SHA-256 `1c90704db82aefd96cafa66edafccd59e3550f0add1d212e613e25376e242b7e` 核26命令窗及1173文件，保留clone/checkout非标准窗元数据、二进制链起点和scalar raw无逐子进程完整环境/时间三限制；其范围仅增量，不标作真实审计。报告command省略-I，实际启动另有 `real-launch-invocation.json` 主线旁证；主审计自动发现逻辑未消费该字段的限制原样保留。首次执行前辅助脚本的签名、日志类型/报告落盘顺序及审计process元数据字段修补各有独占说明，无受测源码修改或真实重跑。
+
+- 独立真实审计 `independent-formal-real-1793516001243768484.json` SHA-256 `bdcb54ca3d3ed124feda61996ac5970324490a42d06292c01ad43e66b2c4bb38` 与联合入口 `independent-formal-joint-1793516001243777133.json` SHA-256 `9ec1e3142819438ebe13e33124c03173401060c55b1cd4a15f369b568573713b` 均无实质问题，路径均在 `scratch/p0059-formal/`；独立核1236份受审工件、35份真实raw、510字段指纹与245项保留字节FNV，并核757源与三二进制，未复算模型。联合入口保留增量/真实原报告范围与限制，不把增量-only审计重标真实。正式交付 `formal-delivery-1793516058677683178.json` SHA-256 `13e45bd85be4cfb7134f3f290ad8a2041efb18e31022f3a4f5e53f8448835dcb` 绑定26增量命令窗、独立真实窗及1251份交付前工件；后置文档快照与静态检查另以独占工件纳入最终 `scratch/p0059-formal/evidence-seal.json`，不回写原交付包。用户已最终审议通过正式证据、覆盖限制及知识充分性，并授权本地归档/合入；受测候选与 VERSION 身份保留，归档阶段 P/knowledge 仍为 active/pending，终态及 patch 递增仅在合并流程同步完成，不把合并元数据冒充重新运行的数值证据。
+
 ### 评审处置
 
 - 2026-10-31：用户同意 ratio-1 Reindex 主注意力单步消费与真实交接范围并要求起草新 P；登记 draft。
@@ -64,12 +70,14 @@ followups: []
 
 - 2026-11-01：用户审议通过双层 checkpoint 实现、30方法有效合成、五步三配置真实六模式及跨窗/工作树限制，并要求继续合入；执行方案获准，先本地固定受测提交与源码外独立干净正式增量/真实对照，不重跑已审参照或变体。正式证据与知识充分性最终人工验收后再实际 --no-ff 合入；不推送、不打 tag，VERSION 只在合并流程递增。
 
+- 2026-11-02：用户最终审议通过已交付正式证据、覆盖限制及知识处置，明确授权本地归档提交、--no-ff 合入 main、patch 递增及同步结项；不复跑已审数值验证，不推送或打 tag。
+
 ### 提交
 
-待提交。
+- `df8aa4fde4d32a3421df81b31f0b0b6fadcf841b` — 本地受测候选；包含已审实现、契约及阶段证据/批准记录，独立干净正式新增增量与真实组合绑定此 SHA，受测 VERSION 为0.1.58；未合入、推送或打 tag。
 
 ## 收尾
 
-- 验收或停止依据：待实施、证据登记与最终人工验收。
-- 知识处置：pending；新增契约、决策及实际覆盖/运行入口按上述路由归档后，保留知识充分性审议。
-- 剩余义务：待收尾时核定；当前 followups=[]，不表示已完成验收。
+- 验收或停止依据：用户已最终人工验收约定交付物、独立干净新增增量/正式真实组合、独立审计与已披露限制，并授权本地合入；本次仅归档批准，尚待合并流程同步结项，不重跑已审数值验证。
+- 知识处置：pending；知识充分性已获最终审议，合并流程以 updated 收尾。长期组合/接口与绑定归 [REINDEX_ATTENTION](../docs/REINDEX_ATTENTION.md)，取舍归 [D0051](decisions/d0051-reindex-attention-composition.md)，覆盖与限制归 [MODEL §4](../docs/MODEL.md#4-精确性链条)，运行入口由既有 [BUILD §7](../docs/BUILD.md#7-测试清单) 完整覆盖，不重复扩写。
+- 剩余义务：获准后的本地合入与同提交生命周期簿记；followups=[]，不将原范围外事项自动移交为本项承诺。
