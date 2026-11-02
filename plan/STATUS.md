@@ -11,11 +11,14 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0060 — ratio-1 Reuse 主注意力单步消费与真实共享交接闭环](p0060-ratio1-reuse-attention-closure.md) | active | 工作树三层交付、超时恢复及覆盖/取证限制已获用户审议，并授权推进本地合入；固定受测提交后完成源码外独立干净三配置新增门禁及正式真实六模式，满足既定验收后归档结项并本地 --no-ff 合入，不 push/tag |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/ratio1_reuse_attention.py` | [RATIO1_REUSE_ATTENTION §1～§3](../docs/RATIO1_REUSE_ATTENTION.md)；覆盖见 MODEL §4 | [P0060](p0060-ratio1-reuse-attention-closure.md) 已审独立参照、43方法有效覆盖、三窗继承及限制，真实/正式等后续关口保留 |
+| `df::attn::ratio1_reuse_attention` 与 `make_ratio1_reuse_selection` | [RATIO1_REUSE_ATTENTION §4](../docs/RATIO1_REUSE_ATTENTION.md#4-c-接口工作区与统一交付)；覆盖见 MODEL §4 | P0060 已审三配置12个原生结果、24方法共享对照、三类有效源码变体及独立审计，继承与补证身份限制保留；真实/正式等后续关口保留 |
 | `ref/reindex_attention.py` | [REINDEX_ATTENTION §1～§3](../docs/REINDEX_ATTENTION.md)；覆盖见 MODEL §4 | [P0059](p0059-reindex-attention-closure.md) 已审独立参照、45方法有效覆盖及最终人工验收 |
 | `df::attn::reindex_attention` | [REINDEX_ATTENTION §4](../docs/REINDEX_ATTENTION.md#4-c-接口工作区与统一交付)；覆盖见 MODEL §4 | P0059 已审生产及受测 df8aa4f 的独立干净三配置12个原生结果、34方法共享对照，最终人工验收 |
 | `tools/ckpt_reindex_attention.py` 与 `df_reindex_attention_ckpt_exec` layer.20→layer.24 主注意力真实交接 | [REINDEX_ATTENTION §5](../docs/REINDEX_ATTENTION.md#5-layer20layer24-真实绑定与知识路由)；覆盖见 MODEL §4 | P0059 同受测提交30方法合成、formal_clean 五步真实六模式与独立审计，已最终验收及本地 --no-ff 合入，版本0.1.59 |
