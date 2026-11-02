@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0060 — ratio-1 Reuse 主注意力单步消费与真实共享交接闭环](p0060-ratio1-reuse-attention-closure.md) | active | 工作树三层交付、超时恢复及覆盖/取证限制已获用户审议，并授权推进本地合入；固定受测提交后完成源码外独立干净三配置新增门禁及正式真实六模式，满足既定验收后归档结项并本地 --no-ff 合入，不 push/tag |
+| [P0060 — ratio-1 Reuse 主注意力单步消费与真实共享交接闭环](p0060-ratio1-reuse-attention-closure.md) | active | 已审并授权本地合入；受测5c97eb6的独立干净三配置12原生、24方法共享对照、30方法checkpoint及formal_clean五步真实六模式均通过，正式证据三份独立审计通过、知识归档完成，待本地 --no-ff 合入时同步结项/版本递增，不push/tag |
 
 ## 已验收入口
 

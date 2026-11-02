@@ -3,8 +3,8 @@ id: P0060
 title: 建立 ratio-1 Reuse 主注意力单步消费与 layer.20→layer.24→layer.25 真实共享交接闭环
 status: active
 created: 2026-11-01
-updated: 2026-11-02
-knowledge: pending
+updated: 2026-11-03
+knowledge: updated
 docs: [docs/RATIO1_REUSE_ATTENTION.md, docs/REUSE_COMPRESSED_ATTENTION.md, docs/RATIO1_ATTENTION.md, docs/REINDEX_ATTENTION.md, docs/RATIO1_KV.md, docs/COMPRESSED_ATTENTION.md, docs/SPARSE_ATTENTION.md, docs/ATTENTION_PROJECTION.md, docs/ROPE.md, docs/QUANT.md, docs/MODEL.md, docs/BUILD.md]
 bench: []
 decisions: [D0011, D0039, D0046, D0050, D0051, D0052]
@@ -23,7 +23,7 @@ followups: []
 - [x] **有界读域、映射与错误检出**：按契约 §2 验证仅选中内容预检/快照/解码及未选中不读。覆盖首位置、当步主行可见、窗口边界、非连续全局槽及超过选择上限的历史；选中非法材料求值前拒绝，未选中载荷不影响结果。构造 Full/Reindex 选择实际不同的区分用例；误用旧 Full 选择、错槽/SWA 偏移、漏接共享分支或混用源层局部 KV 等适用错误，须在同材料正确基线下完成错误求值并改变 hidden；拒绝、崩溃及执行器故障不算数值检出，不据有界消费作整条链复杂度或性能论断。
 - [x] **生产 scalar 与统一交付**：契约 §4 的完整模型公共入口、只读适配及最小同核心观测交付；新增验证覆盖联合预检、存储/尾部、普通与 trace 的完整 MXCSR、资源/环境、认证耗尽及晚阶段失败后的统一交付，不新增跨调用事务或所有权。
 - [x] **layer.20→layer.24→layer.25 真实交接**：按契约 §5，同快照实际执行完整共享交接，比较正式材料身份、逐步产物及必要接缝，各层只续接自身正式局部 KV；不手造上游、拼接旧报告或称连续 hidden 前向/质量证明。Full→Reuse 的另一接缝以新增合成/接口验证覆盖，不另铺第二套正式真实链；缺材料、绑定/协议/执行器及身份故障非零退出、不 skip。
-- [ ] **增量与正式证据**：继承已审前置证据，只执行新增消费/适配/绑定验证及实际修改影响的直接回归，不重跑旧全量、旧长验证或已封存同阶段证明。大历史/读域/映射及错误区分优先合成；合成与静态审阅稳定后集中真实组合，一次新组合参照供普通/trace 和多执行器复用。源码外独立干净检出完成 ENV-A Debug/Release/core ASan+UBSan 新增增量与正式真实六模式对照，无 skip、告警或非预期 sanitizer 报告，formal_clean、dirty=false、运行窗口身份稳定；不作性能论断。
+- [x] **增量与正式证据**：继承已审前置证据，只执行新增消费/适配/绑定验证及实际修改影响的直接回归，不重跑旧全量、旧长验证或已封存同阶段证明。大历史/读域/映射及错误区分优先合成；合成与静态审阅稳定后集中真实组合，一次新组合参照供普通/trace 和多执行器复用。源码外独立干净检出完成 ENV-A Debug/Release/core ASan+UBSan 新增增量与正式真实六模式对照，无 skip、告警或非预期 sanitizer 报告，formal_clean、dirty=false、运行窗口身份稳定；不作性能论断。
 - [ ] **治理、知识与人工收尾**：草案、契约/决策、参照、生产、真实权重及最终证据/知识充分性保留人工关口。实现从结项后的 main 建立本项短命分支，计算/量化提交携带有效 Oracle；合入前严格仓库检查与修改页引用核对通过。按 D0011 单源归档，最终获准后 --no-ff 合入，VERSION 只随合并流程递增 patch，同提交同步 P/STATUS、knowledge 与 followups；不以测试通过或合入代替人工验收。
 
 ## 记录
@@ -50,6 +50,10 @@ followups: []
 - 新增合成29方法有效覆盖跨两窗30次方法执行：首窗28过/1删除绑定负例失败，保留原失败；工具仅加前置49项集合/类型检查后只补失败方法通过。`synthetic-effective.json` SHA-256 `b742066b7b8c006dcfb9437c6bfc9bfa29aefc8abd23bba395adbe0fad1a9e0d` 记录继承映射，独立非数值审计 `independent-synthetic-audit-01.json` / `-02.json` 核原始调用、身份和28+1继承，不复算数值。环境记录原权限及收紧只归 `permission-observation-01.json`；后续writer修复仅新增第30项权限验证，原29方法体不变；共享class setup仍做三份小尺寸合成wo_a转换，未重算组合参照/运行引擎，其前台补证留 `permission-smoke-observed.json`，不冒称完整封窗。实际覆盖及限制只归 MODEL §4，入口只归 BUILD §7。
 - 新五步真实组合参照完成，原前五模式各正常完成且匹配；外层10800秒超时rc124，末ASan trace迟接管原始流与已核Debug trace字节一致但原退出码未知，原工具总报告及最终内层身份缺失保留。仅末模式沿原输入/三转换载荷另建恢复窗，已知rc0、stderr空、字节相等、49区间及依赖起止稳定；`real-final-trace-recovery-01/report.json` SHA-256 `1f22b8e6ae3c63defb6f5ab0d079f0dcb96e5f7f0896e6e97a0c3db78fbde3e4`。不重算参照/转换、不重跑前五模式；恢复PASS不改写原工具为六模式PASS，不追认缺失同期身份。源码审阅及恢复脚本限制另归同目录 `review-*.json`；独立真实审计 `independent-real-audit-01.json` SHA-256 `dfab0ae5cb65ad3d90261c698c8ec7e61e21be5284d260d89d7aa75e8768f4f7` 核原始进度/元数据、严格字节协议、49区间header及恢复依赖，明确 NOT_ORIGINAL_PASS；仅核工件不复算数值，49权重内容hash借恢复记录、不再读取权重。最终身份及限制归 `checkpoint-delivery.json`，阶段封存归 `evidence-seal.json`，不覆盖原工件；dirty=true、formal_clean=false，未创建本项提交/合入或改变版本。
 
+- **受测提交的独立干净正式验收**，ENV-A：固定 `5c97eb646a41645dc8093b15156f5e56a2556db5`，源码外 detached worktree、外部构建目录及781份受测源码起止身份稳定，非独立git对象库。三配置新增构建/编译选项/注册12命令无告警，12个原生结果及24方法共享对照通过；独立非数值审计 `scratch/p0060-formal/independent-incremental-audit-01.json` SHA-256 `739b357113c83d3b6c920c8f1d745649ce1f68dd1b6fd09449e1b9389ae023e8`，37项通过。参照/生产/checkpoint三封存共11835份工件仅核字节继承，未重跑已审参照/变体/旧证明。
+- 同受测提交新增checkpoint30方法单窗全部通过，无error/skip；独立审计 `independent-synthetic-audit-01.json` SHA-256 `0f76911d623c970bc3610c72f9ccac05436a084ba633ca1b90c7a43f9c82cf20`，26项通过，核156份调用/583份私密工件、30方法清单及共享三执行器六模式。合成工具报告仍synthetic_nonformal，不重标formal；实际覆盖及临时raw保留限制只归MODEL §4。
+- 新正式真实窗口另求一次五步参照并完整完成六模式，9子进程均rc0/stderr空、5,122,932项载荷比较，`real-report-01.json` SHA-256 `11dcdb05892e2b271cb3d535ef25f166b9d4c26873b08b933d4b258d6a4530c5`，formal_clean=true、dirty=false、受测身份不变；原工作树超时/恢复史不改写。原始命令/完整环境/流、源码及执行器/库/预载起止证据归 `scratch/p0060-formal/`；独立真实审计 `independent-real-audit-01.json` SHA-256 `349402c9b166641f4cfcab202f7f5e59cc272fa6a28da67560b3919cd6c973ee`，28项通过、无阻塞，39份raw工件与报告一致。正式交付 `formal-delivery.json` SHA-256 `9764cab4b32dc3027ea499ac8fe9050751ae19fee3a66995a7fdd5e803aa68db`，合并后文档/结果及封存另补 `merge-result.json` / `evidence-seal.json`，不回写受测窗口。本轮无需再运行数值。
+
 ### 评审处置
 
 - 2026-11-01：用户同意 ratio-1 Reuse 单步消费、最小正式选择适配及 layer.20→layer.24→layer.25 真实共享交接范围，并要求起草新 P；登记 draft，草案待审，P0059 最终关口保留。
@@ -65,12 +69,15 @@ followups: []
 
 - 2026-11-02：用户审议通过本轮交付、已披露的超时恢复/覆盖/取证限制及知识登记，并要求推进合入；授权固定受测提交、完成既定独立干净正式验收后本地归档结项与 --no-ff 合入 main、随合并递增 patch。若正式验证出现新失败则保留原始证据、只修失败及实际影响项，不跳过门禁；本轮不 push/tag，不将工作树恢复证据重标为正式。
 
+- 2026-11-03：受测5c97eb6的独立干净三配置新增增量、30方法checkpoint和完整formal_clean五步六模式均通过，三份独立非数值审计无阻塞；按用户已审议通过并推进合入的授权，验收成立，知识已单源归档且无新增移交义务。先提交证据登记，随后在本地合并提交同步completed/STATUS及patch递增，不以测试代替授权、不重跑数值。
+
 ### 提交
 
-本轮先固定受测实现提交；源码外独立干净正式验收及归档完成后再本地合入。
+- 受测实现：`5c97eb646a41645dc8093b15156f5e56a2556db5`，含两条有效Oracle trailer；实现/测试受测身份不因后置证据登记而重写。
+- 正式证据与知识登记另作归档提交，本地合并时同步状态结项与版本递增；不push/tag。
 
 ## 收尾
 
-- 验收或停止依据：active，草案及契约/D0052 已审，P0059 前置已闭合；独立参照与生产及其证据/限制已审，三层 checkpoint 集成及真实单模式恢复、覆盖和取证限制已获用户审议并授权推进合入；独立干净正式验收尚未完成，满足既定门禁后记录结项与本地合入。
-- 知识处置：pending；归档目标见范围与依据，契约/决策及实际覆盖充分性保留人工审议。
-- 剩余义务：待完成本项约定交付与验收；followups=[]，未接收前项剩余义务，范围外方向不自动成为本项承诺。
+- 验收或停止依据：active，草案及契约/D0052 已审，P0059 前置已闭合；独立参照与生产及其证据/限制已审，三层 checkpoint 集成及真实单模式恢复、覆盖和取证限制已获用户审议并授权推进合入；受测5c97eb6已完成独立干净新增门禁与formal_clean五步六模式，独立审计无阻塞，按既定授权验收成立；本地合并时同步结项，正式受测身份与历史限制原样保留。
+- 知识处置：updated；新增消费/只读适配/真实绑定唯一归 [RATIO1_REUSE_ATTENTION](../docs/RATIO1_REUSE_ATTENTION.md)，取舍归 [D0052](decisions/d0052-ratio1-reuse-attention-handoff.md)；实际覆盖/限制归 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现与隔离入口归 [BUILD §7](../docs/BUILD.md#7-测试清单)。用户已审交付、既有知识登记及限制并授权推进合入，新增正式证据仅据本轮实际结果回填，不重复算法正文。
+- 剩余义务：正式数值门禁及独立审计/归档已完成，仅待执行已授权的本地合入结项；followups=[]，无必须移交的新数值/长期知识义务。已披露的历史证据限制保留，不以重跑补造同期身份；范围外runtime/完整层/多卡方向不自动成为本项承诺。
