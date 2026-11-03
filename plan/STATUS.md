@@ -11,6 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0061 — ratio-1 Full 单层跨步状态与正式发布闭环](p0061-ratio1-attention-runtime-closure.md) | active | 草案、[状态/提交契约](../docs/RATIO1_ATTENTION_RUNTIME.md)、[D0053](decisions/d0053-ratio1-attention-runtime-state.md)、独立参照及生产 scalar 已审，历史覆盖与身份限制见 MODEL §4；按用户推进合入指示固化受测候选并推进干净新增增量，layer.20 新入口真实绑定与正式验收尚未交付，不缩减原条件或提前结项 |
 
 ## 已验收入口
 

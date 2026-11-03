@@ -1,0 +1,66 @@
+---
+id: P0061
+title: 建立单序列 ratio-1 Full 主注意力跨步状态、统一提交与正式选择及候选池发布闭环
+status: active
+created: 2026-11-03
+updated: 2026-11-03
+knowledge: pending
+docs: [docs/RATIO1_ATTENTION_RUNTIME.md, docs/RATIO1_KV.md, docs/RATIO1_ATTENTION.md, docs/CANDIDATE_INDEXER.md, docs/REINDEX_ATTENTION.md, docs/RATIO1_REUSE_ATTENTION.md, docs/COMPRESSED_ATTENTION_RUNTIME.md, docs/MODEL.md, docs/BUILD.md]
+bench: []
+decisions: [D0011, D0039, D0045, D0049, D0050, D0051, D0052, D0053]
+followups: []
+---
+
+## 意图
+
+接续已结项的 P0060，将 ratio-1 Full 由调用方逐步准备历史快照，推进为生产入口自己生成当步双路行、维护本层 SWA 窗口并统一交付状态、注意力结果及正式选择/候选池的最小闭环。同一 P 交付独立 Python 编排参照、C++ scalar 与 layer.20 真实权重连续步进验证；新增价值是跨步状态和单步失败不提交，不是新增注意力算法、固定层包装或三模式统一运行时。
+
+## 验收
+
+- [x] **前置与契约审议**：P0060 已最终验收、合入 main 并结项，无遗留移交；草案及 [RATIO1_ATTENTION_RUNTIME §1～§5](../docs/RATIO1_ATTENTION_RUNTIME.md) / [D0053](decisions/d0053-ratio1-attention-runtime-state.md) 已获用户审议，D 已 accepted；从结项后的 main 建立本项分支进入独立参照与新增验证，后续阶段保留人工关口。
+- [x] **显式状态与同次步进**：契约 §1～§3 的普通/trace 共核心参照、独立组件期望及30方法三窗有效证据已获用户审议，进入 C++ scalar 阶段；实际覆盖与错误规则/描述符/注入及环境限制只归 MODEL §4，旧 oracle 不改。
+- [ ] **正式发布与既有接缝**：按契约 §1、§4 验证状态与正式结果共同交付、发布位置和借用期。以定点合成/公共接口覆盖既有 Reindex 池消费及 Reuse 正式选择适配，不新增下游状态入口或另铺三层真实链。
+- [ ] **边界与错误检出**：覆盖首步、双路同槽同序、连续追加、窗口未满/首次淘汰/跨界及超过 top-k 后的选择与消费。长历史优先用私有小尺寸共核心及合成材料。漏接当前行、错槽/旧前缀、错用旧选择或池、窗口不滚动等适用错误，须在同材料正确基线下完成错误求值并改变 hidden、后续窗口/行载荷或正式选择/池；仅改进度元数据、拒绝、崩溃或执行器故障不算数值检出。
+- [ ] **生产 scalar 与单步提交**：契约 §4 的完整模型公共入口、同核心观测及上级参照对照交付；验证联合预检、存储/尾部、资源与完整 MXCSR。覆盖上游成功而新索引行重建、主注意力或晚阶段失败/认证耗尽时的完整状态和正式输出保护，以及修正后同状态同输入重试；只提取必要私有接缝，补实际受影响直接回归。
+- [ ] **layer.20 新入口真实贯通**：按契约 §5 从规范空状态经新参照/生产入口实际连续步进，核对完整有效状态、正式结果、必要接缝与材料身份；测试工具不代做状态更新。缺材料、绑定/协议/执行器及身份故障非零退出、不 skip。
+- [ ] **增量与正式证据**：继承已审前置证据，不重跑旧全量、旧长验证或已封存同阶段证明，仅执行新增及实际修改影响的直接回归。合成与静态审阅稳定后集中真实组合，同输入的一次新编排参照供普通/trace 与多执行器复用；真实链只做 layer.20。源码外独立干净检出完成 ENV-A Debug/Release/core ASan+UBSan 新增增量与正式真实六模式对照，无 skip、告警或非预期 sanitizer 报告，formal_clean、dirty=false、运行窗口身份稳定；不作性能论断。
+- [ ] **治理、知识与人工收尾**：草案、契约/决策、参照、生产、真实权重及最终证据/知识充分性保留人工关口。实现从结项后的 main 建立本项短命分支，计算/量化提交携带有效 Oracle；合入前严格仓库检查与修改页引用核对通过。按 D0011 单源归档，最终获准后 --no-ff 合入，VERSION 仅随合并流程递增 patch，同提交同步 P/STATUS、knowledge 与 followups；不以测试通过代替人工验收。
+
+## 记录
+
+### 范围与依据
+
+- 直接前置为 [P0060](p0060-ratio1-reuse-attention-closure.md)，已在 `c7ff8db` 合入/结项，无移交。生产数值依赖 [P0057](p0057-ratio1-kv-closure.md)、[P0058](p0058-ratio1-attention-closure.md)；[P0059](p0059-reindex-attention-closure.md)/P0060 供既有下游接缝。[P0053](p0053-compressed-attention-runtime-closure.md)/[P0054](p0054-reuse-compressed-attention-closure.md) 仅供状态/发布设计借鉴，旧算法不重复验收。
+- 新增状态/步进、参照、生产存储与真实绑定唯一归 [RATIO1_ATTENTION_RUNTIME](../docs/RATIO1_ATTENTION_RUNTIME.md)，取舍归 [D0053](decisions/d0053-ratio1-attention-runtime-state.md)，契约/决策已获审；旧组件、官方来源、模型常量及 ENV-A 经契约路由。按 [D0039](decisions/d0039-two-layer-forward-composition.md) 保持非逐层包装路线，固定 layer.20 只作测试侧绑定。
+- 范围外：Reindex/Reuse 跨步状态及三模式统一协调器，mHC/attn_norm 计算、FFN/MoE、完整 Block/模型及跨层 hidden 连续前向，session、通用历史容器/共享所有权/调度、持久化/换出/截断/回滚/重放，CED/prefill/batch/多序列/任意 ratio 或 shape，生产加载器/新 pack、SIMD/CUDA/多卡及性能优化。P0005、只读镜像和冻结工件不变，不声明 minor 里程碑。
+- 按 [D0011](decisions/d0011-doc-single-source.md)，旧算术及消费者正文保留原位，新契约只写状态/提交差异，D 只留理由；MODEL §4 / BUILD §7 在实际交付后登记覆盖/入口，STATUS 只记状态，P 只留范围、验收与证据指针。
+
+### 最终证据
+
+- **独立参照交付（已审）**，ENV-A：普通/trace 共核心、六字段显式状态及既有正式结果/池交付，独立组件期望与30方法有效覆盖跨三稳定窗33次执行。首窗29方法26过、2区分断言失败、1方法因辅助类型转换有2个子例错误；仅修测试辅助与敏感材料，次窗定向3方法全部通过，第三窗只新增强材料正确基线1方法通过。核心及独立期望三窗不变，原始失败保留；已过项按源码/助手身份继承，不称最终源码全套单窗通过。
+- 命令、完整环境、原始退出/stdout/stderr、同期源码副本与起止身份归 `scratch/p0061-reference/window-01`～`window-03`。两窗原交付包保留，新有效入口 `reference-effective-delivery.json` SHA-256 `fdd1273589e53022a1891cc0d7d6a165831a6cebc2eba8771498f4f084be9225`；实际数值/受控接缝及环境限制只归 MODEL §4，复现只归 BUILD §7。本阶段 dirty=true、formal_clean=false，无 C++、真实权重或性能证据。
+- 配置/注册归同目录 `registration-builds-01/report.json` 及 `registration-window-01/report.json`：Debug/Release 同一新增 Python 命令和精确环境各注册一次，quant/core sanitizer scope 不注册；仅 configure/list，不 build 或执行旧测试。独立核心/测试静态审阅无剩余阻塞；非数值审计 `independent-reference-audit.json` SHA-256 `ba6cdef7e6adc39849f3a15b6c8c1cbd941efff94b90a25e6bd6415925906997` 的14项检查通过，核三窗方法/助手继承及789份源起止快照，不复算数值。`static-review-record.json` 保留非阻塞环境盲点；严格仓库检查 E=0/W=0/I=0、修改页链接静态核对通过。最终文档/原始工件身份归 `evidence-seal.json`，不回写原交付包。
+
+- **生产 scalar 交付（已审）**，ENV-A：公共完整模型入口、最小 qr 观测及旧 KV/Full 必要私有接缝交付；三配置12原生有效结果跨13次执行，19方法共享上级对照跨21次执行。首Debug合同发现内部/外部暂存exact-alias未拒绝，仅新runtime补严格拒绝，旧core不改；首共享17过/1错误/1失败，修执行器快照与trace字段断言后只补2方法。原构建测试常量错误/未用变量告警及所有原失败保留，后增量无告警，已过结果继承原身份。
+- 原始命令/环境/流及799份源码起止副本归 `scratch/p0061-production/`，`production-delivery.json` SHA-256 `9124e2d816b1b6d95fafb4de8222fe563c88f3acc86a01c0d8a2003f801718bf`。三类实际TU变体仅编译临时副本；前两类首窗有效，packed-only旧行未检出，仅补packed/scale共同旧行、复用已核请求/正确raw后hidden改变，不重求参照。原tuple/list多报字段另以strict JSON同类型核正，不回写原包；最终脚本等价定义不冒称全套复跑。覆盖/限制只归MODEL，入口只归BUILD。
+- 已审参照3979份封存工件仅核字节继承；最小提取影响的旧KV/Full公共消费/合同三配置12项内层通过，该窗外层因文档/未调用辅助改变而rc2；301份C++依赖稳定只作限定，不称全树稳定。静态审阅无剩余阻塞；独立非数值审计 `independent-production-audit-01.json` SHA-256 `aaf92c9a720473b28c530f213c9f0b8a6ea566e5a557db3fc53ae611c179b5f5` 通过并保留限制，末窗补审 `independent-production-audit-appendix-01.json` SHA-256 `9cf45ce33bb6e0640f085363ba6b53bce611286ba6c457e4273a566d9c0e4ac5` 核ASan直接回归、内外退出及限定身份。本阶段dirty=true、formal_clean=false，无真实权重、提交/合入或版本变更。
+
+### 评审处置
+
+- 2026-11-03：用户同意“ratio-1 Full 单层跨步状态、单步统一提交与正式选择/候选池发布”范围，本轮仅授权起草 P；登记 draft，草案待审，后续阶段保留人工关口。
+- 2026-11-03：用户审议通过 P 草案并要求按既定文档减负原则推进，后续确认继续且不用弹窗；转 active，形成单页状态/提交契约和 D0053 提案，进入契约/决策审议关口。
+- 2026-11-03：用户审议通过 RATIO1_ATTENTION_RUNTIME 与 D0053 并要求继续实现；D 转 accepted，从 `c7ff8db` 的 main 建立 `p0061-ratio1-attention-runtime-closure`，进入独立 Python 编排参照及新增验证，后续生产/真实/正式及最终人工关口保留。
+- 2026-11-03：独立参照、30方法跨三窗有效证据及实际覆盖登记交付待审；首窗错误区分材料和测试辅助失败、两窗定点修补保留，错误规则/描述符/注入与环境限制只归 MODEL §4。
+- 2026-11-03：用户审议通过参照交付、三窗继承及已披露限制并要求继续实现；进入 C++ scalar、公共消费与新增生产验证，旧参照/封存证据继承，后续真实/正式及最终人工关口保留。
+- 2026-11-03：生产入口、三配置新增原生/共享对照、三类源码变体与直接影响回归交付待审；原始失败、定点修补和限定身份均保留，实际覆盖见 MODEL §4。
+- 2026-11-03：用户审议同意当前 repo 进度并要求推进合入；登记当前生产 scalar 阶段及已披露证据限制审议通过。核对发现 layer.20 新入口真实绑定和独立干净正式验收尚未交付，保留原验收条件，不将本次阶段同意解释为未执行验收通过或范围缩减；先固化生产受测候选并推进干净新增增量，P 保持 active，最终合入/版本递增/结项须待原约定交付与人工关口成立。
+
+### 提交
+
+本轮按用户推进合入的授权固化已审生产受测候选，携带新增 scalar 上级对照 Oracle；提交只固定当前阶段身份，不代表真实闭环或最终验收，不改 VERSION。后续独立干净新增增量的受测 SHA 与原始记录另行登记。
+
+## 收尾
+
+- 验收或停止依据：active；草案、契约、D0053、独立参照及生产 scalar 阶段已审，layer.20 新入口真实贯通、独立干净正式验收及最终知识充分性关口尚待完成，不具备结项合入条件。
+- 知识处置：pending；状态/提交契约和决策已获审，参照与生产实际覆盖/限制及运行入口已单源登记，最终知识充分性与后续交付待审。
+- 剩余义务：本项约定交付尚待完成，暂无已移交的接收 P；followups=[] 不表示本项已验收。

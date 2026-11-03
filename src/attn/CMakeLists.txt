@@ -16,6 +16,7 @@ add_library(df_attn STATIC sparse_attention.cpp sparse_attention_detail.h
   compressed_attention_runtime.cpp compressed_attention_runtime_detail.h
   reuse_compressed_attention.cpp reuse_compressed_attention_detail.h
   ratio1_attention.cpp ratio1_attention_detail.h
+  ratio1_attention_runtime.cpp ratio1_attention_runtime_detail.h
   reindex_attention.cpp reindex_attention_detail.h
   ratio1_reuse_attention.cpp ratio1_reuse_attention_detail.h
   ratio1_reuse_attention_handoff.cpp
