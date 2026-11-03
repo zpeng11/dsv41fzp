@@ -58,6 +58,7 @@ df_add_python_test(attn.full_indexer "${PROJECT_SOURCE_DIR}/tests/attn/test_full
 df_add_python_test(attn.ratio1_index_k "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_index_k.py")
 df_add_python_test(attn.ratio1_kv "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_kv.py")
 df_add_python_test(attn.ratio1_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_attention.py")
+df_add_python_test(attn.ratio1_attention_runtime "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_attention_runtime.py")
 df_add_python_test(attn.candidate_indexer "${PROJECT_SOURCE_DIR}/tests/attn/test_candidate_indexer.py")
 df_add_python_test(attn.reindex_indexer "${PROJECT_SOURCE_DIR}/tests/attn/test_reindex_indexer.py")
 df_add_python_test(attn.reindex_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_reindex_attention.py")
