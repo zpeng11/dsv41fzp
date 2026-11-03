@@ -1190,8 +1190,13 @@ def run(checkpoint, exes, steps=DEFAULT_STEPS, reference=None, report=None,
 
         def child_environment(path):
             environment = dict(env_by_path.get(str(path), {}))
-            if is_asan[str(path)] and preload is not None:
-                environment["LD_PRELOAD"] = str(preload)
+            if is_asan[str(path)]:
+                if preload is not None:
+                    environment["LD_PRELOAD"] = str(preload)
+                environment["ASAN_OPTIONS"] = (
+                    "detect_leaks=1:halt_on_error=1:exitcode=86")
+                environment["UBSAN_OPTIONS"] = (
+                    "halt_on_error=1:print_stacktrace=1")
             return environment or None
 
         if report is not None:

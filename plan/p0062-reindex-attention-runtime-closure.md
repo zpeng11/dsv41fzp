@@ -49,6 +49,12 @@ followups: []
 - **固定候选干净生产增量**：`50c7f45` 源码外detached worktree（共享Git对象库，非clone）完成ENV-A三配置12新增原生、六必要直接回归和一次28方法共享上级对照，全部通过，无skip/告警/非预期sanitizer。首窗仅额外版本头检查在Debug构建后失败、零测试；去掉无关运行器假设后新窗继承Debug58产物及注册/flags身份，继续Release/ASan构建与全部尚未执行测试。原报告与27关键工件未回写。证据归 `scratch/p0062-clean-50c7f45/50c7f45-20261103150748-f7bd7c/window-02/`，report SHA-256 `4177395530afd7eae20fc1a300eb9818c8e2bc7e32f03f5465e6f39c8203eb03`；820源码/HEAD/clean与174测试产物起止稳定，环境0600，dirty=false、formal_clean=false，未执行真实权重。独立非数值审计归父级 `independent-clean-production-audit.json` SHA-256 `01e31a25b14ac8d87805f85be973b34f5a6ab0c7296a36eb8e434be86ccefcf5`；报告“未执行Python reference”只限未重跑封存独立参照套件，28方法仍正常求上级ref。
 - **checkpoint合成交付**：新增双runtime工具/执行器、独立consumer窗口期望及28方法有效覆盖，ENV-A三配置checkpoint构建/flags/精确注册通过。三稳定窗共58方法执行：首28中8过，类型误列函数身份导致大部分未过；仅新工具清单修复后补20，10过，其余profile计数器缺键/单exe环境错误；只修测试辅助后末窗补10全过。C++执行器与生产/参照核心三窗不变，原失败保留，已过方法按身份继承，不称最终源码全套单窗通过。原始流/源码/产物起止窗归 `scratch/p0062-checkpoint/development/`，每窗824源码与150原生产物（含三执行器）稳定；有效汇总 `effective-delivery.json` SHA-256 `817b44a4a1fc9c4857b5109f88158761ef307d995ca568fbd32e2a1dd5f4f7fe`，独立非数值审计 `independent-synthetic-audit.json` SHA-256 `72c8ddf580847e3d92205b15317d2951d107d4155797be8ecd4a7e8acf7f69ef` 通过，最终定点静态复核无剩余阻塞。当前dirty=true、formal_clean=false，无真实权重证据；下一步固定新候选完成干净新增checkpoint合成与正式真实六模式，生产增量按199份src/include/ref blob继承。
 
+- **固定候选干净 checkpoint 及正式真实交付（待最终人工审议）**：受测 `2208820` 在源码外 detached linked worktree 完成 ENV-A 三配置新增checkpoint构建、flags与精确注册，无告警；28方法在最终源码干净单窗28/28通过、无skip。50c7f45生产证据按199份src/include/ref及十份相关生产/直接测试共209个blob一致继承，不重跑独立参照、变体或无关旧证明。源码824份/HEAD/clean起止稳定，测试期150原生产物稳定；构建0→150为正常生成，不称构建期恒定。
+- 同受测提交完整形状正式真实五步六模式通过：一次新双runtime参照从规范空状态连续推进，双方wo_a各一次转换/完整独立核验；普通每模式77,085项、trace89,885项，共500,910项字段比较（含六个逐步标量元数据）。两转换加六执行共8子进程rc0、stderr空；工具及外层window均pass，原工具记录formal_clean=true、dirty=false，源码/产物/预载及包装脚本起止身份稳定。独立审计随后检出CLI未显式注入严格ASAN/UBSAN选项，仅定向预载；不把数值通过当作严格正式验收，不回写原报告。人工输入、短历史/全选及转换载荷保留边界只归MODEL，不作性能论断，不重标历史失败。
+- 原始命令/报告/流/私密环境、源码副本及身份归 `scratch/p0062-formal-2208820/`；`synthetic-01-window/report.json` SHA-256 `10cf82fcf1efc2bc9d3ca9e3e9b47ec6fb2326da49415aab0e69de3638746eb0`，`real-01-report.json` SHA-256 `f3226efac44c2678f6acb70dcfe0152f57393129348dc77c74a9f6f5c838ecc4`，外层 `real-01-window/report.json` SHA-256 `4047636be0d2a9ee3a958b1f84cc32c55d38f9a2105755998814c885d81bf644`。独立构建/继承审计 `independent-build-01-audit.json` SHA-256 `c5f2976a4b676a67ab620ca48d2b5e72d4c202d1754f94dc5c448dd28fd3a6f1`、干净合成审计 `independent-synthetic-01-audit.json` SHA-256 `0e97b6ad8eea53eccc8dfe35a3e97662591486987da0ad038142c932fa915f74` 均通过且保留限制，不复算数值。通用flags检查器未列新目标，本轮专项检查和独立实际编译命令核对补足本次证据，不修改候选；linked worktree共享Git对象库、非独立clone，起止快照不是持续监控。正式真实独立审计 `independent-real-01-audit.json` SHA-256 `6d789fd7b0a3724a2886f0ebb848b78f5757e9e82ed30f43fd4a0d8f960bdc6b` 核500,910项账目/原始响应、36绑定、17内层边界及8子进程等通过，但以BLOCK-01阻塞严格正式接受：CLI缺严格ASAN/UBSAN选项。仅修工具子环境并新增CLI定点回归，后续按身份继承原参照/其余模式，只补严格ASan普通/trace；已删除转换载荷须重建、完整核验且匹配原哈希，不复算慢参照或重跑整轮。原审计与数值通过记录均保留，最终人工验收尚未成立。
+
+- **BLOCK-01修正增量**：仅新工具child_environment为标记ASan子进程无条件赋严格ASAN/UBSAN选项并覆盖弱自定义值，不改生产/参照/执行器。新增两方法分别以profile拦截真实main→run分派及run→首执行边界，核无executor_env默认、非标记隔离、弱值覆盖与父环境不变；在子进程运行前停止、oracle/双方runtime零调用，不冒称完整CLI数值执行。连同实际受影响的旧scoped方法，三真实执行器开发稳定窗3/3、无skip通过，归同证据根 `block01-targeted-dev-window/` 及对应artifacts；原28方法体未改，新增方法开发placeholder诊断不作为正式证据。独立定点静态评审无剩余环境修正阻塞，严格真实ASan补证尚待完成。
+
 ### 评审处置
 
 - 2026-11-03：用户同意本项范围并要求起草 P，登记 draft，草案待审。
@@ -63,9 +69,10 @@ followups: []
 ### 提交
 
 - `50c7f45` — `P0062 attn: 固化已审 Reindex 跨步参照与生产 scalar 候选`；携带新增scalar上级对照Oracle，固定已审实现及阶段审批，干净生产增量明确以此为受测候选。
+- `2208820` — `P0062 attn: 建立 Full 到 Reindex 运行时 checkpoint 连续步进入口`；新增双runtime工具链/独立consumer合成及最小知识入口，携带新增checkpoint Oracle；干净28方法与formal_clean五步真实六模式明确以此为受测候选。
 
 ## 收尾
 
-- 验收或停止依据：active；独立参照与生产scalar及已披露证据限制已获审，继续补齐真实runtime交接与干净正式证据，最终人工验收尚未成立。
-- 知识处置：pending；新增规则归 [REINDEX_ATTENTION_RUNTIME](../docs/REINDEX_ATTENTION_RUNTIME.md)，取舍归 [D0054](decisions/d0054-reindex-attention-runtime-state.md)，实际覆盖/限制及复现入口交付后分别登记 MODEL/BUILD。
-- 剩余义务：真实闭环、干净正式证据及最终知识/人工验收/合入关口仍待完成，未向其他 P 移交，followups=[]。
+- 验收或停止依据：active；独立参照与生产scalar及已披露证据限制已获审，干净checkpoint28方法和真实五步六模式数值通过；独立审计BLOCK-01严格sanitizer缺口正在定向补证，最终人工验收尚未成立。
+- 知识处置：pending；新增规则归 [REINDEX_ATTENTION_RUNTIME](../docs/REINDEX_ATTENTION_RUNTIME.md)，取舍归 [D0054](decisions/d0054-reindex-attention-runtime-state.md)，实际覆盖/限制归 MODEL §4，复现入口归 BUILD §7；最终证据/知识充分性仍待人工认可。
+- 剩余义务：BLOCK-01工具修正/定点回归/严格ASan补证及独立审计，随后最终知识/人工验收与合入关口；未向其他 P 移交，followups=[]。

@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0062 — ratio-1 Reindex 主注意力跨步状态与真实 runtime 交接](p0062-reindex-attention-runtime-closure.md) | active | [状态/提交契约](../docs/REINDEX_ATTENTION_RUNTIME.md) 与 [D0054](decisions/d0054-reindex-attention-runtime-state.md) 已审；独立参照与生产 scalar 已审；50c7f45干净生产12新增/六直接回归/28方法通过，checkpoint三窗28方法有效；待新候选干净合成及正式真实，最终证据/知识充分性人工关口保留 |
+| [P0062 — ratio-1 Reindex 主注意力跨步状态与真实 runtime 交接](p0062-reindex-attention-runtime-closure.md) | active | [状态/提交契约](../docs/REINDEX_ATTENTION_RUNTIME.md) 与 [D0054](decisions/d0054-reindex-attention-runtime-state.md) 已审；独立参照与生产 scalar 已审；50c7f45干净生产按209份blob一致继承至2208820；后者干净checkpoint28/28及五步真实六模式500,910项数值通过；独立审计BLOCK-01发现CLI缺严格sanitizer选项，正修子环境并准备仅两ASan模式补证；最终人工关口保留，未合入/递增版本 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口

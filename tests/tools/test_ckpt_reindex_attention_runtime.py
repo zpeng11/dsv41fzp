@@ -65,6 +65,7 @@ import importlib.machinery
 import importlib.util
 import inspect
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -95,6 +96,10 @@ def encode(value):
 
 def _code_drift(*_args, **_kwargs):
     raise RuntimeError("reference callable code drift")
+
+
+class _ProfiledStop(BaseException):
+    """Unwind the profiled call before the intercepted frame body runs."""
 
 
 class _TestToolLoader(importlib.abc.Loader):
@@ -467,6 +472,115 @@ try:
             else:
                 result = {"accepted": True, "report": encode(report),
                           "profile": counts, "injected": injected["done"]}
+        elif action == "cli_dispatch":
+            observed = {}
+            before = tool._RUN_COUNT
+
+            def profiler(frame, event, argument):
+                if event != "call" or frame.f_code is not tool.run.__code__:
+                    return
+                for name in ("checkpoint", "exes", "steps", "reference",
+                             "report", "artifacts", "stage", "test_shape",
+                             "executor_sources", "asan_exes", "asan_preload",
+                             "shape", "executor_env", "input_tokens"):
+                    observed[name] = frame.f_locals.get(name)
+                observed["progress_callable"] = callable(
+                    frame.f_locals.get("progress"))
+                raise _ProfiledStop()
+
+            previous = sys.getprofile()
+            sys.setprofile(profiler)
+            try:
+                try:
+                    code = tool.main(request["argv"])
+                except _ProfiledStop:
+                    code = None
+            finally:
+                sys.setprofile(previous)
+            result = {"observed": encode(observed), "returncode": code,
+                      "run_entry_executed": tool._RUN_COUNT != before,
+                      "report_written": os.path.lexists(request["report"])}
+        elif action == "sanitizer_defaults":
+            targets = {}
+            for label, value in _targets().items():
+                code = getattr(value, "__code__", None)
+                if code is not None:
+                    targets[code] = label
+            watched = ("oracle", "full", "reindex")
+
+            def attempt(scenario):
+                counts = {label: 0 for label in watched}
+                counts["execute_timed"] = 0
+                captured = {}
+
+                def profiler(frame, event, argument):
+                    if event != "call":
+                        return
+                    code = frame.f_code
+                    label = targets.get(code)
+                    if label is not None:
+                        counts[label] = counts.get(label, 0) + 1
+                    if code is tool._execute_timed.__code__:
+                        counts["execute_timed"] += 1
+                        captured.update({
+                            "executable": str(frame.f_locals["executable"]),
+                            "context": frame.f_locals["context"],
+                            "arguments": [str(item) for item in
+                                          frame.f_locals["arguments"]],
+                            "environment": frame.f_locals.get("environment")})
+                        raise tool.ConsumptionError(
+                            "argument", "profile stop before first execution")
+
+                kwargs = {
+                    "steps": request["steps"],
+                    "reference": Path(request["reference"]),
+                    "stage": "worktree",
+                    "shape": tuple(request["shape"]),
+                    "test_shape": True,
+                    "executor_sources": [
+                        Path(path) for path in request["executor_sources"]]}
+                if scenario.get("asan_exes"):
+                    kwargs["asan_exes"] = [
+                        Path(path) for path in scenario["asan_exes"]]
+                if scenario.get("asan_preload"):
+                    kwargs["asan_preload"] = Path(scenario["asan_preload"])
+                if scenario.get("executor_env") is not None:
+                    kwargs["executor_env"] = {
+                        str(Path(key).absolute()): {
+                            str(name): str(value)
+                            for name, value in environment.items()}
+                        for key, environment in
+                        scenario["executor_env"].items()}
+                parent_before = dict(os.environ)
+                previous = sys.getprofile()
+                sys.setprofile(profiler)
+                error = None
+                try:
+                    tool.run(Path(request["checkpoint"]),
+                             [Path(request["executable"])], **kwargs)
+                except BaseException as caught:
+                    error = caught
+                finally:
+                    sys.setprofile(previous)
+                report = getattr(error, "report", None) or {}
+                return {
+                    "environment": encode(captured.get("environment")),
+                    "executable": captured.get("executable"),
+                    "context": captured.get("context"),
+                    "arguments": captured.get("arguments"),
+                    "profile": counts,
+                    "error_type": (None if error is None
+                                   else type(error).__name__),
+                    "code": getattr(error, "code", None),
+                    "stage": (report.get("failure") or {}).get("stage"),
+                    "processes": len(report.get("processes") or []),
+                    "parent_unchanged": dict(os.environ) == parent_before,
+                    "parent_sanitizer": {
+                        name: os.environ.get(name) for name in
+                        ("LD_PRELOAD", "ASAN_OPTIONS", "UBSAN_OPTIONS")}}
+
+            result = {"scenarios": [attempt(item)
+                                    for item in request["scenarios"]]}
         else:
             raise AssertionError("unknown action " + action)
 
@@ -1723,6 +1837,94 @@ class ReindexRuntimeCheckpointTests(unittest.TestCase):
             self.assertFalse(counted["accepted"])
             self.assertEqual(counted["code"], "argument")
         self.assertNotIn("LD_PRELOAD", os.environ)
+
+    def test_cli_sanitizer_defaults_cli_dispatch_has_no_executor_env(self):
+        preload = self.root / "sanitizer-preload-cli.so"
+        preload.write_bytes(b"not a real sanitizer runtime\n")
+        report = self.root / "cli-dispatch-report.json"
+        argv = [
+            "--checkpoint", str(self.default["checkpoint"]),
+            "--reference", str(self.default["reference"]),
+            "--exe", str(EXES[0]),
+            "--asan-exe", str(EXES[0]),
+            "--asan-preload", str(preload),
+            "--steps", str(self.default["steps"]),
+            "--stage", "worktree",
+            "--executor-source", str(EXEC_SOURCE),
+            "--report", str(report)]
+        result = self.tool_call("cli_dispatch", argv=argv, report=str(report))
+        observed = result["observed"]
+        self.assertEqual(observed["checkpoint"],
+                         str(self.default["checkpoint"]))
+        self.assertEqual(observed["exes"], [str(EXES[0])])
+        self.assertEqual(observed["reference"],
+                         str(self.default["reference"]))
+        self.assertEqual(observed["steps"], self.default["steps"])
+        self.assertEqual(observed["stage"], "worktree")
+        self.assertFalse(observed["test_shape"])
+        self.assertEqual(observed["asan_exes"], [str(EXES[0])])
+        self.assertEqual(observed["asan_preload"], str(preload))
+        self.assertEqual(observed["executor_sources"], [str(EXEC_SOURCE)])
+        self.assertEqual(observed["shape"], list(fx.MODEL_SHAPE))
+        self.assertTrue(observed["progress_callable"])
+        for name in ("executor_env", "input_tokens", "artifacts", "report"):
+            self.assertIsNone(observed[name], name)
+        self.assertFalse(result["run_entry_executed"])
+        self.assertIsNone(result["returncode"])
+        self.assertFalse(result["report_written"])
+
+    def test_cli_sanitizer_defaults_marked_child_strict_and_parent_untouched(
+            self):
+        strict = {
+            "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1:exitcode=86",
+            "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
+        }
+        preload = self.root / "sanitizer-preload-run.so"
+        preload.write_bytes(b"not a real sanitizer runtime\n")
+        weak = {
+            "ASAN_OPTIONS": "detect_leaks=0",
+            "UBSAN_OPTIONS": "halt_on_error=0",
+            "LD_PRELOAD": str(self.root / "weak-preload.so"),
+        }
+        executable = str(EXES[0])
+        result = self.tool_call(
+            "sanitizer_defaults",
+            checkpoint=str(self.default["checkpoint"]),
+            reference=str(self.default["reference"]),
+            executable=executable,
+            steps=self.default["steps"],
+            shape=list(self.default["shape"]),
+            executor_sources=[str(EXEC_SOURCE)],
+            scenarios=[
+                {"asan_exes": [], "executor_env": None},
+                {"asan_exes": [executable],
+                 "asan_preload": str(preload)},
+                {"asan_exes": [executable],
+                 "asan_preload": str(preload),
+                 "executor_env": {executable: weak}}])
+        scenarios = result["scenarios"]
+        self.assertEqual(len(scenarios), 3)
+        self.assertEqual([item["stage"] for item in scenarios],
+                         ["conversion:source"] * 3)
+        for item in scenarios:
+            self.assertEqual(item["error_type"], "EvidenceError")
+            self.assertEqual(item["context"], "convert-source-woa")
+            self.assertEqual(item["processes"], 0)
+            self.assertTrue(item["parent_unchanged"])
+            self.assertEqual(item["parent_sanitizer"],
+                             {"LD_PRELOAD": None, "ASAN_OPTIONS": None,
+                              "UBSAN_OPTIONS": None})
+            self.assertEqual(item["profile"]["execute_timed"], 1)
+            for label in ("oracle", "full", "reindex"):
+                self.assertEqual(item["profile"][label], 0, label)
+        plain, marked, overridden = scenarios
+        self.assertIsNone(plain["environment"])
+        self.assertEqual(marked["environment"]["LD_PRELOAD"], str(preload))
+        self.assertEqual(overridden["environment"]["LD_PRELOAD"],
+                         str(preload))
+        for key, value in strict.items():
+            self.assertEqual(marked["environment"][key], value)
+            self.assertEqual(overridden["environment"][key], value)
 
     # ------------------------------------------------------------- harness
     def test_new_artifacts_directory_and_private_raw_evidence(self):
