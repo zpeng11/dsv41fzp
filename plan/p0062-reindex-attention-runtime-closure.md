@@ -18,11 +18,11 @@ followups: []
 ## 验收
 
 - [x] **前置与契约审议**：P0061 已最终验收、合入 main 并结项，无遗留移交；本草案及 [REINDEX_ATTENTION_RUNTIME §1～§5](../docs/REINDEX_ATTENTION_RUNTIME.md) / [D0054](decisions/d0054-reindex-attention-runtime-state.md) 已获用户审议通过，D 已 accepted；从结项后的 main 建立本项短命分支进入独立参照，后续阶段保留人工关口。旧 oracle、公开语义、格式、消费域与认证预算不变。
-- [ ] **最小本层状态与只读借用**：验证契约 §1～§2 的状态不变量、当步可见关系、只读借用与本层窗口来源，证明入口不推进源状态、不复制共享历史、不引入跨调用事务或通用状态类型。Python 参照及两窗有效证据、生产侧新增验证与已披露继承限制均已获用户审议。
+- [x] **最小本层状态与只读借用**：验证契约 §1～§2 的状态不变量、当步可见关系、只读借用与本层窗口来源，证明入口不推进源状态、不复制共享历史、不引入跨调用事务或通用状态类型。Python 参照及两窗有效证据、生产侧新增验证与已披露继承限制均已获用户审议。
 - [x] **独立参照与边界检出**：契约 §3 的普通/trace 共核心参照、独立组合期望及31方法两窗有效证据已获用户审议，进入生产 scalar 阶段；首步/连续推进、窗口边界、选择上限及池读域等实际覆盖、数值错误检出与限制只归 MODEL §4，原失败及定点修补保留。
 - [x] **生产 scalar 与单步统一提交**：契约 §4 的完整模型公共入口、最小同核心观测及上级参照对照已交付；三配置12原生有效覆盖、28方法共享对照、三变体及六直接回归与已披露跨窗/产物限制已获用户审议。联合预检、存储/资源/MXCSR及晚失败/认证/重试实际覆盖只归 MODEL §4；进入真实集成及干净正式阶段，旧 oracle 与数值核心不重验。
-- [ ] **layer.20→layer.24 真实 runtime 交接**：按契约 §5 从双方规范空状态实际连续步进，核对完整有效状态、双方正式产物、交接身份与必要接缝，工具不代做状态更新；两条人工输入不称连续 hidden 或真实模型激活。缺材料、绑定/协议/执行器或身份故障非零退出、不 skip。
-- [ ] **增量与正式证据**：继承已审且未受影响的前置证据，只执行新增及实际修改影响的直接回归，不重跑旧全量、旧长验证或同阶段已封存证明。长历史、淘汰、选择饱和及池裁剪主要由合成证据承担；合成与静态审阅稳定后集中真实组合，一次新编排参照供普通/trace 及多执行器复用。源码外独立干净检出完成 ENV-A Debug/Release/core ASan+UBSan 新增增量与完整形状正式真实对照，无 skip、告警或非预期 sanitizer 报告，formal_clean、dirty=false、运行窗口身份稳定；不作性能论断。
+- [x] **layer.20→layer.24 真实 runtime 交接**：按契约 §5 从双方规范空状态实际连续步进，核对完整有效状态、双方正式产物、交接身份与必要接缝，工具不代做状态更新；两条人工输入不称连续 hidden 或真实模型激活。缺材料、绑定/协议/执行器或身份故障非零退出、不 skip。
+- [x] **增量与正式证据**：继承已审且未受影响的前置证据，只执行新增及实际修改影响的直接回归，不重跑旧全量、旧长验证或同阶段已封存证明。长历史、淘汰、选择饱和及池裁剪主要由合成证据承担；合成与静态审阅稳定后集中真实组合，一次新编排参照供普通/trace 及多执行器复用。源码外独立干净检出完成 ENV-A Debug/Release/core ASan+UBSan 新增增量与完整形状正式真实对照，无 skip、告警或非预期 sanitizer 报告，formal_clean、dirty=false、运行窗口身份稳定；不作性能论断。
 - [ ] **治理、知识与人工收尾**：草案、契约/决策、参照、生产、真实权重及最终证据/知识充分性保留人工关口。计算/量化提交携带有效 Oracle，合入前严格仓库检查与修改页引用核对通过；按 D0011 单源归档。最终获准后 --no-ff 合入，VERSION 仅随合并流程递增 patch，同提交同步 P/STATUS、knowledge 与 followups；不以测试通过代替人工验收。
 
 ## 记录
@@ -55,6 +55,10 @@ followups: []
 
 - **BLOCK-01修正增量**：仅新工具child_environment为标记ASan子进程无条件赋严格ASAN/UBSAN选项并覆盖弱自定义值，不改生产/参照/执行器。新增两方法分别以profile拦截真实main→run分派及run→首执行边界，核无executor_env默认、非标记隔离、弱值覆盖与父环境不变；在子进程运行前停止、oracle/双方runtime零调用，不冒称完整CLI数值执行。连同实际受影响的旧scoped方法，三真实执行器开发稳定窗3/3、无skip通过，归同证据根 `block01-targeted-dev-window/` 及对应artifacts；原28方法体未改，新增方法开发placeholder诊断不作为正式证据。独立定点静态评审无剩余环境修正阻塞，严格真实ASan补证尚待完成。
 
+- **BLOCK-01干净定向补证**：固定修正候选 `6132b71`，新工具除child_environment外150个AST项与2208820一致，199份生产blob一致，原28方法体未改。源码外干净检出的新增两方法及旧scoped共3/3、无skip，`scratch/p0062-strict-6132b71/targeted-01-window/report.json` SHA-256 `8e44e6d33df50c6d0ff0acb025657b5f4fa2d6330a749190191af6a2b3c96cea`；不是30方法全套复跑。
+- 在同候选新干净稳定窗只补两严格ASan模式：原二进制/输入/36绑定及已存oracle身份继承，普通77,085项、trace89,885项，响应逐字节同原三配置对应模式。原转换载荷已删，重建两份各一次并完整独立核验、匹配原SHA；本窗共四执行器子进程rc0、stderr空，严格选项仅ASan，父Python不预载。源码824份/150原生产物、权重/输入/转换/预载及脚本起止稳定；转换载荷现保留供审计。不重算attention编排参照或重跑Debug/Release的attention普通/trace模式，转换反量化仍实际求值，不称零数值。恢复脚本静态三项门禁缺口在启动前修复；首两窗因snapshot symlink路径表示及header哈希区间少前缀而在binding阶段零执行器失败，原失败与各版脚本保留；第三窗通过，不回写原2208820报告或BLOCK-01审计。
+- 补证归 `scratch/p0062-strict-6132b71/strict-asan-recovery-03/`，`report.json` SHA-256 `a8c4f28dcdcc3a8290827e591baa95732b2906dc39497fba37e2b6d14f1f2bef`；外层 `recovery-strict-asan-window-03/report.json` SHA-256 `43b36b634bb371dce42bd04a741fe383176ce498dd1d78b86a7d257905c7ed19`。新窗声明new_formal_clean_window=true、aggregate_supplementation，不伪称新工具完整六模式formal run。独立非数值补证审计 `independent-strict-asan-audit.json`（同strict证据根）SHA-256 `20e736fdce818a303a63b770e78efcf16b2e60dd6aced2837ff16d61eae02a65` 通过，核3方法、42份新原始工件、保留转换字节/原哈希、实际严格子环境、原报告未改及继承身份，判定aggregate证据足以解除BLOCK-01，原blocked审计不改写。最终知识定点评审无剩余阻塞，结论归同strict证据根 `final-review-record.json`；最终修改页引用及严格仓库检查通过，原工件和知识指纹归同目录 `final-evidence-seal.json`，不回写受测报告。人工验收/合入关口未越过。
+
 ### 评审处置
 
 - 2026-11-03：用户同意本项范围并要求起草 P，登记 draft，草案待审。
@@ -66,13 +70,16 @@ followups: []
 - 2026-11-03：用户审议同意生产交付并要求继续推进合入及生命周期完结；登记本阶段及已披露限制获审，授权固化受测候选并补齐原约定的checkpoint真实runtime交接及干净正式证据。原验收不缩减，不提前合并/递增VERSION；最终证据与知识充分性保留人工审议关口。
 - 2026-11-04：固定50c7f45的干净生产增量及新增checkpoint三窗有效合成交付，进入新候选干净checkpoint及正式真实阶段；继承已审参照/生产/变体，不提前登记真实或最终验收成立。
 
+- 2026-11-04：干净28方法、真实六模式及BLOCK-01修正/干净3方法/严格两模式补证完成；独立构建、合成及补证审计通过，原真实blocked记录保留。技术验收项据证据勾选，最终证据与知识充分性送人工审议；P仍active、knowledge仍pending，不把独立审计当成人工批准，不合入/递增版本。
+
 ### 提交
 
 - `50c7f45` — `P0062 attn: 固化已审 Reindex 跨步参照与生产 scalar 候选`；携带新增scalar上级对照Oracle，固定已审实现及阶段审批，干净生产增量明确以此为受测候选。
-- `2208820` — `P0062 attn: 建立 Full 到 Reindex 运行时 checkpoint 连续步进入口`；新增双runtime工具链/独立consumer合成及最小知识入口，携带新增checkpoint Oracle；干净28方法与formal_clean五步真实六模式明确以此为受测候选。
+- `2208820` — `P0062 attn: 建立 Full 到 Reindex 运行时 checkpoint 连续步进入口`；新增双runtime工具链/独立consumer合成及最小知识入口，携带新增checkpoint Oracle；干净28方法与原五步真实六模式明确以此为受测候选，严格选项缺口与补证不追认其原报告。
+- `6132b71` — `P0062 tools: 为标记执行器默认注入严格 sanitizer 子环境`；仅工具环境/新增CLI定点回归及必要知识记录，生产/参照/执行器未改；干净三方法与严格ASan两模式补证明确以此为修正受测候选。
 
 ## 收尾
 
-- 验收或停止依据：active；独立参照与生产scalar及已披露证据限制已获审，干净checkpoint28方法和真实五步六模式数值通过；独立审计BLOCK-01严格sanitizer缺口正在定向补证，最终人工验收尚未成立。
+- 验收或停止依据：active；约定技术交付、干净增量、真实runtime交接及BLOCK-01严格补证均到位，独立审计与最终知识定点评审无剩余阻塞；原报告/失败及证据限制保留。最终证据与知识充分性的人工验收尚未成立，未合入或递增版本。
 - 知识处置：pending；新增规则归 [REINDEX_ATTENTION_RUNTIME](../docs/REINDEX_ATTENTION_RUNTIME.md)，取舍归 [D0054](decisions/d0054-reindex-attention-runtime-state.md)，实际覆盖/限制归 MODEL §4，复现入口归 BUILD §7；最终证据/知识充分性仍待人工认可。
-- 剩余义务：BLOCK-01工具修正/定点回归/严格ASan补证及独立审计，随后最终知识/人工验收与合入关口；未向其他 P 移交，followups=[]。
+- 剩余义务：最终证据/知识充分性人工验收；获准后本地--no-ff合入、同提交P/STATUS结项与VERSION patch递增。无剩余技术阻塞，未向其他 P 移交，followups=[]；通用flags清单与范围外方向不自动成为本项新增承诺。
