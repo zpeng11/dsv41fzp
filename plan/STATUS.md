@@ -11,7 +11,7 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
-| [P0061 — ratio-1 Full 单层跨步状态与正式发布闭环](p0061-ratio1-attention-runtime-closure.md) | active | 草案、[状态/提交契约](../docs/RATIO1_ATTENTION_RUNTIME.md)、[D0053](decisions/d0053-ratio1-attention-runtime-state.md)、独立参照及生产 scalar 已审；受测 `58b56f9` 已完成干净三配置12新增原生、12直接回归及19方法共享对照，外层包装失败与非数值补充核验保留见 P；本轮已获准补齐 layer.20 新入口真实绑定、合成验证与干净正式六模式，现实现中；未合入/递增版本，不缩减原条件或提前结项 |
+| [P0061 — ratio-1 Full 单层跨步状态与正式发布闭环](p0061-ratio1-attention-runtime-closure.md) | active | 草案、[状态/提交契约](../docs/RATIO1_ATTENTION_RUNTIME.md)、[D0053](decisions/d0053-ratio1-attention-runtime-state.md)、独立参照及生产 scalar 已审；受测 `58b56f9` 已完成干净三配置12新增原生、12直接回归及19方法共享对照，外层包装失败与非数值补充核验保留见 P；受测 `66ede14` 已完成新checkpoint工具链、干净三配置20方法合成及formal_clean五步真实六模式（266,400项），内外身份稳定；最终证据与知识充分性待人工审议，未合入/递增版本 |
 
 ## 已验收入口
 
