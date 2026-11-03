@@ -175,7 +175,7 @@ void register_storage(std::span<const std::uint16_t> input,
                       ReindexAttentionBuffers out,
                       const ReindexAttentionTrace* trace, const Counts& size,
                       ReindexAttentionShape shape, RangeCollector& ranges,
-                      unsigned max_precision) {
+                      unsigned max_precision, bool outputs_are_workspace) {
   constexpr const char* kWorkspace =
       "reindex attention workspace capacity is too small";
   ranges.add_read(history.swa_bf16, kWorkspace);
@@ -184,11 +184,12 @@ void register_storage(std::span<const std::uint16_t> input,
   detail::register_attention_core_storage(
       size.core, input, params.projection, params.output_projection,
       params.sink, core_workspace(work), out.hidden_bf16, out.current_kv_bf16,
-      ranges, false, kWorkspace);
+      ranges, outputs_are_workspace, kWorkspace);
 
   require_capacity(work.qr_bf16, size.core.q_rank, kWorkspace);
   ranges.add_write(work.qr_bf16, size.core.q_rank, kWorkspace);
-  ranges.add_output(out.selected, size.core.selected, false, kWorkspace);
+  ranges.add_output(out.selected, size.core.selected, outputs_are_workspace,
+                    kWorkspace);
 
   detail::preflight_reindex_indexer_rows_metadata(
       input, work.qr_bf16.first(size.core.q_rank), position, history.index,
@@ -327,7 +328,7 @@ ReindexAttentionResult evaluate_reindex_attention(
   metadata(input_bf16, history, params, size);
   RangeCollector ranges;
   register_storage(input_bf16, position, history, pool, params, work, out,
-                   observation, size, shape, ranges, max_precision);
+                   observation, size, shape, ranges, max_precision, false);
   contents(input_bf16, position, history, pool, params, shape, size);
   return run(input_bf16, position, history, pool, params, work, out,
              observation, shape, size, max_precision);
@@ -342,6 +343,40 @@ ReindexAttentionResult trace_reindex_attention(
   return evaluate_reindex_attention(input_bf16, position, history, pool,
                                     params, work, out, &trace, shape,
                                     max_precision);
+}
+
+void preflight_reindex_attention_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    ReindexAttentionHistory history, CandidatePool pool,
+    ReindexAttentionParams params, ReindexAttentionWorkspace work,
+    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
+    ReindexAttentionShape shape, unsigned max_precision,
+    RangeCollector& ranges, bool outputs_are_workspace) {
+  const Counts size = counts(shape, position, max_precision);
+  metadata(input_bf16, history, params, size);
+  register_storage(input_bf16, position, history, pool, params, work, out,
+                   trace, size, shape, ranges, max_precision,
+                   outputs_are_workspace);
+}
+
+void validate_reindex_attention_contents(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    ReindexAttentionHistory history, CandidatePool pool,
+    ReindexAttentionParams params, ReindexAttentionShape shape,
+    unsigned max_precision) {
+  const Counts size = counts(shape, position, max_precision);
+  contents(input_bf16, position, history, pool, params, shape, size);
+}
+
+ReindexAttentionResult run_reindex_attention(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    ReindexAttentionHistory history, CandidatePool pool,
+    ReindexAttentionParams params, ReindexAttentionWorkspace work,
+    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
+    ReindexAttentionShape shape, unsigned max_precision) {
+  const Counts size = counts(shape, position, max_precision);
+  return run(input_bf16, position, history, pool, params, work, out, trace,
+             shape, size, max_precision);
 }
 
 }  // namespace detail

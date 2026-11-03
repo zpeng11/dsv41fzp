@@ -10,6 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0062 — ratio-1 Reindex 主注意力跨步状态与真实 runtime 交接](p0062-reindex-attention-runtime-closure.md) | active | [状态/提交契约](../docs/REINDEX_ATTENTION_RUNTIME.md) 与 [D0054](decisions/d0054-reindex-attention-runtime-state.md) 已审；独立参照与生产 scalar 已审；固化受测候选并补齐真实 runtime 交接及干净正式证据，最终证据/知识充分性人工关口保留 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
