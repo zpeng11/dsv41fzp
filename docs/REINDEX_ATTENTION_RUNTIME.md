@@ -75,7 +75,7 @@ ReindexAttentionResult reindex_attention_step(
 
 ## 5. layer.20→layer.24 绑定与知识路由
 
-拟新增 `tools/ckpt_reindex_attention_runtime.py` 与测试专用 `df_reindex_attention_runtime_ckpt_exec`。checkpoint 两层名字、形状/dtype、有界读取区间及 wo_a 转换/独立核验完整沿 [REINDEX_ATTENTION §5](REINDEX_ATTENTION.md#5-layer20layer24-真实绑定与知识路由)，不复制清单或新增生产加载器；源层实际调用既有 ratio1_attention_step，消费层调用新 reindex_attention_step。[CPU]
+`tools/ckpt_reindex_attention_runtime.py` 与测试专用 `df_reindex_attention_runtime_ckpt_exec` 提供上述绑定。checkpoint 两层名字、形状/dtype、有界读取区间及 wo_a 转换/独立核验完整沿 [REINDEX_ATTENTION §5](REINDEX_ATTENTION.md#5-layer20layer24-真实绑定与知识路由)，不复制清单或新增生产加载器；源层实际调用既有 ratio1_attention_step，消费层调用新 reindex_attention_step。[CPU]
 
 两条分别记录的可复现人工有限 BF16 输入序列从各自规范空状态连续推进；Full runtime 提交含当前行的双路状态并发布正式池，Reindex runtime 借用精确共享前缀/正式池并提交自己的窗口与结果。工具不追加双路行、不代做任一窗口更新；共享材料在消费结束前稳定。一次新编排参照供普通/trace 与多执行器复用，比较双方逐步完整有效状态、正式结果、交接身份及 §3 最小观测；数值比较规则沿旧 §5。两层输入不解释为连续 hidden 前向或真实模型激活。[CPU]
 

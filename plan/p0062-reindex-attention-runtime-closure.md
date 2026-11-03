@@ -3,7 +3,7 @@ id: P0062
 title: 建立单序列 ratio-1 Reindex 主注意力跨步状态、统一提交与 layer.20→layer.24 真实连续步进闭环
 status: active
 created: 2026-11-03
-updated: 2026-11-03
+updated: 2026-11-04
 knowledge: pending
 docs: [docs/REINDEX_ATTENTION_RUNTIME.md, docs/REINDEX_ATTENTION.md, docs/RATIO1_ATTENTION_RUNTIME.md, docs/REINDEX_INDEXER.md, docs/CANDIDATE_INDEXER.md, docs/MODEL.md, docs/BUILD.md]
 bench: []
@@ -46,6 +46,9 @@ followups: []
 - 非数值有效交付汇总 `production-effective-delivery.json` SHA-256 `2de502ec1e151e527deafb8505c28093c01404c6b8baba3e22d5d9e1bf438780` 归同目录，原始失败不回写；三配置重建仅合同object/exe变化，旧六份合同产物仅留哈希而非字节，已过共享对照/变体/直接回归的执行器与库按原身份继承。审阅及定点复核无剩余生产核心阻塞；最终CLI仅测试调度差异。当前dirty=true、formal_clean=false，无真实权重/干净正式证据或性能论断。
 - 独立非数值审计 `independent-production-audit.json` SHA-256 `f12e67c2f59930985ce360cbd1890c786eca8f082cdef5e8eb02367f528f0db1` 通过，核16窗报告、源码/产物起止身份、有效覆盖/继承及严格sanitizer记录，不复算数值；参考封存3321份scratch文件未改，旧封存docs/plan后置变更不追认为不变。28方法raw含预期协议/fake负控，ASan24条严格记录无诊断，不称全部子进程成功；私密环境均0600，普通summary0644、六临时二进制0755，不泛称所有raw私密。最终严格仓库门禁 E=0/W=0/I=0，534本地引用/280锚点通过；本阶段最终指纹归 `final-evidence-seal.json`，起止快照不是持续监控。
 
+- **固定候选干净生产增量**：`50c7f45` 源码外detached worktree（共享Git对象库，非clone）完成ENV-A三配置12新增原生、六必要直接回归和一次28方法共享上级对照，全部通过，无skip/告警/非预期sanitizer。首窗仅额外版本头检查在Debug构建后失败、零测试；去掉无关运行器假设后新窗继承Debug58产物及注册/flags身份，继续Release/ASan构建与全部尚未执行测试。原报告与27关键工件未回写。证据归 `scratch/p0062-clean-50c7f45/50c7f45-20261103150748-f7bd7c/window-02/`，report SHA-256 `4177395530afd7eae20fc1a300eb9818c8e2bc7e32f03f5465e6f39c8203eb03`；820源码/HEAD/clean与174测试产物起止稳定，环境0600，dirty=false、formal_clean=false，未执行真实权重。独立非数值审计归父级 `independent-clean-production-audit.json` SHA-256 `01e31a25b14ac8d87805f85be973b34f5a6ab0c7296a36eb8e434be86ccefcf5`；报告“未执行Python reference”只限未重跑封存独立参照套件，28方法仍正常求上级ref。
+- **checkpoint合成交付**：新增双runtime工具/执行器、独立consumer窗口期望及28方法有效覆盖，ENV-A三配置checkpoint构建/flags/精确注册通过。三稳定窗共58方法执行：首28中8过，类型误列函数身份导致大部分未过；仅新工具清单修复后补20，10过，其余profile计数器缺键/单exe环境错误；只修测试辅助后末窗补10全过。C++执行器与生产/参照核心三窗不变，原失败保留，已过方法按身份继承，不称最终源码全套单窗通过。原始流/源码/产物起止窗归 `scratch/p0062-checkpoint/development/`，每窗824源码与150原生产物（含三执行器）稳定；有效汇总 `effective-delivery.json` SHA-256 `817b44a4a1fc9c4857b5109f88158761ef307d995ca568fbd32e2a1dd5f4f7fe`，独立非数值审计 `independent-synthetic-audit.json` SHA-256 `72c8ddf580847e3d92205b15317d2951d107d4155797be8ecd4a7e8acf7f69ef` 通过，最终定点静态复核无剩余阻塞。当前dirty=true、formal_clean=false，无真实权重证据；下一步固定新候选完成干净新增checkpoint合成与正式真实六模式，生产增量按199份src/include/ref blob继承。
+
 ### 评审处置
 
 - 2026-11-03：用户同意本项范围并要求起草 P，登记 draft，草案待审。
@@ -55,10 +58,11 @@ followups: []
 - 2026-11-03：用户审议通过参照交付、两窗继承及已披露限制并要求继续实现；进入 C++ scalar、公共消费与新增生产验证，继承封存参照，后续真实/正式及最终人工关口保留。
 - 2026-11-03：生产scalar、三配置新增原生/共享上级对照、三类源码变体及必要直接回归交付待审；原始编译/辅助/探针失败、定向补证及跨窗继承限制保留。
 - 2026-11-03：用户审议同意生产交付并要求继续推进合入及生命周期完结；登记本阶段及已披露限制获审，授权固化受测候选并补齐原约定的checkpoint真实runtime交接及干净正式证据。原验收不缩减，不提前合并/递增VERSION；最终证据与知识充分性保留人工审议关口。
+- 2026-11-04：固定50c7f45的干净生产增量及新增checkpoint三窗有效合成交付，进入新候选干净checkpoint及正式真实阶段；继承已审参照/生产/变体，不提前登记真实或最终验收成立。
 
 ### 提交
 
-- 尚未提交。
+- `50c7f45` — `P0062 attn: 固化已审 Reindex 跨步参照与生产 scalar 候选`；携带新增scalar上级对照Oracle，固定已审实现及阶段审批，干净生产增量明确以此为受测候选。
 
 ## 收尾
 

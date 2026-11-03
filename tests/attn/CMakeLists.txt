@@ -552,6 +552,13 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_reindex_attention_runtime_exec>" --suite ${_driver_suite})
 endforeach()
 
+add_executable(df_reindex_attention_runtime_ckpt_exec reindex_attention_runtime_ckpt_exec.cpp)
+target_include_directories(df_reindex_attention_runtime_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_reindex_attention_runtime_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.reindex_attention_runtime.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_reindex_attention_runtime.py"
+  --exe "$<TARGET_FILE:df_reindex_attention_runtime_ckpt_exec>")
+
 add_executable(df_ratio1_attention_runtime_ckpt_exec ratio1_attention_runtime_ckpt_exec.cpp)
 target_include_directories(df_ratio1_attention_runtime_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_ratio1_attention_runtime_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
