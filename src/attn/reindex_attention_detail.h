@@ -2,6 +2,8 @@
 
 #include "df/attn/reindex_attention.h"
 
+#include "attn_preflight.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -43,5 +45,29 @@ ReindexAttentionResult trace_reindex_attention(
     ReindexAttentionBuffers out, ReindexAttentionTrace trace,
     ReindexAttentionShape shape = kReindexAttentionModelShape,
     unsigned max_precision = 12288);
+
+// Split metadata/storage, content and run seams for callers that stage the
+// formal result in their own workspace. outputs_are_workspace registers the
+// staged prefixes as workspace writes instead of formal outputs.
+void preflight_reindex_attention_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    ReindexAttentionHistory history, CandidatePool pool,
+    ReindexAttentionParams params, ReindexAttentionWorkspace work,
+    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
+    ReindexAttentionShape shape, unsigned max_precision,
+    RangeCollector& ranges, bool outputs_are_workspace);
+
+void validate_reindex_attention_contents(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    ReindexAttentionHistory history, CandidatePool pool,
+    ReindexAttentionParams params, ReindexAttentionShape shape,
+    unsigned max_precision);
+
+ReindexAttentionResult run_reindex_attention(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    ReindexAttentionHistory history, CandidatePool pool,
+    ReindexAttentionParams params, ReindexAttentionWorkspace work,
+    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
+    ReindexAttentionShape shape, unsigned max_precision);
 
 }  // namespace df::attn::detail
