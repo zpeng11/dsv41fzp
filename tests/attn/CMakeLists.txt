@@ -486,6 +486,41 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_reindex_attention_exec>" --suite ${_driver_suite})
 endforeach()
 
+# P0064 ratio-1 Full residual sublayer production and upper-reference parity.
+add_executable(df_ratio1_attention_sublayer_exec ratio1_attention_sublayer_exec.cpp)
+target_include_directories(df_ratio1_attention_sublayer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_attention_sublayer_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_ratio1_attention_sublayer_consumer ratio1_attention_sublayer_consumer.cpp)
+target_link_libraries(df_ratio1_attention_sublayer_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.ratio1_attention_sublayer.scalar.consumer COMMAND df_ratio1_attention_sublayer_consumer)
+
+add_executable(df_ratio1_attention_sublayer_contract ratio1_attention_sublayer_contract.cpp)
+target_include_directories(df_ratio1_attention_sublayer_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_attention_sublayer_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment certification)
+  add_test(NAME attn.ratio1_attention_sublayer.scalar.${_suite}
+    COMMAND df_ratio1_attention_sublayer_contract --suite ${_suite})
+endforeach()
+foreach(_suite IN ITEMS parity contract_parity harness)
+  if(_suite STREQUAL "contract_parity")
+    set(_driver_suite contract)
+  else()
+    set(_driver_suite ${_suite})
+  endif()
+  df_add_python_test(attn.ratio1_attention_sublayer.scalar.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_attention_sublayer_scalar.py"
+    --exe "$<TARGET_FILE:df_ratio1_attention_sublayer_exec>" --suite ${_driver_suite})
+endforeach()
+
+# P0064 layer.20 real-weight checkpoint continuation for the ratio-1 sublayer.
+add_executable(df_ratio1_attention_sublayer_ckpt_exec ratio1_attention_sublayer_ckpt_exec.cpp)
+target_include_directories(df_ratio1_attention_sublayer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_attention_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.ratio1_attention_sublayer.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_attention_sublayer.py"
+  --exe "$<TARGET_FILE:df_ratio1_attention_sublayer_ckpt_exec>")
+
 add_executable(df_ratio1_reuse_attention_runtime_exec ratio1_reuse_attention_runtime_exec.cpp)
 target_include_directories(df_ratio1_reuse_attention_runtime_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_ratio1_reuse_attention_runtime_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
