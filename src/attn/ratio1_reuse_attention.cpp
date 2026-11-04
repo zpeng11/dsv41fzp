@@ -228,15 +228,12 @@ void commit(const Ratio1ReuseAttentionWorkspace& work,
               trace->inverse_bf16.begin());
 }
 
-void run(std::span<const std::uint16_t> input, std::uint32_t position,
-         Ratio1ReuseSelection selection,
-         const Ratio1ReuseAttentionHistory& history,
-         const Ratio1ReuseAttentionParams& params,
-         const Ratio1ReuseAttentionWorkspace& work,
-         std::span<std::uint16_t> hidden_out,
-         std::span<std::uint16_t> current_kv_out,
-         const Ratio1ReuseAttentionTrace* trace, const Counts& size,
-         unsigned max_precision) {
+void run_uncommitted(std::span<const std::uint16_t> input,
+                     std::uint32_t position, Ratio1ReuseSelection selection,
+                     const Ratio1ReuseAttentionHistory& history,
+                     const Ratio1ReuseAttentionParams& params,
+                     const Ratio1ReuseAttentionWorkspace& work,
+                     const Counts& size, unsigned max_precision) {
   const AttentionCoreCounts& core = size.core;
   const AttentionCoreWorkspace workspace = core_workspace(work);
 
@@ -248,8 +245,6 @@ void run(std::span<const std::uint16_t> input, std::uint32_t position,
       {history.main_scales, {}, size.rows}, false, selection.selected,
       position, params.sink, params.output_projection, workspace,
       work.hidden_bf16.first(core.d), max_precision);
-
-  commit(work, hidden_out, current_kv_out, trace, size);
 }
 
 }  // namespace
@@ -293,8 +288,42 @@ void evaluate_ratio1_reuse_attention(
                    current_kv_out, observation, size, ranges);
   contents(input_bf16, selection, history, params, size);
 
-  run(input_bf16, position, selection, history, params, work, hidden_out,
-      current_kv_out, observation, size, max_precision);
+  run_uncommitted(input_bf16, position, selection, history, params, work, size,
+                  max_precision);
+  commit(work, hidden_out, current_kv_out, observation, size);
+}
+
+void preflight_ratio1_reuse_attention_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
+    unsigned max_precision, RangeCollector& ranges) {
+  const Counts size = counts(shape, position, max_precision);
+  metadata(input_bf16, position, selection, history, params, size);
+  register_storage(input_bf16, selection, history, params, work, hidden_out,
+                   current_kv_out, trace, size, ranges);
+}
+
+void validate_ratio1_reuse_attention_contents(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionShape shape,
+    unsigned max_precision) {
+  const Counts size = counts(shape, position, max_precision);
+  contents(input_bf16, selection, history, params, size);
+}
+
+void run_ratio1_reuse_attention_uncommitted(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionWorkspace work,
+    Ratio1ReuseAttentionShape shape, unsigned max_precision) {
+  const Counts size = counts(shape, position, max_precision);
+  run_uncommitted(input_bf16, position, selection, history, params, work, size,
+                  max_precision);
 }
 
 void trace_ratio1_reuse_attention(

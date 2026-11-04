@@ -11,11 +11,14 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
+| [P0063 — ratio-1 Reuse 主注意力跨步运行时闭环](p0063-ratio1-reuse-attention-runtime-closure.md) | active | 生产阶段已获用户审议；三 runtime checkpoint 合成阶段已获用户审议并授权继续合入；准备提交固定候选及干净正式验证，未运行本项真实权重 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/ratio1_reuse_attention_runtime.py` | [RATIO1_REUSE_ATTENTION_RUNTIME §1～§3](../docs/RATIO1_REUSE_ATTENTION_RUNTIME.md)；覆盖见 MODEL §4 | [P0063](p0063-ratio1-reuse-attention-runtime-closure.md) 参照23方法单稳定窗、独立审计及披露限制已获用户审议 |
+| `df::attn::ratio1_reuse_attention_step` | [RATIO1_REUSE_ATTENTION_RUNTIME §4](../docs/RATIO1_REUSE_ATTENTION_RUNTIME.md#4-c-接口与本层提交)；覆盖见 MODEL §4 | P0063 三配置原生/27方法跨窗有效对照、四变体、六直接回归及独立审计已获用户审议；checkpoint 集成在办 |
 | `ref/reindex_attention_runtime.py` | [REINDEX_ATTENTION_RUNTIME §1～§3](../docs/REINDEX_ATTENTION_RUNTIME.md)；覆盖见 MODEL §4 | [P0062](p0062-reindex-attention-runtime-closure.md) 已审独立参照、31方法两窗有效覆盖及历史限制，已最终验收结项 |
 | `df::attn::reindex_attention_step` | [REINDEX_ATTENTION_RUNTIME §4](../docs/REINDEX_ATTENTION_RUNTIME.md#4-c-接口存储与提交)；覆盖见 MODEL §4 | P0062 已审生产与50c7f45干净三配置12新增原生/六直接回归/28方法，209份相关blob一致继承至2208820、生产核心延续至6132b71；已最终验收结项 |
 | `tools/ckpt_reindex_attention_runtime.py` 与 `df_reindex_attention_runtime_ckpt_exec` layer.20→layer.24 runtime交接 | [REINDEX_ATTENTION_RUNTIME §5](../docs/REINDEX_ATTENTION_RUNTIME.md#5-layer20layer24-绑定与知识路由)；覆盖见 MODEL §4 | P0062 受测2208820干净28方法/五步真实六模式500,910项及6132b71干净3方法/严格ASan两模式聚合补证，独立审计通过并解除BLOCK-01；原报告与失败保留，已最终人工验收、本地--no-ff合入并结项，版本0.1.62 |

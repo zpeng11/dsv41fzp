@@ -2,6 +2,8 @@
 
 #include "df/attn/ratio1_reuse_attention.h"
 
+#include "attn_preflight.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -47,5 +49,28 @@ void trace_ratio1_reuse_attention(
     Ratio1ReuseAttentionTrace trace,
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape,
     unsigned max_precision = 12288);
+
+// P0063 callers register all local-state roles before content validation and
+// retain the existing final workspace values until their own no-fail commit.
+void preflight_ratio1_reuse_attention_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionWorkspace work,
+    std::span<std::uint16_t> hidden_out,
+    std::span<std::uint16_t> current_kv_out,
+    const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
+    unsigned max_precision, RangeCollector& ranges);
+
+void validate_ratio1_reuse_attention_contents(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionShape shape,
+    unsigned max_precision);
+
+void run_ratio1_reuse_attention_uncommitted(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionWorkspace work,
+    Ratio1ReuseAttentionShape shape, unsigned max_precision);
 
 }  // namespace df::attn::detail
