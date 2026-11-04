@@ -3,7 +3,7 @@ id: P0064
 title: 建立单序列 ratio-1 Full Attention 残差子层、跨步统一提交与 layer.20 真实权重闭环
 status: active
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-11-05
 knowledge: pending
 docs: [docs/RATIO1_ATTENTION_SUBLAYER.md, docs/MHC.md, docs/SWA_SUBLAYER.md, docs/RATIO1_ATTENTION_RUNTIME.md, docs/RATIO1_KV.md, docs/RATIO1_ATTENTION.md, docs/MODEL.md, docs/BUILD.md]
 bench: []
@@ -24,7 +24,7 @@ followups: []
 - [x] **生产与整体交付**：契约 §4 的完整模型公共入口直接对照已审新参照；验证联合预检、容量/计数/存储、输入/尾部保护、资源及完整 MXCSR。只提取必要私有接缝并补实际受影响直接回归；旧公共语义、数值域与认证预算不变，不复制完整历史或先提交再撤销。
 - [x] **后段失败与重试**：按契约 §2、§4.2 覆盖 attention 成功后 hidden 被 hc_post 拒绝、后段运行失败及适用认证耗尽；全部正式状态/输出/观测不变，外部拒绝时全部调用方存储不变，运行失败仅有效工作区可变，修正后原状态/同输入重试匹配无失败路径。最终残差沿旧合法域，不加末端全有限筛选；注入不冒称自然全链可达。
 - [x] **layer.20 真实闭环**：按契约 §5 同快照绑定，新增 hc/attn_norm 校验；以记录的人工残差/显式 pre 从空状态至少连续五步实际调用新入口，工具不代做状态更新。一次新组合参照比较完整有效状态、全部正式结果及获审接缝，缺材料/绑定/协议/执行器/身份故障非零退出、不 skip；不拼旧报告，不把前步输出当作下步 token 输入，不称真实模型激活或跨层连续前向。
-- [ ] **增量与正式证据**：继承未受影响的已审组件证据，只运行新增与实际受影响直接回归，不复跑旧全量/旧长验证或已封存证明。合成及静态审阅稳定后集中真实组合，一次新参照供获审普通/观测及多执行器复用。ENV-A 源码外独立干净检出完成 Debug/Release/core ASan+UBSan 新增增量及完整形状正式真实对照，无 skip、告警或非预期 sanitizer，formal_clean、dirty=false、运行窗口身份稳定；严格 sanitizer 仅标记子进程，原失败/继承限制如实保留，不作性能论断。
+- [x] **增量与正式证据**：继承未受影响的已审组件证据，只运行新增与实际受影响直接回归，不复跑旧全量/旧长验证或已封存证明。合成及静态审阅稳定后集中真实组合，一次新参照供获审普通/观测及多执行器复用。ENV-A 源码外独立干净检出完成 Debug/Release/core ASan+UBSan 新增增量及完整形状正式真实对照，无 skip、告警或非预期 sanitizer，formal_clean、dirty=false、运行窗口身份稳定；严格 sanitizer 仅标记子进程，原失败/继承限制如实保留，不作性能论断。
 - [ ] **知识与人工收尾**：参照、生产、真实权重及最终证据/知识充分性保留人工关口；实现从结项 main 建本项短命分支，计算/量化提交具有效 Oracle。合入前严格仓库检查与修改页引用通过；最终获准后 --no-ff 合入，VERSION 仅随合并流程递增 patch，同提交同步 P/STATUS、knowledge/followups，测试通过不代替人工验收。
 
 ## 记录
@@ -48,13 +48,15 @@ followups: []
 - **layer.20 集成（已审）**，ENV-A：新增绑定工具/测试执行器与增量门禁到位，三配置仅增编一个新目标，构建/flags/精确注册归 `scratch/p0064-checkpoint/build-n4m8_mu8/`；旧180产物不变，仅新增六产物。合成归同根 `synthetic-tqh90mu4/`、`synthetic-6bbkyzn1/`：首25方法24过、1个 row-shape 负例把 scale 的 shape 字段改为原合法1,1而失败（775.681979秒）；仅改非法1,2并收紧负控自身AssertionError/非有限HC具体诊断后补实际受影响8/8（488.894949秒）。独立AST核49单元中仅三变、其余46与依赖不变，17方法继承首窗，与补窗组成25有效覆盖/33次执行，不称最终源码单窗全套；原失败/raw不覆盖。独立非数值审计 `independent-synthetic-audit.json`（SHA-256 `d7d0b6bd9910578f51a9b94cabbd709dd15bbc71e821a8709aee86b28096c3cf`）核起止身份、raw/权限、严格子进程及生产封存继承无阻塞；覆盖/限制只归 MODEL §4，入口只归 BUILD §7。
 - 完整形状同快照真实组合归同根 `real-lp1iupz4/`，报告 `real-report.json`（SHA-256 `0c22804f9c63a30196c161359c05ddc1588b1805da116c0da0cdc62d59d5d855`）；一次新五步组合参照与一次 wo_a 转换/完整核验供三配置普通/观测共享，七子进程rc0、stderr空，窗口3871.699492秒仅记执行成本，不作性能论断。构建及三执行窗863源码稳定，执行窗186产物、外层脚本与预载起止稳定；仍dirty=true/formal_clean=false，不替代固定候选干净证据或人工验收。静态审阅修复输入交织解码、实际别名身份链、HC拓宽副本只读保护、sanitizer继承隔离与有效负控，归 `static-review-record.json`；此前测试作者五项非数值开发检查未纳入集中有效证据，未重跑已审参照/生产/旧全量。有效交付索引 `checkpoint-effective-delivery.json`（SHA-256 `47a8e55dfb0c3e6694ddc05ffc899ead0b0669019db3b65aa33843dd180ea8bb`）；真实独立非数值审计 `independent-real-audit.json`（SHA-256 `03087513213e30c4e2012014909a0b214c4040820a9a696598f3e8c26b02e764`）核24载荷/实际dtype、原始工件、严格子进程、身份与后置知识无阻塞。四窗完整性索引、修改页引用/锚点与严格仓库检查归同根；用户已审议通过集成证据及披露限制并要求继续合入、完结生命周期，进入固定候选与独立干净正式增量验证。
 
+- **固定候选正式验证**，ENV-A：`82f74b1` 已审实现/集成候选在源码外独立干净检出全新构建 Debug/Release/core ASan+UBSan 三配置六目标，无告警；新增12原生、六 Full runtime 必要直接回归、一次20/20共享上级对照及checkpoint25/25单窗通过，无skip/非预期sanitizer。完整形状新进程 `formal` 五步六模式938,520项通过，formal_clean=true、dirty=false，七子进程rc0且stderr空；一份新组合参照与一次wo_a转换/完整核验共享，窗口3912.201686秒仅记执行成本。六阶段863源码起止稳定、执行期192产物与外层脚本/预载稳定，原始流/私密环境/源码副本归 `scratch/p0064-final/{build,native,direct,scalar,checkpoint,real}/`；正式报告 `real/detail/real-report.json`（SHA-256 `404884c804ac26b59f231a680eaf5fe097a2e471e157449230edb3d26705b38a`），索引 `formal-evidence-index.json`（SHA-256 `8d25f9c3963424cd9d4456efbb43fb778c061f30704a071ed46b91374ae5c0dd`）。候选仅为暂存空白门清理新参照EOF一空行，整文件AST一致，702非知识文件中701字节同、1项EOF例外归 `candidate-inheritance.json`/`oracle-eof-identity.json`；旧ref套件及三TU变体按身份继承，不复跑。独立增量非数值审计 `independent-increment-audit.json`（SHA-256 `9b8554d3c15fc0f35e069e5f0052965ba85e01f076f1f835b9764affb252d110`）核原始工件/严格配置/继承无阻塞，正式真实及知识充分性独立复核 `independent-formal-real-audit.json`（SHA-256 `11eb278ba68b9d2bd57dcaaafc8d12c62d22448f558e55410064871e396e4272`）无证据或知识阻塞；长期知识路由充分，完成合并簿记后范围内剩余义务为空。按用户事先明确授权据此继续合入结项，不称用户已逐项亲审该新正式证据。
+
 ### 评审处置
 
 - 2026-11-04：用户同意残差半层范围并要求起草，登记 draft；随后审议通过草案，按 D0011 转 active 并起草差异契约/D0056。用户再审议同意契约与决策并要求继续实现，D 转 accepted，从结项 main 建立本项分支进入独立参照；用户审议通过参照、两窗27方法有效证据、独立审计及披露限制，要求继续实现，进入生产 scalar；本次再审议通过生产、三配置增量/共享对照/源码变体、独立审计及披露限制，要求继续推进 layer.20 真实权重集成；随后用户审议同意 layer.20 集成、有效证据及披露限制，明确要求继续合入并完结生命周期，授权本轮准备固定候选、执行约定的独立干净正式验证，在无阻塞且知识/剩余义务处置充分后 --no-ff 本地合入并同步结项；不以尚未产生的正式结果冒充已经获审，不授权 push/tag，若发现未解决阻塞则停止合入并报告。
 
 ### 提交
 
-- 准备本项固定候选提交：包含已审参照/生产/集成、差异契约与 D0056、覆盖/入口及阶段授权记录；VERSION 保持不变。提交后从该不可变身份创建源码外干净检出，仅执行约定新增及实际受影响直接回归；完成正式证据登记后由获准的合并流程递增 patch。
+- `82f74b1`：已审实现/集成固定受测候选，包含差异契约/D0056、覆盖/入口及阶段授权；新参照仅EOF空白清理、整文件AST不变。正式证据登记仅修改 MODEL/P/STATUS，702份非知识Git blob与候选一致；VERSION 在合并前保持0.1.63，获准的 --no-ff 合并提交同步递增patch及P/STATUS终态，未push/tag。
 
 ## 收尾
 

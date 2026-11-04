@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0064 — ratio-1 Full Attention 残差子层与跨步统一提交](p0064-ratio1-attention-sublayer-closure.md) | active | 参照/生产/集成及披露限制已审，用户授权继续合入结项；固定候选与独立干净正式增量验证进行中，证据充分且无阻塞后同步收尾 |
+| [P0064 — ratio-1 Full Attention 残差子层与跨步统一提交](p0064-ratio1-attention-sublayer-closure.md) | active | 用户授权合入结项；82f74b1干净12原生/六直接/20共享/25合成及formal_clean五步六模式938,520项通过，正式审计与知识收尾核定中 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
