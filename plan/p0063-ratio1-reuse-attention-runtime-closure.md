@@ -29,29 +29,28 @@ followups: []
 ### 范围与依据
 
 - 前置 [P0062](p0062-reindex-attention-runtime-closure.md) 在 `c9428f8` 合入/结项且无followup；无状态主体/三层绑定沿 [P0060](p0060-ratio1-reuse-attention-closure.md)，Full runtime 沿 [P0061](p0061-ratio1-attention-runtime-closure.md)。本项是新批准方向，不追认前项欠账；分支 `p0063-ratio1-reuse-attention-runtime-closure` 基于该 main。
-- 新规则只归差异契约，理由只归 D0055；覆盖/限制只归 MODEL §4，复现入口只归 BUILD §7。正式状态/输出承担新增观测，复用旧工作区，不铺新trace、数值契约或张量清单。
+- 契约/D0055/MODEL/BUILD分别承载规则、理由、覆盖与入口；正式状态/输出承担观测，复用旧工作区，不铺新trace或张量清单。
 - 范围外：三模式协调/调度、通用消费者抽象、跨层事务/共享所有权、mHC/attn_norm/FFN/MoE、完整层/模型及连续hidden前向；持久化/换出/重放、prefill/batch/多序列、任意ratio/shape、生产加载器/新pack、GPU/多卡及性能优化。无minor里程碑，不把上述方向自动转成后续承诺。
 
 ### 最终证据
 
-- **参照（已审）**，ENV-A：23/23方法单稳定窗、无skip，356.334秒，830源码起止一致；原始命令/流、0600环境及双份源码归 `scratch/p0063-reference/window-xo63dwpy/`（report SHA-256 `ba0b6b32942e04b3cfbc533ba8f83559c742367de153d330b5a53fa9943a536a`）。同根 `registration-d2arf3p9/` 为四配置仅注册核对，`cli-negative-lbch07gt/` 为两拒绝/零case（流0644、无独立环境/源码窗，仅零数值门禁）。八项审计及封存为 `independent-reference-audit.json`、`final-evidence-seal.json`；生产阶段核1812份字节继承、不复跑参照。
-- **生产scalar（已审）**，ENV-A：三配置构建/flags/注册、12类原生、27方法有效共享对照、四TU变体及六旧Reuse直接回归归 `scratch/p0063-production/`。首构建告警、Debug合同测试侧末advance越尾、短选择辅助tail失败及定向修正/续跑均保留，详见 MODEL 与同根 `production-evidence-index.json`（SHA-256 `ca116f9ef20f844f11460f1fb8da5442f47e8a83d56eb8e95cf6554094a4ad5e`）。原177产物字节归 `inherited-original-binaries/`；重建只改exec/contract的12产物，生产库/consumer不变；CLI十二拒绝及跨窗继承不冒称最终源码全套单窗通过。
-- 生产11窗双份839源码/原产物与27方法继承经 `independent-production-audit.json` 核验（SHA-256 `34e0585bf5d57708108b211c945dc00607ff677904f725710952e4e87d69c7b9`），知识/静态评审、仓库门禁及六页541引用/285锚点通过；封存为同根 `final-evidence-seal.json`。以上均dirty=true/formal_clean=false，起止快照非持续监控，后置簿记不重标受测字节。
-- **checkpoint合成增量**，ENV-A：三配置新目标构建/专项flags/精确注册无告警，69.852秒；843源码起止稳定，构建生成153产物。证据根 `scratch/p0063-checkpoint/`，构建归 `development/build-01-{window,detail}`。首 `synthetic-01` 29方法13过，16项被工具必需清单不存在头文件阻断（35failure含subtest、4error）；只删该一行，测试/fixture/执行器及已审生产/参照不变，`synthetic-02`仅补16项结果全过，1637.059秒，测试窗源码/产物/监视对象稳定。
-- 审计发现权限测试错误关闭外层raw记录器，第二窗后八方法缺逐调用持久原始流；通过摘要不能替代完整证据。缺口归 `raw-evidence-gap.json`，仅修该测试的目录恢复/回写验证，`synthetic-03`定向补八缺证方法及修改方法，9/9通过、1353.994秒，源码/153产物/监视对象稳定，其他28方法AST及依赖不变。首13项+第二窗七项+末窗九项形成29方法有效证据，合计54次方法执行，不称全套单窗。最终索引 `checkpoint-final-evidence-index.json`（SHA-256 `582ed61f8d65e869dfa863861c5945dec6ede9cedd74715d67bb9a310d0e59b9`）记录raw补证与原始失败；旧索引仅证当时结果集合，pending首审及静态复核保留。最终独立非数值审计 `independent-checkpoint-final-audit.json` 通过、无阻塞（SHA-256 `65fef21f43e17f4eb5435114b2031b28a818748efc26325c7e250399ddbc3d83`），仅开发增量，不是formal；严格门禁E0W0及六页545链接/288锚点通过。封存归同根 `final-evidence-seal.json`，后置知识另封，不重标tested bytes；正式真实权重与干净候选未运行。
+- **参照（已审）**，ENV-A：23/23方法单稳定窗、无skip，356.334秒，830源码稳定；原始流/0600环境/双份源码归 `scratch/p0063-reference/window-xo63dwpy/`（report与哈希见封存）。同根注册/CLI负控见封存（CLI流0644、无独立环境/源码窗，仅零数值门禁）；审计/封存为 `independent-reference-audit.json`、`final-evidence-seal.json`，1812份字节继承、不复跑。
+- **生产scalar（已审）**，ENV-A：三配置12类原生/27方法有效对照、四TU变体与六直接回归归 `scratch/p0063-production/production-evidence-index.json`（逐窗身份见封存）。首告警、测试侧advance越尾及短选择tail失败/定向补证保留，详见MODEL；原177产物归 `inherited-original-binaries/`，仅exec/contract重建12产物。11窗839源码及继承经 `independent-production-audit.json` 核验（身份见封存），同根 `final-evidence-seal.json` 封存，不称开发最终源码全套单窗。
+- **checkpoint开发（已审）**，ENV-A：根 `scratch/p0063-checkpoint/`，构建归 `development/build-01-{window,detail}`（69.852秒、843源码稳定、153产物）。清单不存在头文件令首29方法13过/16未过；只删该项后补16过，再发现权限测试关闭raw记录器导致后八方法缺原始流，按 `raw-evidence-gap.json` 只修恢复逻辑并补八项及修改方法9/9。三窗54次执行形成13+7+9=29有效，原始失败/取证缺口不回写；索引 `checkpoint-final-evidence-index.json`（SHA-256 `582ed61f8d65e869dfa863861c5945dec6ede9cedd74715d67bb9a310d0e59b9`），终审 `independent-checkpoint-final-audit.json`（通过且无阻塞）及 `final-evidence-seal.json`。以上开发均dirty=true/formal_clean=false；起止快照非持续监控，后置知识不重标tested bytes。
+- **固定393b504干净证据**，ENV-A：同根 `formal/` 的 `candidate.json` 定位源码外detached worktree（共享Git对象库，非独立clone），36相关源继承封存、0差异。`build-checkpoint-01`、`synthetic-clean-01` 三配置构建/注册/flags及单窗29/29通过；增量 `build-clean-01` 无告警，只新增30测试产物，旧153未变；`native-clean-01` 三配置18结果、`parity-clean-01` 一次27/27共享对照全部通过，无skip，不复跑已审独立参照或四变体。
+- `real-clean-01` 新进程完整形状五步三普通入口通过，9500.922秒；三份wo_a各一次转换/完整核验，一份新编排参照供三执行器共享，计338,865项比较，六子进程rc0且stderr空。formal_clean=true、dirty=false、843源码/183产物/预载与脚本稳定；strictASAN只标记子进程。原始流/私密环境/副本归各 `*-window/detail/artifacts`；临时converted字节删除仅留核验/hash，覆盖/限制归MODEL。索引 `formal/formal-evidence-index.json`（SHA-256 `b7a49f921ed5f7b3f09c6873172e2bc475f9082e7d2086cc204c10b4657c95aa`），正式审计更正版 `formal/independent-formal-audit-corrected.json` 通过且无阻塞（SHA-256 `dc07aa6f249ae5550caf24d50cd1d4385568f4b06d513f9ef32120fa490a1c5a`）；原审计输入hash抄录漏字保留，仅按实际raw/report更正并记录来源，不重算数值。知识复核见 `formal/knowledge-review-record.json`，无阻塞；正式封存为 `formal/final-formal-evidence-seal.json`。证据不替代最终人工审议。
 
 ### 评审处置
 
-- 2026-11-04：用户同意范围与 D0011 文档减负原则，随后审议通过规划/差异契约/D0055并要求实现；P转active、D转accepted，从结项main建分支。后续阶段保留人工关口。
-- 2026-11-04：参照测试构造mock/位置负控问题运行前修正，23方法单窗及独立审计后获用户审议，进入C++scalar。生产静态误拒绝/测试辅助修正及增量证据、独立审计与知识评审获用户审议，进入三runtime checkpoint合成集成。
-- 2026-11-04：checkpoint静态复核后实际发现清单错误及raw记录器恢复缺陷，最小修复、身份继承与定向补证后，独立非数值审计和知识核对通过，集成合成阶段送审。不把辅助失败解释为生产数学失败，不以摘要掩盖取证缺口；用户随后审议通过并要求继续合入，授权本地固定候选提交及必要正式验证，条件满足后本地no-ff合入；不授权push/tag。真实证据与最终人工关口仍按本P执行。
+- 2026-11-04：用户同意范围/D0011并审议通过规划/契约/D0055；P转active、D转accepted，从结项main建分支。参照构造mock/位置负控运行前修正，23方法及独立审计获审后进入scalar；生产静态/测试辅助修正、增量证据及知识审计获审，进入checkpoint。
+- 2026-11-04：checkpoint清单错误及raw恢复缺陷经最小修复/定向补证与独立审计后获用户审议；用户要求继续合入，授权固定候选提交和必要正式验证，满足条件后本地no-ff合入，不push/tag。393b504正式证据到位，但尚待真实/知识充分性最终人工关口，不把辅助错误当生产数学失败或摘要当完整证据。
 
 ### 提交
 
-- 合入推进已获授权；准备固定候选，未合入/push/tag，VERSION未改。
+- `393b504`：固定已审参照/生产与三runtime集成候选，Oracle指向生产共享对照；后置证据登记另提交。未合入/push/tag，VERSION仍0.1.62。
 
 ## 收尾
 
-- 验收或停止依据：待阶段交付及人工审议。
-- 知识处置：pending；差异契约、参照/生产及合成集成覆盖与复现入口已登记，正式真实证据尚未取得，知识充分性待最终审议。
-- 剩余义务：待实现与验收后判定，当前 followups=[] 不表示已完成。
+- 验收或停止依据：干净新增增量与正式五步真实证据到位，待最终独立审计及人工审议，不先行结项。
+- 知识处置：pending；差异契约、BUILD入口及MODEL覆盖/限制已登记，正式证据和知识充分性待最终审议。
+- 剩余义务：最终人工关口与获准后的本地合入/版本簿记未完成；followups=[] 不表示已结项。
