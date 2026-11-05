@@ -10,12 +10,14 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0065 — ratio-1 Full 完整 Block 与 layer.20 真实权重闭环](p0065-ratio1-block-closure.md) | active | 开发 layer.20 联合真实五步六模式已核（dirty/worktree，1,015,380 项、无失败）；候选提交与源码外干净正式三配置增量、独立审计待完成；后续人工关口保留 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
 
 | 入口 | 契约 | 证据 |
 | --- | --- | --- |
+| `ref/ratio1_block.py` | [RATIO1_BLOCK §1～§3](../docs/RATIO1_BLOCK.md)；覆盖见 MODEL §4 | [P0065](p0065-ratio1-block-closure.md) 独立组合参照、22方法单窗证据、独立审计与披露限制已获用户审议，进入生产 scalar |
 | `ref/ratio1_attention_sublayer.py` | [RATIO1_ATTENTION_SUBLAYER §1～§3](../docs/RATIO1_ATTENTION_SUBLAYER.md)；覆盖见 MODEL §4 | [P0064](p0064-ratio1-attention-sublayer-closure.md) 已审27方法有效独立参照及披露限制，候选仅EOF空白清理、整文件AST一致；按用户授权完成正式验证与知识核定，已结项 |
 | `df::attn::ratio1_attention_sublayer_step` | [RATIO1_ATTENTION_SUBLAYER §4](../docs/RATIO1_ATTENTION_SUBLAYER.md#4-c-接口与整体交付)；覆盖见 MODEL §4 | P0064 已审生产及82f74b1干净三配置12新增原生/六必要直接回归、一次20方法共享对照；702非知识blob一致继承至e563264，已结项 |
 | `tools/ckpt_ratio1_attention_sublayer.py` 与 `df_ratio1_attention_sublayer_ckpt_exec` layer.20 残差子层 | [RATIO1_ATTENTION_SUBLAYER §5](../docs/RATIO1_ATTENTION_SUBLAYER.md#5-layer20-绑定与知识路由)；覆盖见 MODEL §4 | [P0064](p0064-ratio1-attention-sublayer-closure.md) 受测82f74b1干净25方法单窗与formal_clean五步三配置六模式938,520项；独立正式证据/知识复核无阻塞，按用户授权本地--no-ff合入并结项，knowledge updated、无followups，版本0.1.64 |
