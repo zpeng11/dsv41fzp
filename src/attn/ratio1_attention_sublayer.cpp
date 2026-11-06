@@ -112,6 +112,47 @@ void validate_contents(std::span<const std::uint16_t> residual,
       params.norm_weight, "ratio1 sublayer requires finite norm weight BF16");
 }
 
+// Shared numerical core through hc_post. The caller has already completed the
+// union preflight; state stays unmodified here.
+std::array<std::uint32_t, df::core::kMhcCopies> run_uncommitted_core(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const Ratio1AttentionRuntimeState& state,
+    Ratio1AttentionSublayerParams params,
+    Ratio1AttentionSublayerWorkspace work,
+    std::span<std::uint16_t> attention_residual, detail::Ratio1AttentionShape shape,
+    unsigned max_precision) {
+  const std::size_t length = product(df::core::kMhcCopies, shape.d);
+  const auto normalized = work.normalized_bf16.first(shape.d);
+  const auto collapsed = work.collapsed_bf16.first(shape.d);
+  const df::core::HcMixes mixes = df::core::hc_mixes(residual, params.hc);
+  df::core::hc_pre(residual, incoming_pre,
+                   df::core::HcPreWorkspace{
+                       work.pre.collapsed_bits.first(shape.d)},
+                   collapsed);
+  df::core::rms_norm(
+      collapsed, params.norm_weight,
+      df::core::RmsNormWorkspace{
+          work.norm.normalized_bits.first(shape.d),
+          work.norm.weighted_bits.first(shape.d)},
+      normalized);
+  detail::require_finite_bf16(
+      normalized, "ratio1 sublayer requires finite normalized BF16");
+  run_ratio1_runtime_uncommitted(normalized, position, state, params.attention,
+                                 work.attention, shape, max_precision);
+  const auto hidden = work.attention.staged.hidden_bf16.first(shape.d);
+  detail::require_finite_bf16(
+      hidden, "ratio1 sublayer requires finite attention hidden BF16");
+  df::core::hc_post(
+      hidden, residual, mixes.post_bits, mixes.comb_bits,
+      df::core::HcPostWorkspace{
+          work.post.expanded_bits.first(length),
+          work.post.mixed_bits.first(length),
+          work.post.merged_bits.first(length)},
+      attention_residual.first(length));
+  return mixes.pre_bits;
+}
+
 }  // namespace
 
 namespace detail {
@@ -139,7 +180,6 @@ Ratio1AttentionSublayerResult evaluate_ratio1_attention_sublayer_step(
 
   const std::size_t length = product(df::core::kMhcCopies, shape.d);
   const auto normalized = work_snapshot.normalized_bf16.first(shape.d);
-  const auto collapsed = work_snapshot.collapsed_bf16.first(shape.d);
   const Ratio1AttentionRuntimePublished published{
       out_snapshot.current_kv_bf16, out_snapshot.selected,
       out_snapshot.candidate_blocks};
@@ -197,45 +237,61 @@ Ratio1AttentionSublayerResult evaluate_ratio1_attention_sublayer_step(
   validate_ratio1_runtime_prefix_contents(position, state,
                                           params_snapshot.attention, shape);
 
-  const df::core::HcMixes mixes = df::core::hc_mixes(residual, params_snapshot.hc);
-  df::core::hc_pre(residual, incoming_pre,
-                   df::core::HcPreWorkspace{
-                       work_snapshot.pre.collapsed_bits.first(shape.d)},
-                   collapsed);
-  df::core::rms_norm(
-      collapsed, params_snapshot.norm_weight,
-      df::core::RmsNormWorkspace{
-          work_snapshot.norm.normalized_bits.first(shape.d),
-          work_snapshot.norm.weighted_bits.first(shape.d)},
-      normalized);
-  detail::require_finite_bf16(
-      normalized, "ratio1 sublayer requires finite normalized BF16");
-  run_ratio1_runtime_uncommitted(normalized, position, state,
-                                 params_snapshot.attention,
-                                 work_snapshot.attention, shape, max_precision);
-  const auto hidden = work_snapshot.attention.staged.hidden_bf16.first(shape.d);
-  detail::require_finite_bf16(
-      hidden, "ratio1 sublayer requires finite attention hidden BF16");
-  df::core::hc_post(
-      hidden, residual, mixes.post_bits, mixes.comb_bits,
-      df::core::HcPostWorkspace{
-          work_snapshot.post.expanded_bits.first(length),
-          work_snapshot.post.mixed_bits.first(length),
-          work_snapshot.post.merged_bits.first(length)},
-      out_snapshot.residual_bf16.first(length));
+  const std::array<std::uint32_t, df::core::kMhcCopies> next_pre =
+      run_uncommitted_core(residual, incoming_pre, position, state,
+                           params_snapshot, work_snapshot,
+                           out_snapshot.residual_bf16.first(length), shape,
+                           max_precision);
 
   commit_ratio1_runtime_state(state, work_snapshot.attention, shape, position);
   const CandidateIndexerOutput selection = publish_ratio1_runtime_selection(
       work_snapshot.attention, published, shape, position);
   if (observation != nullptr) {
-    std::copy_n(collapsed.begin(), shape.d, observation->collapsed_bf16.begin());
-    std::copy_n(normalized.begin(), shape.d,
+    std::copy_n(work_snapshot.collapsed_bf16.begin(), shape.d,
+                observation->collapsed_bf16.begin());
+    std::copy_n(work_snapshot.normalized_bf16.begin(), shape.d,
                 observation->normalized_bf16.begin());
-    std::copy_n(hidden.begin(), shape.d,
+    std::copy_n(work_snapshot.attention.staged.hidden_bf16.begin(), shape.d,
                 observation->attention_hidden_bf16.begin());
   }
-  return {mixes.pre_bits, out_snapshot.current_kv_bf16.first(shape.head_dim),
+  return {next_pre, out_snapshot.current_kv_bf16.first(shape.head_dim),
           selection};
+}
+
+Ratio1AttentionSublayerCounts validate_ratio1_attention_sublayer_metadata(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre,
+    const Ratio1AttentionSublayerParams& params,
+    const Ratio1AttentionSublayerWorkspace& work,
+    const Ratio1AttentionSublayerBuffers& out,
+    const Ratio1AttentionSublayerTrace* trace, Ratio1AttentionShape shape) {
+  validate_metadata(residual, incoming_pre, params, shape);
+  require_capacity(work, out, trace, shape);
+  return {shape.d, product(df::core::kMhcCopies, shape.d)};
+}
+
+void validate_ratio1_attention_sublayer_contents(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre,
+    const Ratio1AttentionSublayerParams& params) {
+  validate_contents(residual, incoming_pre, params);
+}
+
+void evaluate_ratio1_attention_sublayer_uncommitted(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const Ratio1AttentionRuntimeState& state,
+    Ratio1AttentionSublayerParams params,
+    Ratio1AttentionSublayerWorkspace work,
+    std::span<std::uint16_t> attention_residual,
+    std::span<std::uint32_t> next_pre, Ratio1AttentionShape shape,
+    unsigned max_precision) {
+  require_capacity(attention_residual, product(df::core::kMhcCopies, shape.d));
+  require_capacity(next_pre, df::core::kMhcCopies);
+  const std::array<std::uint32_t, df::core::kMhcCopies> pre =
+      run_uncommitted_core(residual, incoming_pre, position, state, params, work,
+                           attention_residual, shape, max_precision);
+  std::copy_n(pre.begin(), df::core::kMhcCopies, next_pre.begin());
 }
 
 Ratio1AttentionSublayerResult trace_ratio1_attention_sublayer_step(
