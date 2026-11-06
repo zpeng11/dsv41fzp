@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0065 — ratio-1 Full 完整 Block 与 layer.20 真实权重闭环](p0065-ratio1-block-closure.md) | active | 开发 layer.20 联合真实五步六模式已核（dirty/worktree，1,015,380 项、无失败）；候选提交与源码外干净正式三配置增量、独立审计待完成；后续人工关口保留 |
+| [P0065 — ratio-1 Full 完整 Block 与 layer.20 真实权重闭环](p0065-ratio1-block-closure.md) | active | f2aa303干净三配置12原生/六直接/17共享/16合成通过；按用户明确不重复长验证的授权，继承已审开发五步真实六模式，保留formal_clean真实未成立边界，完成独立收尾核证后本地合入结项 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 
 ## 已验收入口
