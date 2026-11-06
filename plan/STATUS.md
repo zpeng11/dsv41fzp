@@ -10,6 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0066 — ratio-1 Reuse Attention 残差子层与代表层真实权重闭环](p0066-ratio1-reuse-attention-sublayer-closure.md) | active | 参照、生产补强及原合成已审；两次900秒到限失败保留。按批准范围完成Full显式证据继承、新增三方法有效正负控及四受影响回归，定向审阅无剩余阻塞；新路径真实单Release一步trace在799.042秒完成43371项位一致，Full Python零调用，C++实际Full→Reuse，本层独立新求值。dirty=true/formal_clean=false，非五步验收；本轮结果已审。用户已核定源码外干净固定候选三配置增量及一次五步Release普通/trace，单份Reuse参照、整组60分钟上限；已明确授权候选提交，正在固定和验证。不自动重试/扩矩阵、不合入/推送/改VERSION、不作逐commit长跑，knowledge pending |
 | [P0065 — ratio-1 Full 完整 Block 与 layer.20 真实权重闭环](p0065-ratio1-block-closure.md) | completed | 按用户明确不重复长验证的授权，以f2aa303干净新增增量与已审开发真实身份继承组合验收；独立证据/知识核定无阻塞，本地--no-ff合入并结项，knowledge updated、followups=[]、版本0.1.65；formal_clean真实未成立边界保留 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
 

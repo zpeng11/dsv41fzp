@@ -150,7 +150,9 @@ void register_storage(std::span<const std::uint16_t> input,
                       std::span<std::uint16_t> hidden_out,
                       std::span<std::uint16_t> current_kv_out,
                       const Ratio1ReuseAttentionTrace* trace,
-                      const Counts& size, RangeCollector& ranges) {
+                      const Counts& size, RangeCollector& ranges,
+                      bool input_is_generated = false,
+                      bool outputs_are_workspace = false) {
   constexpr const char* kWorkspace =
       "ratio1 reuse attention workspace capacity is too small";
   ranges.add_read(history.swa_bf16, kWorkspace);
@@ -158,9 +160,13 @@ void register_storage(std::span<const std::uint16_t> input,
   ranges.add_read(history.main_scales, kWorkspace);
   ranges.add_read(selection.selected, kWorkspace);
   detail::register_attention_core_storage(
-      size.core, input, params.projection, params.output_projection,
-      params.sink, core_workspace(work), hidden_out, current_kv_out, ranges,
-      false, kWorkspace);
+      size.core, input_is_generated ? std::span<const std::uint16_t>{} : input,
+      params.projection, params.output_projection, params.sink,
+      core_workspace(work), hidden_out, current_kv_out, ranges,
+      outputs_are_workspace, kWorkspace);
+  if (input_is_generated) {
+    ranges.add_write(input, size.core.d, kWorkspace);
+  }
 
   if (trace != nullptr) {
     register_trace(trace, size, ranges);
@@ -170,7 +176,8 @@ void register_storage(std::span<const std::uint16_t> input,
 void contents(std::span<const std::uint16_t> input,
               Ratio1ReuseSelection selection,
               const Ratio1ReuseAttentionHistory& history,
-              const Ratio1ReuseAttentionParams& params, const Counts& size) {
+              const Ratio1ReuseAttentionParams& params, const Counts& size,
+              bool input_is_generated = false) {
   std::int32_t previous = -1;
   for (const std::int32_t slot : selection.selected) {
     if (slot < 0 ||
@@ -184,8 +191,10 @@ void contents(std::span<const std::uint16_t> input,
     }
     previous = slot;
   }
-  detail::require_finite_bf16(
-      input, "ratio1 reuse attention requires finite input BF16");
+  if (!input_is_generated) {
+    detail::require_finite_bf16(
+        input, "ratio1 reuse attention requires finite input BF16");
+  }
   detail::require_finite_bf16(
       history.swa_bf16,
       "ratio1 reuse attention requires finite local history");
@@ -300,20 +309,22 @@ void preflight_ratio1_reuse_attention_metadata(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges) {
+    unsigned max_precision, RangeCollector& ranges,
+    bool input_is_generated, bool outputs_are_workspace) {
   const Counts size = counts(shape, position, max_precision);
   metadata(input_bf16, position, selection, history, params, size);
   register_storage(input_bf16, selection, history, params, work, hidden_out,
-                   current_kv_out, trace, size, ranges);
+                   current_kv_out, trace, size, ranges, input_is_generated,
+                   outputs_are_workspace);
 }
 
 void validate_ratio1_reuse_attention_contents(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
     Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, bool input_is_generated) {
   const Counts size = counts(shape, position, max_precision);
-  contents(input_bf16, selection, history, params, size);
+  contents(input_bf16, selection, history, params, size, input_is_generated);
 }
 
 void run_ratio1_reuse_attention_uncommitted(

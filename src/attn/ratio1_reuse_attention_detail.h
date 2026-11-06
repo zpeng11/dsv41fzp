@@ -59,13 +59,14 @@ void preflight_ratio1_reuse_attention_metadata(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges);
+    unsigned max_precision, RangeCollector& ranges,
+    bool input_is_generated = false, bool outputs_are_workspace = false);
 
 void validate_ratio1_reuse_attention_contents(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
     Ratio1ReuseAttentionParams params, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision);
+    unsigned max_precision, bool input_is_generated = false);
 
 void run_ratio1_reuse_attention_uncommitted(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
