@@ -547,6 +547,42 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_ratio1_reuse_attention_runtime_exec>" --suite ${_driver_suite})
 endforeach()
 
+# P0066 Reuse residual sublayer production and shared upper-reference parity.
+add_executable(df_ratio1_reuse_attention_sublayer_exec ratio1_reuse_attention_sublayer_exec.cpp)
+target_include_directories(df_ratio1_reuse_attention_sublayer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_reuse_attention_sublayer_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+
+add_executable(df_ratio1_reuse_attention_sublayer_consumer ratio1_reuse_attention_sublayer_consumer.cpp)
+target_link_libraries(df_ratio1_reuse_attention_sublayer_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
+add_test(NAME attn.ratio1_reuse_attention_sublayer.scalar.consumer COMMAND df_ratio1_reuse_attention_sublayer_consumer)
+
+add_executable(df_ratio1_reuse_attention_sublayer_contract ratio1_reuse_attention_sublayer_contract.cpp)
+target_include_directories(df_ratio1_reuse_attention_sublayer_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_reuse_attention_sublayer_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS contract environment certification resources)
+  add_test(NAME attn.ratio1_reuse_attention_sublayer.scalar.${_suite}
+    COMMAND df_ratio1_reuse_attention_sublayer_contract --suite ${_suite})
+endforeach()
+add_executable(df_ratio1_reuse_attention_sublayer_boundaries ratio1_reuse_attention_sublayer_boundaries.cpp)
+target_include_directories(df_ratio1_reuse_attention_sublayer_boundaries PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_reuse_attention_sublayer_boundaries PRIVATE df_attn df_cxx_baseline df_sanitize)
+foreach(_suite IN ITEMS storage environment)
+  add_test(NAME attn.ratio1_reuse_attention_sublayer.boundary.${_suite}
+    COMMAND df_ratio1_reuse_attention_sublayer_boundaries --suite ${_suite})
+endforeach()
+df_add_python_test(attn.ratio1_reuse_attention_sublayer.scalar.parity
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_reuse_attention_sublayer_scalar.py"
+  --exe "$<TARGET_FILE:df_ratio1_reuse_attention_sublayer_exec>" --suite parity)
+add_test(NAME attn.ratio1_reuse_attention_sublayer.boundary.hc_post
+  COMMAND df_ratio1_reuse_attention_sublayer_boundaries --suite hc-post)
+
+add_executable(df_ratio1_reuse_attention_sublayer_ckpt_exec ratio1_reuse_attention_sublayer_ckpt_exec.cpp)
+target_include_directories(df_ratio1_reuse_attention_sublayer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
+target_link_libraries(df_ratio1_reuse_attention_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
+df_add_python_test(attn.ratio1_reuse_attention_sublayer.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_reuse_attention_sublayer.py"
+  --exe "$<TARGET_FILE:df_ratio1_reuse_attention_sublayer_ckpt_exec>")
+
 add_executable(df_ratio1_reuse_attention_ckpt_exec ratio1_reuse_attention_ckpt_exec.cpp)
 target_include_directories(df_ratio1_reuse_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_ratio1_reuse_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)

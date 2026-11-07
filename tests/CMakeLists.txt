@@ -66,6 +66,7 @@ df_add_python_test(attn.reindex_attention "${PROJECT_SOURCE_DIR}/tests/attn/test
 df_add_python_test(attn.reindex_attention_runtime "${PROJECT_SOURCE_DIR}/tests/attn/test_reindex_attention_runtime.py")
 df_add_python_test(attn.ratio1_reuse_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_reuse_attention.py")
 df_add_python_test(attn.ratio1_reuse_attention_runtime "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_reuse_attention_runtime.py")
+df_add_python_test(attn.ratio1_reuse_attention_sublayer "${PROJECT_SOURCE_DIR}/tests/attn/test_ratio1_reuse_attention_sublayer.py")
 df_add_python_test(attn.compressed_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_compressed_attention.py")
 df_add_python_test(attn.compressed_attention_runtime "${PROJECT_SOURCE_DIR}/tests/attn/test_compressed_attention_runtime.py")
 df_add_python_test(attn.reuse_compressed_attention "${PROJECT_SOURCE_DIR}/tests/attn/test_reuse_compressed_attention.py")

@@ -67,13 +67,9 @@ void commit(Ratio1ReuseAttentionRuntimeState& state,
             std::span<std::uint16_t> current_kv_out,
             const detail::AttentionCoreCounts& size,
             std::size_t next_local, std::uint32_t position) noexcept {
-  if (size.local_rows == kRatio1ReuseAttentionWindow - 1) {
-    std::memmove(state.swa_bf16.data(),
-                 state.swa_bf16.data() + size.head_dim,
-                 (size.local_rows - 1) * size.head_dim * sizeof(std::uint16_t));
-  }
-  std::copy_n(work.current_kv_bf16.begin(), size.head_dim,
-              state.swa_bf16.begin() + (next_local - 1) * size.head_dim);
+  (void)next_local;
+  detail::commit_ratio1_reuse_runtime_state(
+      state, work, {size.d, 0, 0, size.head_dim, 0, 0}, position);
   std::copy_n(work.hidden_bf16.begin(), size.d, hidden_out.begin());
   std::copy_n(work.current_kv_bf16.begin(), size.head_dim,
               current_kv_out.begin());
@@ -83,6 +79,23 @@ void commit(Ratio1ReuseAttentionRuntimeState& state,
 }  // namespace
 
 namespace detail {
+
+void commit_ratio1_reuse_runtime_state(
+    Ratio1ReuseAttentionRuntimeState& state,
+    const Ratio1ReuseAttentionWorkspace& work,
+    Ratio1ReuseAttentionShape shape, std::uint32_t position) noexcept {
+  const std::size_t local = std::min<std::size_t>(position,
+      kRatio1ReuseAttentionWindow - 1);
+  const std::size_t next = std::min<std::size_t>(position + 1u,
+      kRatio1ReuseAttentionWindow - 1);
+  if (local == kRatio1ReuseAttentionWindow - 1) {
+    std::memmove(state.swa_bf16.data(), state.swa_bf16.data() + shape.head_dim,
+                 (local - 1) * shape.head_dim * sizeof(std::uint16_t));
+  }
+  std::copy_n(work.current_kv_bf16.begin(), shape.head_dim,
+              state.swa_bf16.begin() + (next - 1) * shape.head_dim);
+  state.next_position = position + 1u;
+}
 
 void evaluate_ratio1_reuse_attention_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
