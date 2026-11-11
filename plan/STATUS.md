@@ -10,7 +10,7 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0067 — ratio-1 Reuse 完整 Block 与 layer.21 真实权重闭环](p0067-ratio1-reuse-block-closure.md) | active | 契约/D0059 与 Python 参照已审；C++ 公共入口、小尺寸组合合同、完整模型零权重 consumer/MXCSR 与 FFN 后段失败重试通过；完整模型数值对照与 layer.21 真实绑定：worktree 一步 19 项 0 失败（tools 入口可复现），formal_clean 干净候选待授权；真实门禁默认 1 步、上限 2 步 |
+| [P0067 — ratio-1 Reuse 完整 Block 与 layer.21 真实权重闭环](p0067-ratio1-reuse-block-closure.md) | active | 契约/D0059 与 Python 参照已审；候选 `1e19819` 已提交且 check_repo E=0；源码外干净候选 formal 1 步通过（formal_clean=true/dirty=false，28,016 项 + trace=1 两接缝 20,484 项 0 失败），Debug 与 ASan+UBSan 增量全过；C++ 边界/错误检出补证进行中；MODEL §4/BUILD §7 登记与 `--no-ff` 合入待批准 |
 | [P0066 — ratio-1 Reuse Attention 残差子层与代表层真实权重闭环](p0066-ratio1-reuse-attention-sublayer-closure.md) | completed | 已最终人工验收；aa9837e独立干净三配置增量、36原生直接回归/11组scalar/25方法跨窗有效合成及唯一五步Release普通/trace384550项位一致，formal_clean=true/dirty=false；Full源证据按身份继承，本层新求值，原失败/补验与限制保留。1ec5eaf/efadc9d仅知识/证据登记，独立非数值核查无阻塞；本地--no-ff合入并结项，knowledge updated、followups=[]、版本0.1.66，不重复长验证、未推送/tag |
 | [P0065 — ratio-1 Full 完整 Block 与 layer.20 真实权重闭环](p0065-ratio1-block-closure.md) | completed | 按用户明确不重复长验证的授权，以f2aa303干净新增增量与已审开发真实身份继承组合验收；独立证据/知识核定无阻塞，本地--no-ff合入并结项，knowledge updated、followups=[]、版本0.1.65；formal_clean真实未成立边界保留 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境，暂未启动 |
