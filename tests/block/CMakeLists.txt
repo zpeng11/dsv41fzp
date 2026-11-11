@@ -157,3 +157,48 @@ target_link_libraries(df_ratio1_block_ckpt_exec PRIVATE
 df_add_python_test(block.ratio1_block.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_block.py"
   --exe "$<TARGET_FILE:df_ratio1_block_ckpt_exec>")
+
+# P0067 ratio-1 Reuse Block reference composition.
+df_add_python_test(block.ratio1_reuse_block
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_reuse_block.py")
+
+# P0067 ratio-1 Reuse Block public-entry composition contract.
+add_executable(df_ratio1_reuse_block_contract ratio1_reuse_block_contract.cpp)
+target_include_directories(df_ratio1_reuse_block_contract PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core"
+  "${PROJECT_SOURCE_DIR}/tests/attn"
+  "${PROJECT_SOURCE_DIR}/tests/core")
+target_link_libraries(df_ratio1_reuse_block_contract PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+add_test(NAME block.ratio1_reuse_block.contract
+  COMMAND df_ratio1_reuse_block_contract)
+
+# P0067 ratio-1 Reuse Block full-model public consumer.
+add_executable(df_ratio1_reuse_block_consumer ratio1_reuse_block_consumer.cpp)
+target_include_directories(df_ratio1_reuse_block_consumer PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core"
+  "${PROJECT_SOURCE_DIR}/tests/attn"
+  "${PROJECT_SOURCE_DIR}/tests/core")
+target_link_libraries(df_ratio1_reuse_block_consumer PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+add_test(NAME block.ratio1_reuse_block.consumer
+  COMMAND df_ratio1_reuse_block_consumer)
+
+# P0067 test-only layer.21 Reuse Block checkpoint executor.
+add_executable(df_ratio1_reuse_block_ckpt_exec ratio1_reuse_block_ckpt_exec.cpp)
+target_include_directories(df_ratio1_reuse_block_ckpt_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core"
+  "${PROJECT_SOURCE_DIR}/tests/attn"
+  "${PROJECT_SOURCE_DIR}/tests/core"
+  "${PROJECT_SOURCE_DIR}/tests/block")
+target_link_libraries(df_ratio1_reuse_block_ckpt_exec PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+df_add_python_test(block.ratio1_reuse_block.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_reuse_block.py"
+  --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")

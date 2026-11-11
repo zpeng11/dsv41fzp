@@ -10,9 +10,10 @@
 #include <span>
 #include <stdexcept>
 
-// P0066 joint external preflight and one Reuse residual evaluation. The existing
-// attention workspace retains its results until hc_post has written the final
-// residual; the remaining state and observation publications cannot fail.
+// P0066 joint external preflight and one Reuse residual evaluation. P0067
+// exposes the preflight, uncommitted evaluation and no-fail commit as private
+// seams so a complete Block can delay the state advance and current-KV copy
+// until FFN has written the final residual.
 namespace df::attn {
 namespace {
 
@@ -31,13 +32,13 @@ void capacity(std::span<T> values, std::size_t used) {
   if (values.size() < used) throw std::invalid_argument(kCapacity);
 }
 
-void metadata(std::span<const std::uint16_t> residual,
-              std::span<const std::uint32_t> incoming,
-              const Ratio1ReuseAttentionSublayerParams& params,
-              const Ratio1ReuseAttentionSublayerWorkspace& work,
-              const Ratio1ReuseAttentionSublayerBuffers& out,
-              const detail::Ratio1ReuseAttentionSublayerTrace* trace,
-              detail::Ratio1ReuseAttentionShape shape) {
+void check_metadata(std::span<const std::uint16_t> residual,
+                    std::span<const std::uint32_t> incoming,
+                    const Ratio1ReuseAttentionSublayerParams& params,
+                    const Ratio1ReuseAttentionSublayerWorkspace& work,
+                    const Ratio1ReuseAttentionSublayerBuffers& out,
+                    const detail::Ratio1ReuseAttentionSublayerTrace* trace,
+                    detail::Ratio1ReuseAttentionShape shape) {
   if (shape.d == 0 || shape.d > (std::size_t{1} << 24) / df::core::kMhcCopies ||
       params.hc.dim != shape.d) throw std::invalid_argument(kShape);
   const std::size_t length = product(df::core::kMhcCopies, shape.d);
@@ -64,9 +65,9 @@ void metadata(std::span<const std::uint16_t> residual,
   }
 }
 
-void contents(std::span<const std::uint16_t> residual,
-              std::span<const std::uint32_t> incoming,
-              const Ratio1ReuseAttentionSublayerParams& params) {
+void check_contents(std::span<const std::uint16_t> residual,
+                    std::span<const std::uint32_t> incoming,
+                    const Ratio1ReuseAttentionSublayerParams& params) {
   detail::require_finite_bf16(residual, "ratio1 reuse sublayer residual must be finite");
   detail::require_finite_fp32(incoming, "ratio1 reuse sublayer pre must be finite");
   detail::require_finite_fp32(params.hc.fn_bits, "ratio1 reuse sublayer hc fn must be finite");
@@ -75,49 +76,69 @@ void contents(std::span<const std::uint16_t> residual,
   detail::require_finite_bf16(params.norm_weight, "ratio1 reuse sublayer norm must be finite");
 }
 
+Ratio1ReuseAttentionHistory history(
+    const Ratio1ReuseAttentionRuntimeState& state,
+    Ratio1ReuseAttentionSharedHistory shared, std::uint32_t position,
+    detail::Ratio1ReuseAttentionShape shape) {
+  const std::size_t local = std::min<std::size_t>(position,
+      kRatio1ReuseAttentionWindow - 1);
+  return {state.swa_bf16.first(product(local, shape.head_dim)),
+          shared.main_packed, shared.main_scales};
+}
+
 }  // namespace
 
 namespace detail {
 
-Ratio1ReuseAttentionSublayerResult evaluate_ratio1_reuse_attention_sublayer_step(
+Ratio1ReuseAttentionSublayerCounts
+validate_ratio1_reuse_attention_sublayer_metadata(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
-    Ratio1ReuseAttentionRuntimeState& state,
-    Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
-    Ratio1ReuseAttentionSublayerParams params,
-    Ratio1ReuseAttentionSublayerWorkspace work,
-    Ratio1ReuseAttentionSublayerBuffers out,
+    const Ratio1ReuseAttentionRuntimeState& state,
+    const Ratio1ReuseAttentionSublayerParams& params,
+    const Ratio1ReuseAttentionSublayerWorkspace& work,
+    const Ratio1ReuseAttentionSublayerBuffers& out,
     const Ratio1ReuseAttentionSublayerTrace* trace,
-    Ratio1ReuseAttentionShape shape, unsigned max_precision) {
-  const Ratio1ReuseAttentionRuntimeState snapshot = state;
-  const Ratio1ReuseAttentionSublayerTrace observation =
-      trace != nullptr ? *trace : Ratio1ReuseAttentionSublayerTrace{};
-  const auto* observed = trace != nullptr ? &observation : nullptr;
-  metadata(residual, incoming_pre, params, work, out, observed, shape);
-  if (position >= df::core::kRopeContext || snapshot.next_position != position) {
+    Ratio1ReuseAttentionShape shape) {
+  check_metadata(residual, incoming_pre, params, work, out, trace, shape);
+  if (position >= df::core::kRopeContext || state.next_position != position) {
     throw std::invalid_argument("ratio1 reuse sublayer position does not match progress");
   }
-  const std::size_t length = product(df::core::kMhcCopies, shape.d);
-  const std::size_t local = std::min<std::size_t>(position,
-      kRatio1ReuseAttentionWindow - 1);
   const std::size_t next = std::min<std::size_t>(position + 1u,
       kRatio1ReuseAttentionWindow - 1);
-  capacity(snapshot.swa_bf16, product(next, shape.head_dim));
-  const Ratio1ReuseAttentionHistory history{
-      snapshot.swa_bf16.first(product(local, shape.head_dim)),
-      shared.main_packed, shared.main_scales};
+  capacity(state.swa_bf16, product(next, shape.head_dim));
+  return {shape.d, product(df::core::kMhcCopies, shape.d)};
+}
+
+void preflight_ratio1_reuse_attention_sublayer(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const Ratio1ReuseAttentionRuntimeState& state,
+    Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
+    const Ratio1ReuseAttentionSublayerParams& params,
+    const Ratio1ReuseAttentionSublayerWorkspace& work,
+    std::span<std::uint16_t> attention_residual,
+    std::span<std::uint16_t> current_kv,
+    const Ratio1ReuseAttentionSublayerTrace* trace,
+    Ratio1ReuseAttentionShape shape, unsigned max_precision,
+    RangeCollector& ranges, bool residual_is_output) {
+  const std::size_t length = product(df::core::kMhcCopies, shape.d);
   const auto normalized = work.normalized_bf16.first(shape.d);
-  RangeCollector ranges;
-  ranges.add_protected(std::span<const Ratio1ReuseAttentionRuntimeState>(&state, 1), kOverlap);
-  ranges.add_state_full(snapshot.swa_bf16, kOverlap);
-  ranges.add_strict_output(out.residual_bf16, kOverlap);
-  ranges.add_strict_output(out.current_kv_bf16, kOverlap);
-  if (observed != nullptr) {
-    ranges.add_strict_observation(observation.collapsed_bf16, kOverlap);
-    ranges.add_strict_observation(observation.normalized_bf16, kOverlap);
-    ranges.add_strict_observation(observation.attention_hidden_bf16, kOverlap);
+  ranges.add_protected(
+      std::span<const Ratio1ReuseAttentionRuntimeState>(&state, 1), kOverlap);
+  ranges.add_state_full(state.swa_bf16, kOverlap);
+  ranges.add_strict_output(current_kv, kOverlap);
+  if (residual_is_output) {
+    ranges.add_strict_output(attention_residual, kOverlap);
+  } else {
+    ranges.add_write(attention_residual, length, kOverlap);
   }
-  const ByteRange window = checked_byte_range(snapshot.swa_bf16, kOverlap);
+  if (trace != nullptr) {
+    ranges.add_strict_observation(trace->collapsed_bf16, kOverlap);
+    ranges.add_strict_observation(trace->normalized_bf16, kOverlap);
+    ranges.add_strict_observation(trace->attention_hidden_bf16, kOverlap);
+  }
+  const ByteRange window = checked_byte_range(state.swa_bf16, kOverlap);
   const auto read = [&](auto values) {
     const ByteRange value = checked_byte_range(values, kOverlap);
     if (overlaps(value, window)) throw std::invalid_argument(kOverlap);
@@ -148,7 +169,8 @@ Ratio1ReuseAttentionSublayerResult evaluate_ratio1_reuse_attention_sublayer_step
   capacity(work.attention.hidden_bf16, shape.d);
   capacity(work.attention.current_kv_bf16, shape.head_dim);
   preflight_ratio1_reuse_attention_metadata(
-      normalized, position, history, selection, params.attention, work.attention,
+      normalized, position, history(state, shared, position, shape), selection,
+      params.attention, work.attention,
       work.attention.hidden_bf16.first(shape.d),
       work.attention.current_kv_bf16.first(shape.head_dim), nullptr, shape,
       max_precision, ranges, true, true);
@@ -159,35 +181,107 @@ Ratio1ReuseAttentionSublayerResult evaluate_ratio1_reuse_attention_sublayer_step
   ranges.add_write(work.post.mixed_bits, length, kOverlap);
   ranges.add_write(work.post.merged_bits, length, kOverlap);
   ranges.add_write(work.collapsed_bf16, shape.d, kOverlap);
-  contents(residual, incoming_pre, params);
-  validate_ratio1_reuse_attention_contents(
-      normalized, position, history, selection, params.attention, shape,
-      max_precision, true);
+}
 
+void validate_ratio1_reuse_attention_sublayer_contents(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const Ratio1ReuseAttentionRuntimeState& state,
+    Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
+    const Ratio1ReuseAttentionSublayerParams& params,
+    const Ratio1ReuseAttentionSublayerWorkspace& work,
+    Ratio1ReuseAttentionShape shape, unsigned max_precision) {
+  check_contents(residual, incoming_pre, params);
+  validate_ratio1_reuse_attention_contents(
+      work.normalized_bf16.first(shape.d), position,
+      history(state, shared, position, shape), selection, params.attention,
+      shape, max_precision, true);
+}
+
+void evaluate_ratio1_reuse_attention_sublayer_uncommitted(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const Ratio1ReuseAttentionRuntimeState& state,
+    Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionSublayerParams params,
+    Ratio1ReuseAttentionSublayerWorkspace work,
+    std::span<std::uint16_t> attention_residual,
+    std::span<std::uint32_t> next_pre, Ratio1ReuseAttentionShape shape,
+    unsigned max_precision) {
+  const std::size_t length = product(df::core::kMhcCopies, shape.d);
+  capacity(attention_residual, length);
+  capacity(next_pre, df::core::kMhcCopies);
   const auto collapsed = work.collapsed_bf16.first(shape.d);
+  const auto normalized = work.normalized_bf16.first(shape.d);
   const df::core::HcMixes mixes = df::core::hc_mixes(residual, params.hc);
   df::core::hc_pre(residual, incoming_pre,
       {work.pre.collapsed_bits.first(shape.d)}, collapsed);
   df::core::rms_norm(collapsed, params.norm_weight,
-      {work.norm.normalized_bits.first(shape.d), work.norm.weighted_bits.first(shape.d)},
-      normalized);
+      {work.norm.normalized_bits.first(shape.d),
+       work.norm.weighted_bits.first(shape.d)}, normalized);
   require_finite_bf16(normalized, "ratio1 reuse sublayer normalized must be finite");
-  run_ratio1_reuse_attention_uncommitted(normalized, position, history, selection,
+  run_ratio1_reuse_attention_uncommitted(
+      normalized, position, history(state, shared, position, shape), selection,
       params.attention, work.attention, shape, max_precision);
   const auto hidden = work.attention.hidden_bf16.first(shape.d);
   require_finite_bf16(hidden, "ratio1 reuse sublayer hidden must be finite");
   df::core::hc_post(hidden, residual, mixes.post_bits, mixes.comb_bits,
       {work.post.expanded_bits.first(length), work.post.mixed_bits.first(length),
-       work.post.merged_bits.first(length)}, out.residual_bf16.first(length));
-  commit_ratio1_reuse_runtime_state(state, work.attention, shape, position);
-  std::copy_n(work.attention.current_kv_bf16.begin(), shape.head_dim,
-              out.current_kv_bf16.begin());
+       work.post.merged_bits.first(length)}, attention_residual.first(length));
+  std::copy_n(mixes.pre_bits.begin(), df::core::kMhcCopies, next_pre.begin());
+}
+
+void commit_ratio1_reuse_attention_sublayer(
+    Ratio1ReuseAttentionRuntimeState& state,
+    const Ratio1ReuseAttentionWorkspace& work,
+    Ratio1ReuseAttentionShape shape, std::uint32_t position,
+    std::span<std::uint16_t> current_kv) {
+  capacity(current_kv, shape.head_dim);
+  commit_ratio1_reuse_runtime_state(state, work, shape, position);
+  std::copy_n(work.current_kv_bf16.begin(), shape.head_dim,
+              current_kv.begin());
+}
+
+Ratio1ReuseAttentionSublayerResult evaluate_ratio1_reuse_attention_sublayer_step(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    Ratio1ReuseAttentionRuntimeState& state,
+    Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
+    Ratio1ReuseAttentionSublayerParams params,
+    Ratio1ReuseAttentionSublayerWorkspace work,
+    Ratio1ReuseAttentionSublayerBuffers out,
+    const Ratio1ReuseAttentionSublayerTrace* trace,
+    Ratio1ReuseAttentionShape shape, unsigned max_precision) {
+  const Ratio1ReuseAttentionRuntimeState snapshot = state;
+  const Ratio1ReuseAttentionSublayerTrace observation =
+      trace != nullptr ? *trace : Ratio1ReuseAttentionSublayerTrace{};
+  const auto* observed = trace != nullptr ? &observation : nullptr;
+  (void)validate_ratio1_reuse_attention_sublayer_metadata(
+      residual, incoming_pre, position, snapshot, params, work, out, observed,
+      shape);
+  RangeCollector ranges;
+  preflight_ratio1_reuse_attention_sublayer(
+      residual, incoming_pre, position, snapshot, shared, selection, params,
+      work, out.residual_bf16, out.current_kv_bf16, observed, shape,
+      max_precision, ranges, true);
+  validate_ratio1_reuse_attention_sublayer_contents(
+      residual, incoming_pre, position, snapshot, shared, selection, params,
+      work, shape, max_precision);
+  std::array<std::uint32_t, df::core::kMhcCopies> next_pre{};
+  evaluate_ratio1_reuse_attention_sublayer_uncommitted(
+      residual, incoming_pre, position, snapshot, shared, selection, params,
+      work, out.residual_bf16, next_pre, shape, max_precision);
+  commit_ratio1_reuse_attention_sublayer(
+      state, work.attention, shape, position, out.current_kv_bf16);
   if (observed != nullptr) {
-    std::copy_n(collapsed.begin(), shape.d, observation.collapsed_bf16.begin());
-    std::copy_n(normalized.begin(), shape.d, observation.normalized_bf16.begin());
-    std::copy_n(hidden.begin(), shape.d, observation.attention_hidden_bf16.begin());
+    std::copy_n(work.collapsed_bf16.begin(), shape.d,
+                observation.collapsed_bf16.begin());
+    std::copy_n(work.normalized_bf16.begin(), shape.d,
+                observation.normalized_bf16.begin());
+    std::copy_n(work.attention.hidden_bf16.begin(), shape.d,
+                observation.attention_hidden_bf16.begin());
   }
-  return {mixes.pre_bits, out.current_kv_bf16.first(shape.head_dim)};
+  return {next_pre, out.current_kv_bf16.first(shape.head_dim)};
 }
 
 Ratio1ReuseAttentionSublayerResult trace_ratio1_reuse_attention_sublayer_step(
