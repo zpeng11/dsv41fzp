@@ -1,8 +1,11 @@
 // P0067 ratio-1 Reuse block public-entry contract test. The correct path is
 // compared with the accepted public Reuse sublayer followed by the accepted
-// public FFN on the same material; boundary cases verify rejection without a
-// state advance. This is a C++ composition check, not the full-model numeric
-// oracle.
+// public FFN on the same material. Numeric cases mutate a valid shared prefix,
+// hc/norm or layer.21 attention material and require the formal result to
+// change; structural cases verify rejection without a state advance. The
+// private fixture's zero MoE material is not numerically separable for the FFN
+// norm/material, which the real formal run and the FFN oracle cover instead.
+// This is a C++ composition check, not the full-model numeric oracle.
 
 #include "df/block/ratio1_reuse_block.h"
 #include "df/core/ffn.h"
@@ -16,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -56,6 +60,7 @@ struct BlockCall {
   bool trace_enabled;
   std::vector<std::uint16_t> trace_residual;
   std::vector<std::uint32_t> trace_pre;
+  std::optional<attn::Ratio1ReuseSelection> selection_override;
 
   explicit BlockCall(bool trace = false)
       : reuse(), ffn(),
@@ -73,16 +78,19 @@ struct BlockCall {
   }
 
   block::Ratio1ReuseBlockResult run() {
+    const attn::Ratio1ReuseSelection selection =
+        selection_override.has_value() ? *selection_override
+                                       : reuse.base.selection();
     if (trace_enabled) {
       return block::detail::trace_ratio1_reuse_block_step(
           reuse.residual, reuse.incoming, reuse.base.p, reuse.base.state,
-          reuse.base.shared(), reuse.base.selection(), params, work, out,
+          reuse.base.shared(), selection, params, work, out,
           {trace_residual, trace_pre}, shape_of(reuse), ffn_fixture::kI,
           ffn_fixture::kN);
     }
     return block::detail::evaluate_ratio1_reuse_block_step(
         reuse.residual, reuse.incoming, reuse.base.p, reuse.base.state,
-        reuse.base.shared(), reuse.base.selection(), params, work, out,
+        reuse.base.shared(), selection, params, work, out,
         nullptr, shape_of(reuse), ffn_fixture::kI, ffn_fixture::kN);
   }
 
@@ -116,6 +124,48 @@ void expect_invalid(BlockCall& call, std::string_view label,
   }
   require(rejected, std::string(label) + " was not rejected");
   check_state_unchanged(call, position, window, label);
+}
+
+struct BlockOutputs {
+  std::vector<std::uint16_t> residual;
+  std::vector<std::uint16_t> window;
+  std::vector<std::uint16_t> current_kv;
+  std::vector<std::uint32_t> next_pre;
+  std::vector<std::uint16_t> seam_residual;
+  std::vector<std::uint32_t> seam_pre;
+
+  bool operator==(const BlockOutputs&) const = default;
+};
+
+BlockOutputs capture(BlockCall& call) {
+  const block::Ratio1ReuseBlockResult result = call.run();
+  BlockOutputs out;
+  out.residual.assign(call.out.residual_bf16.begin(),
+                      call.out.residual_bf16.begin() + call.reuse.length);
+  out.window = call.state_window();
+  out.current_kv.assign(result.current_kv_bf16.begin(),
+                        result.current_kv_bf16.end());
+  out.next_pre.assign(result.next_pre_bits.begin(),
+                      result.next_pre_bits.end());
+  out.seam_residual.assign(call.trace_residual.begin(),
+                           call.trace_residual.begin() + call.reuse.length);
+  out.seam_pre.assign(call.trace_pre.begin(), call.trace_pre.end());
+  return out;
+}
+
+void expect_differs(BlockCall& call, std::string_view label, auto mutate,
+                    const BlockOutputs& baseline) {
+  mutate(call);
+  BlockOutputs got;
+  bool completed = false;
+  try {
+    got = capture(call);
+    completed = true;
+  } catch (const std::exception&) {
+  }
+  require(completed, std::string(label) + " did not complete");
+  require(!(got == baseline),
+          std::string(label) + " did not change the formal result");
 }
 
 void composition_matches_public_sublayers() {
@@ -234,6 +284,51 @@ void late_ffn_failure_preserves_state_and_retries() {
           "retry final residual differs from the clean baseline");
 }
 
+void numeric_error_detection() {
+  BlockCall baseline_call(true);
+  const BlockOutputs baseline = capture(baseline_call);
+
+  {
+    BlockCall call(true);
+    expect_differs(call, "wrong shared main prefix", [](BlockCall& value) {
+      for (auto& byte : value.reuse.base.base.main_packed) byte ^= 0xFFu;
+    }, baseline);
+  }
+  {
+    BlockCall call(true);
+    expect_differs(call, "wrong attention mHC fn", [](BlockCall& value) {
+      std::fill_n(value.reuse.fn.begin(), 8, 0x3F000000u);
+      value.params.attention = value.reuse.params();
+    }, baseline);
+  }
+  {
+    BlockCall call(true);
+    expect_differs(call, "wrong attention norm", [](BlockCall& value) {
+      std::fill_n(value.reuse.norm.begin(), 8, 0x3F00u);
+      value.params.attention = value.reuse.params();
+    }, baseline);
+  }
+  {
+    BlockCall call(true);
+    expect_differs(call, "wrong layer.21 attention material",
+                   [](BlockCall& value) {
+      std::fill_n(value.reuse.base.base.base.wkv_codes.begin(), 32,
+                  std::uint8_t{0x7E});
+      value.params.attention = value.reuse.params();
+    }, baseline);
+  }
+  {
+    BlockCall call(true);
+    expect_differs(call, "wrong FFN mHC fn", [](BlockCall& value) {
+      std::fill_n(value.ffn.fn.begin(), 8, 0x3F000000u);
+      value.params.ffn = value.ffn.params(true, true);
+    }, baseline);
+  }
+  // The private fixture's zero MoE material and per-block activation
+  // quantization absorb FFN norm/material changes; their numeric effect is
+  // covered by the real layer.21 formal run and the FFN oracle, not here.
+}
+
 void boundary_rejections() {
   {
     BlockCall call;
@@ -268,6 +363,29 @@ void boundary_rejections() {
       value.params = bad;
     });
   }
+  {
+    BlockCall call;
+    expect_invalid(call, "short FFN norm", [](BlockCall& value) {
+      auto bad = value.params;
+      bad.ffn.norm_weight = bad.ffn.norm_weight.first(ffn_fixture::kD - 1);
+      value.params = bad;
+    });
+  }
+  {
+    BlockCall call;
+    expect_invalid(call, "selection slot out of range", [](BlockCall& value) {
+      value.reuse.base.base.selected[0] = -1;
+    });
+  }
+  {
+    BlockCall call;
+    expect_invalid(call, "selection position mismatch", [](BlockCall& value) {
+      const auto base = value.reuse.base.selection();
+      value.selection_override = attn::Ratio1ReuseSelection{
+          .position = base.position + 1, .visible_rows = base.visible_rows,
+          .selected = base.selected};
+    });
+  }
 }
 
 }  // namespace
@@ -277,6 +395,7 @@ int main() {
     composition_matches_public_sublayers();
     trace_seams_match_attention();
     late_ffn_failure_preserves_state_and_retries();
+    numeric_error_detection();
     boundary_rejections();
   } catch (const std::exception& error) {
     std::cerr << "ratio1_reuse_block_contract: " << error.what() << '\n';
