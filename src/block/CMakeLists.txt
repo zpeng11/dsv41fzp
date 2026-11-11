@@ -1,9 +1,11 @@
 # P0044/P0046/P0047 production single-token layer.0, layer.1 and two-layer
-# compositions; P0065 adds the ratio-1 Full complete block.
+# compositions; P0065 adds the ratio-1 Full complete block; P0067 adds the
+# ratio-1 Reuse complete block.
 add_library(df_block STATIC swa_block.cpp swa_block_detail.h
   layer1_block.cpp layer1_block_detail.h
   two_layer_forward.cpp two_layer_forward_detail.h
-  ratio1_block.cpp ratio1_block_detail.h)
+  ratio1_block.cpp ratio1_block_detail.h
+  ratio1_reuse_block.cpp ratio1_reuse_block_detail.h)
 target_include_directories(df_block PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(df_block PUBLIC cxx_std_20)
 target_link_libraries(df_block PUBLIC df_attn df_core df_quant)
