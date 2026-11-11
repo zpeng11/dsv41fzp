@@ -3,9 +3,9 @@ id: P0067
 title: 建立单序列 ratio-1 Reuse 完整 Block、整块统一提交与 layer.21 真实权重闭环
 status: active
 created: 2026-11-07
-updated: 2026-11-11
-knowledge: pending
-docs: [docs/RATIO1_REUSE_BLOCK.md]
+updated: 2026-11-12
+knowledge: updated
+docs: [docs/RATIO1_REUSE_BLOCK.md, docs/MODEL.md, docs/BUILD.md]
 bench: []
 decisions: [D0059]
 followups: []
@@ -20,9 +20,9 @@ followups: []
 - [x] **草案审议**：用户已同意完整 Reuse Block 范围及“完整形状真实默认 1 步、上限 2 步”的门禁并要求开始推进；本项转 active，进入契约/决策审议阶段，后续人工关口保留。
 - [x] **契约与决策审议**：[RATIO1_REUSE_BLOCK](../docs/RATIO1_REUSE_BLOCK.md) 与 [D0059](decisions/d0059-ratio1-reuse-block-composition.md) 已获用户审议同意，D 转 accepted，从结项 main 建立本项短命分支进入独立参照；后续人工关口保留。接口、域与存储只归契约，取舍只归 D；旧公共语义不变。
 - [x] **独立组合参照与同次接线**：契约 §1～§3 的普通/最小观测共核心参照、独立组件期望及小尺寸有效覆盖获用户审议，进入 C++ scalar；旧 oracle 不改，实际覆盖/限制只归 MODEL §4。
-- [ ] **边界与错误检出**：覆盖规范空状态、非默认 pre、错 Attention→FFN 残差/pre、错 mode/state/shared/selection、漏或错两个子层的 hc/norm、错 layer.21 Attention/FFN 材料及 FFN 后段失败；数值类错误须实际求值并改变正式残差、state、current KV 或接缝，拒绝/崩溃、执行器故障或仅改进度不算数值检出。不重复既有 Reuse 消费和 FFN 算术证明。
-- [ ] **生产与整体交付**：契约 §4 的完整模型公共入口直接对照获审新参照；两个参数组、共享主行/选择载荷、联合预检、存储范围分离、容量/溢出、资源与完整 MXCSR 成立；必要私有提取补实际受影响直接回归，旧公共行为不变。
-- [ ] **后段失败与重试**：覆盖 Attention 成功后 FFN 拒绝/失败及适用认证耗尽，检验全部正式状态/结果/观测保护、稳定材料下原状态同输入重试，以及已成功的上游 layer.20 不回滚；注入不冒称自然全链可达。
+- [x] **边界与错误检出**：覆盖规范空状态、非默认 pre、错 Attention→FFN 残差/pre、错 mode/state/shared/selection、漏或错两个子层的 hc/norm、错 layer.21 Attention/FFN 材料及 FFN 后段失败；数值类错误须实际求值并改变正式残差、state、current KV 或接缝，拒绝/崩溃、执行器故障或仅改进度不算数值检出。不重复既有 Reuse 消费和 FFN 算术证明。
+- [x] **生产与整体交付**：契约 §4 的完整模型公共入口直接对照获审新参照；两个参数组、共享主行/选择载荷、联合预检、存储范围分离、容量/溢出、资源与完整 MXCSR 成立；必要私有提取补实际受影响直接回归，旧公共行为不变。
+- [x] **后段失败与重试**：覆盖 Attention 成功后 FFN 拒绝/失败及适用认证耗尽，检验全部正式状态/结果/观测保护、稳定材料下原状态同输入重试，以及已成功的上游 layer.20 不回滚；注入不冒称自然全链可达。
 - [x] **layer.21 真实组合闭环**：按契约 §5 同快照绑定并核 layer.21 Attention 与 FFN 的真实层身份、名字/dtype/shape、载荷区间、分片来源及有界读取；shared/selection 来自 layer.20 正式结果，可按 P0066 已审身份继承，C++ 可在同次运行实际执行 layer.20 Full runtime 后交给本层，但不执行 layer.20 FFN、不冒称双层连续 hidden 或 CED 来源。以真实 layer.21 权重、人工残差/显式非默认 pre 和同源交接材料实际求一份新 Python Reuse Block 参照，比较完整本层 state、全部正式结果及 Attention→FFN 两个新接缝；工具不代做状态更新、不手造历史/选择、不以当前 C++ 结果作标准答案、不拼旧报告冒称本层新求值。
 - [ ] **增量与证据继承**：当前已通过证据作为基线，只运行新增及实际受影响直接回归；ENV-A 源码外干净固定候选完成 Debug/Release/core ASan+UBSan 增量，无 skip、告警或非预期 sanitizer。完整真实权重对照不是逐 commit 门禁，可先形成可构建候选再对固定候选验收。P0065 的 FFN/layer.20 Block 五步真实与 P0066 的 Reuse Attention 五步真实按实际源码/依赖/产物身份继承；失败及 dirty/formal_clean 原始标记不改，不重跑旧全量或五步 Block。
 - [x] **一次集中真实验证与成本**：绑定、合成及静态审阅稳定后，先做元数据预检和绑定/转换干跑；披露最终执行矩阵与预算，获核定后才在源码外干净固定候选安排一次集中完整形状真实对照。默认只执行 **1 步**，上限 **2 步**；同一候选、同一份绑定/转换与一份新 Block 参照供 Release 普通/trace 共享，不默认三配置×普通/trace 六模式全矩阵，不默认开发/正式各跑一次。1 步整进程组硬上限 2.5 小时，2 步 4.5 小时；到限停止，不自动重试、延长或扩成 5 步。formal_clean、dirty=false 与运行窗口身份稳定；缺材料、短读、绑定/协议/执行器、身份或核定模式缺失非零退出、不 skip；严格 sanitizer 仅指定子进程。通过后仅知识/状态/版本登记变化不触发完整重跑；数值、绑定或依赖变化时先界定失效证据，再定向补证。
@@ -61,6 +61,7 @@ followups: []
 - 2026-11-11：trace=1 两接缝按位一致（`attention_residual_bf16` 20,480 项、`attention_pre_bits` 4 项），`scratch/p0067-formal-20261111/seam.json` SHA-256 `816e31644b7ba63ad8ce8524b60491a56e02c32b6970122869f51a860bcbf2a8`；参照为已审 Attention 残差子层 trace 核心，与 Block Attention 半层同核。
 - 2026-11-11：同一候选干净增量：Debug 4/4（96.57/6.21/31.83/0.56s）；ASan+UBSan 显式 libasan preload 下 contract/consumer/ckpt smoke/Python 参照全过，无非预期 sanitizer；plain ctest 未加 preload 的 3 项失败为 loader order，不计 sanitizer 发现。记录 `scratch/p0067-formal-20261111/increments.txt`。
 - 2026-11-11：C++ 边界补证：新增 shared 主行/attention hc/norm/layer.21 attention 材料/FFN hc 的数值检出与 selection slot/position、short FFN norm 的结构拒绝；FFN norm/material 在私有零 MoE 夹具中不可数值分离，限制保留。Release/Debug/ASan+UBSan 通过。
+- 2026-11-12：用户确认继续第 3、4 项。按已交付在 [MODEL §4](../docs/MODEL.md#4-精确性链条) 登记 `df::block::ratio1_reuse_block_step`、layer.21 工具/执行器与 `ref/ratio1_reuse_block.py` 三行覆盖/限制，在 [BUILD §7](../docs/BUILD.md#7-测试清单) 登记参照、三配置 scalar 与 ckpt 三行复现入口；knowledge 由 pending 转 updated。合入与生命周期收尾见下。
 
 ### 最终证据
 
@@ -83,5 +84,5 @@ followups: []
 ## 收尾
 
 - 验收或停止依据：当前 active。`1e19819` 上 formal 1 步（trace=0 28,016 项 + trace=1 两接缝 20,484 项）0 失败，formal_clean=true/dirty=false；Debug 与 ASan+UBSan 干净增量全过。最终证据/知识充分性与合入保留人工关口。
-- 知识处置：pending；核定结论——证据已登记，长期知识归 [RATIO1_REUSE_BLOCK](../docs/RATIO1_REUSE_BLOCK.md) 与 D0059；MODEL §4/BUILD §7 覆盖/入口尚未登记，按规则不得判 updated，待第 3 项完成后转 updated。
-- 剩余义务：第 2 项已完成（C++ 数值检出覆盖 shared/attention hc/norm/layer.21 attention 材料/FFN hc 与三条结构拒绝；FFN norm/material 在私有零 MoE 夹具中不可数值分离，由 formal 与 FFN oracle 覆盖，残余覆盖待人工核定）。继续第 3 项（MODEL §4/BUILD §7 登记、knowledge 转 updated）与第 4 项（`--no-ff` 合入、VERSION 0.1.66→0.1.67）；followups 暂为空。
+- 知识处置：updated；新增组合与存储契约归 [RATIO1_REUSE_BLOCK](../docs/RATIO1_REUSE_BLOCK.md)，覆盖/限制归 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现入口归 [BUILD §7](../docs/BUILD.md#7-测试清单)，理由归 [D0059](decisions/d0059-ratio1-reuse-block-composition.md)；FFN norm/material 私有夹具不可分离的残余限制已在 MODEL §4 披露，原始流保留既有封存，followups=[]。
+- 剩余义务：第 4 项合入与 VERSION 递增由本笔合并流程完成；完成后无剩余义务，followups=[]。
