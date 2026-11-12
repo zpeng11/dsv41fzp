@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <span>
 
-// P0038 pre-RoPE projection under docs/ATTENTION.md. Borrowed payloads
-// remain stable during the call; both outputs commit only after both branches
-// succeed. Model dimensions follow docs/MODEL.md section 1.
+// P0038 pre-RoPE projection under docs/ATTENTION.md. Matrix shapes, payload
+// lengths and workspace capacities are preconditions; each stage checks the
+// encodings it consumes, so a failure may change workspace prefixes only, while
+// both outputs are written after both branches succeed. Model dimensions follow
+// docs/MODEL.md section 1.
 namespace df::core {
 
 inline constexpr std::size_t kAttentionDim = 5120;

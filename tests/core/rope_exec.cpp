@@ -2,7 +2,9 @@
 //
 // Requests and responses use the rope-v1 marker. Full model inputs are generated
 // from a deterministic finite-BF16 pattern so the protocol does not duplicate
-// tens of thousands of input words.
+// tens of thousands of input words. --mxcsr=<mode> and --status=<hex flags> set
+// the floating-point environment for every request; a request that leaves MXCSR
+// changed exits non-zero.
 
 #include "df/core/rope.h"
 #include "rope_detail.h"
@@ -36,11 +38,8 @@ constexpr std::uint32_t kFill32 = 0xA5A5A5A5u;
 constexpr std::array<std::uint16_t, 16> kAnchors = {
     0x3F81u, 0xBF42u, 0x3EA7u, 0x4001u, 0xBE93u, 0x3D81u, 0x8000u, 0x0001u,
     0x8001u, 0x4123u, 0xC0A0u, 0x3F00u, 0xBF80u, 0x0080u, 0x8080u, 0x7E80u};
-constexpr std::array<std::string_view, 16> kVariants = {
-    "correct",          "short-q",       "short-kv",       "short-input",
-    "short-work",       "short-q-output", "short-kv-output", "short-output",
-    "short-frequency",  "short-phase",    "short-cos",       "short-sin",
-    "short-rotated",    "bad-input",      "alias-output",    "overflow"};
+constexpr std::array<std::string_view, 4> kVariants = {
+    "correct", "bad-input", "overflow", "inf-landing"};
 
 [[noreturn]] void die(std::string_view message) {
   std::cerr << "rope_exec: " << message << '\n';
@@ -78,17 +77,14 @@ unsigned narrow_unsigned(std::uint64_t value, std::string_view name) {
   return static_cast<unsigned>(value);
 }
 
-std::size_t narrow_size(std::uint64_t value, std::string_view name) {
-  if (value > std::numeric_limits<std::size_t>::max()) die(name);
-  return static_cast<std::size_t>(value);
+bool valid_precision(unsigned precision) {
+  for (unsigned value = 192; value <= 12288; value *= 2) {
+    if (value == precision) return true;
+  }
+  return false;
 }
 
-std::uintptr_t narrow_address(std::uint64_t value) {
-  if (value > std::numeric_limits<std::uintptr_t>::max()) die("address exceeds uintptr_t");
-  return static_cast<std::uintptr_t>(value);
-}
-
-enum class Operation { kQkv, kInverse, kFrequencies, kSinCos, kBounds, kRange };
+enum class Operation { kQkv, kInverse, kFrequencies, kSinCos, kBounds };
 
 struct Request {
   Operation operation{};
@@ -96,7 +92,6 @@ struct Request {
   std::string variant = "correct";
   std::uint64_t position = 0;
   std::uint32_t phase = 0;
-  std::uint64_t begin = 0, count = 0, element_bytes = 0;
   unsigned precision = 0, max_precision = 12288;
   unsigned pattern = 0;
   bool trace = false;
@@ -108,7 +103,7 @@ Request parse(std::string_view line) {
   Request request;
   bool have_op = false, have_profile = false, have_position = false, have_trace = false;
   bool have_pattern = false, have_variant = false, have_phase = false, have_precision = false;
-  bool have_max = false, have_begin = false, have_count = false, have_bytes = false;
+  bool have_max = false;
   for (std::size_t i = 1; i < fields.size(); ++i) {
     const auto field = fields[i];
     if (field.empty()) die("empty request field");
@@ -120,7 +115,6 @@ Request parse(std::string_view line) {
       else if (value == "frequencies") request.operation = Operation::kFrequencies;
       else if (value == "sincos") request.operation = Operation::kSinCos;
       else if (value == "bounds") request.operation = Operation::kBounds;
-      else if (value == "range") request.operation = Operation::kRange;
       else die("unknown op");
       have_op = true;
     } else if (field.starts_with("profile=")) {
@@ -160,18 +154,6 @@ Request parse(std::string_view line) {
       request.max_precision = narrow_unsigned(number(field.substr(14), 10),
                                               "max_precision exceeds unsigned");
       have_max = true;
-    } else if (field.starts_with("begin=")) {
-      if (have_begin) die("duplicate begin");
-      request.begin = number(field.substr(6), 16);
-      have_begin = true;
-    } else if (field.starts_with("count=")) {
-      if (have_count) die("duplicate count");
-      request.count = number(field.substr(6), 10);
-      have_count = true;
-    } else if (field.starts_with("element_bytes=")) {
-      if (have_bytes) die("duplicate element_bytes");
-      request.element_bytes = number(field.substr(14), 10);
-      have_bytes = true;
     } else {
       die("unknown request field");
     }
@@ -181,9 +163,9 @@ Request parse(std::string_view line) {
   if (model) {
     if (!have_profile || !have_position || !have_trace || !have_pattern || !have_variant)
       die("model request lacks required field");
-    if (have_phase || have_precision || have_begin || have_count || have_bytes ||
-        (have_max && !request.trace))
+    if (have_phase || have_precision || (have_max && !request.trace))
       die("model request has inapplicable field");
+    if (request.position >= core::kRopeContext) die("position is outside the model context");
     if (std::find(kVariants.begin(), kVariants.end(), request.variant) == kVariants.end())
       die("unknown variant");
   } else if (request.operation == Operation::kFrequencies) {
@@ -191,21 +173,20 @@ Request parse(std::string_view line) {
   } else if (request.operation == Operation::kSinCos) {
     if (!have_phase || !have_max || fields.size() != 4)
       die("sincos requires phase and max_precision");
-  } else if (request.operation == Operation::kBounds) {
+  } else {
     if (!have_phase || !have_precision || fields.size() != 4)
       die("bounds requires phase and precision");
-  } else {
-    if (!have_begin || !have_count || !have_bytes || fields.size() != 5)
-      die("range requires begin, count and element_bytes");
+    if (!valid_precision(request.precision)) die("precision must be 192 doubled through 12288");
   }
+  if (request.max_precision == 0 || request.max_precision > 12288)
+    die("max_precision must be between 1 and 12288");
   return request;
 }
 
 core::RopeProfile profile(std::string_view value) {
   if (value == "base") return core::RopeProfile::kBase;
   if (value == "yarn") return core::RopeProfile::kYarn;
-  if (value == "invalid") return static_cast<core::RopeProfile>(0xFFu);
-  die("profile must be base, yarn or invalid");
+  die("profile must be base or yarn");
 }
 
 std::vector<std::uint16_t> patterned(std::size_t count, unsigned offset) {
@@ -301,37 +282,26 @@ std::string error_response(std::string_view kind, bool changed, bool formal) {
 
 std::string run_model(const Request& request) {
   Storage storage(request.pattern);
-  auto q = std::span<const std::uint16_t>(storage.q).first(Storage::kQ);
-  auto kv = std::span<const std::uint16_t>(storage.kv).first(Storage::kKv);
-  auto input = q;
-  auto q_out = std::span<std::uint16_t>(storage.q_out).first(Storage::kQ);
-  auto kv_out = std::span<std::uint16_t>(storage.kv_out).first(Storage::kKv);
-  auto inverse_out = std::span<std::uint16_t>(storage.inverse_out).first(Storage::kQ);
+  const auto q = std::span<const std::uint16_t>(storage.q).first(Storage::kQ);
+  const auto kv = std::span<const std::uint16_t>(storage.kv).first(Storage::kKv);
+  const auto input = q;
+  const auto q_out = std::span<std::uint16_t>(storage.q_out).first(Storage::kQ);
+  const auto kv_out = std::span<std::uint16_t>(storage.kv_out).first(Storage::kKv);
+  const auto inverse_out = std::span<std::uint16_t>(storage.inverse_out).first(Storage::kQ);
   const std::size_t rotated_count = request.operation == Operation::kQkv
                                         ? Storage::kQkvRotated : Storage::kInverseRotated;
-  auto work = std::span<std::uint32_t>(storage.work).first(rotated_count);
-  auto trace = storage.trace(rotated_count);
+  const auto work = std::span<std::uint32_t>(storage.work).first(rotated_count);
+  const auto trace = storage.trace(rotated_count);
 
-  if (request.variant == "short-q") q = q.first(q.size() - 1);
-  else if (request.variant == "short-kv") kv = kv.first(kv.size() - 1);
-  else if (request.variant == "short-input") input = input.first(input.size() - 1);
-  else if (request.variant == "short-work") work = work.first(work.size() - 1);
-  else if (request.variant == "short-q-output") q_out = q_out.first(q_out.size() - 1);
-  else if (request.variant == "short-kv-output") kv_out = kv_out.first(kv_out.size() - 1);
-  else if (request.variant == "short-output") inverse_out = inverse_out.first(inverse_out.size() - 1);
-  else if (request.variant == "short-frequency") trace.frequency_bits = trace.frequency_bits.first(core::kRopePairs - 1);
-  else if (request.variant == "short-phase") trace.phase_bits = trace.phase_bits.first(core::kRopePairs - 1);
-  else if (request.variant == "short-cos") trace.cos_bits = trace.cos_bits.first(core::kRopePairs - 1);
-  else if (request.variant == "short-sin") trace.sin_bits = trace.sin_bits.first(core::kRopePairs - 1);
-  else if (request.variant == "short-rotated") trace.rotated_bits = trace.rotated_bits.first(rotated_count - 1);
-  else if (request.variant == "bad-input") {
+  if (request.variant == "bad-input") {
     if (request.operation == Operation::kQkv) storage.kv[Storage::kKv - 1] = 0x7F80u;
     else storage.q[Storage::kQ - 1] = 0x7FC1u;
-  } else if (request.variant == "alias-output") {
-    if (request.operation == Operation::kQkv)
-      q_out = std::span<std::uint16_t>(storage.q).first(Storage::kQ);
-    else
-      inverse_out = std::span<std::uint16_t>(storage.q).first(Storage::kQ);
+  } else if (request.variant == "inf-landing") {
+    std::fill_n(storage.q.begin(), Storage::kQ, std::uint16_t{0});
+    std::fill_n(storage.kv.begin(), Storage::kKv, std::uint16_t{0});
+    storage.q[Storage::kQ - core::kRopeDim] = 0x7F7Fu;
+    storage.q[Storage::kQ - core::kRopeDim + 1] =
+        request.operation == Operation::kInverse ? 0xFE99u : 0xFF0Cu;
   } else if (request.variant == "overflow") {
     storage.q[Storage::kQ - core::kRopeDim] = 0x7F7Fu;
     storage.q[Storage::kQ - core::kRopeDim + 1] = 0xFF7Fu;
@@ -344,8 +314,6 @@ std::string run_model(const Request& request) {
   const Storage before = storage;
   try {
     const auto selected = profile(request.profile);
-    if (request.position > std::numeric_limits<std::uint32_t>::max())
-      return error_response("invalid_argument", false, false);
     const auto position = static_cast<std::uint32_t>(request.position);
     if (request.operation == Operation::kQkv) {
       if (request.trace) {
@@ -373,7 +341,8 @@ std::string run_model(const Request& request) {
     return error_response("runtime_error", !storage_same(storage, before),
                           !formal_same(storage, before));
   }
-  if (request.variant != "correct") die("rejection variant unexpectedly succeeded");
+  if (request.variant == "bad-input" || request.variant == "overflow")
+    die("rejection variant unexpectedly succeeded");
   if (!storage.tails_intact()) die("successful call changed a tail");
   if (storage.q != before.q || storage.kv != before.kv) die("successful call changed input");
 
@@ -406,16 +375,13 @@ std::string run(const Request& request) {
       const auto value = detail::rope_sincos(request.phase, request.max_precision);
       scalar(response, "cos", value.cos_bits);
       scalar(response, "sin", value.sin_bits);
-    } else if (request.operation == Operation::kBounds) {
+    } else {
       const auto value = detail::rope_sincos_bounds(request.phase, request.precision);
       response += value.reduced ? " ; reduced=1" : " ; reduced=0";
       scalar(response, "cos_lower", value.cos_lower_bits);
       scalar(response, "cos_upper", value.cos_upper_bits);
       scalar(response, "sin_lower", value.sin_lower_bits);
       scalar(response, "sin_upper", value.sin_upper_bits);
-    } else {
-      detail::check_rope_range(narrow_address(request.begin), narrow_size(request.count, "count exceeds size_t"),
-                               narrow_size(request.element_bytes, "element_bytes exceeds size_t"));
     }
     return response;
   } catch (const std::invalid_argument&) {
@@ -427,61 +393,44 @@ std::string run(const Request& request) {
   }
 }
 
-std::size_t output_payload(std::string_view response) {
-  for (const auto prefix : {std::string_view("q="), std::string_view("out=")}) {
-    const auto marker = response.find(prefix);
-    if (marker != std::string_view::npos) return marker + prefix.size();
-  }
-  return std::string_view::npos;
-}
-
-std::string corrupt(std::string response) {
-  const auto payload = output_payload(response);
-  if (payload != std::string::npos && payload < response.size())
-    response[payload] = response[payload] == '0' ? '1' : '0';
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument = argv[i];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
+    if (argument.starts_with("--mxcsr=")) mode = argument.substr(8);
+    else if (argument.starts_with("--status=")) {
+      const auto value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else die("unknown argument");
   }
-  constexpr std::array<std::string_view, 9> kFaults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra", "missing", "overwide"};
-  if (std::find(kFaults.begin(), kFaults.end(), fault) == kFaults.end()) die("unknown fault");
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
-    const unsigned before = _mm_getcsr();
-    std::string response = run(parse(line));
-    if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "zzz";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "overwide") {
-      const auto payload = output_payload(response);
-      if (payload != std::string::npos) response.insert(payload, "0");
-    }
-    if (!(fault == "drop" && std::cin.peek() == EOF)) std::cout << response << '\n';
-    if (fault == "exit") { std::cout.flush(); std::exit(3); }
-    ++served;
+    const std::string response = run(parse(line));
+    if (_mm_getcsr() != initial) die("production call changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

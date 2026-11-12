@@ -22,8 +22,10 @@ void trace_attention_projection(std::span<const std::uint16_t> input,
                                 std::span<std::uint16_t> kv_out,
                                 AttentionProjectionTrace trace);
 
-// Small shape probes share the public core; scalar validation permits safe
-// overflow tests without constructing fictitious spans (P0038).
+// Small shape probes share the public core (P0038). The shape check requires
+// positive D, R, heads and head_dim, multiples of 32 for D, R and head_dim, and R
+// and head_dim at most 2**24; it returns heads*head_dim and throws
+// std::invalid_argument otherwise.
 std::size_t check_attention_projection_shape(AttentionProjectionShape shape);
 void attention_projection_for_shape(std::span<const std::uint16_t> input,
                                     AttentionProjectionParams params,

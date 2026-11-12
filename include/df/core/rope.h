@@ -4,8 +4,11 @@
 #include <cstdint>
 #include <span>
 
-// P0040 model-specialized RoPE under docs/ATTENTION.md. Payloads remain stable during
-// the call; formal outputs are committed only after every rotated tail succeeds.
+// P0040 model-specialized RoPE under docs/ATTENTION.md. A position below
+// kRopeContext, a valid profile, the complete model Q and KV lengths and output and
+// workspace capacities are preconditions. Nonfinite inputs and nonfinite rotated
+// values throw std::invalid_argument; formal outputs are written only after every
+// rotated tail succeeds.
 namespace df::core {
 
 // Fixed model dimensions and position limit are defined in docs/MODEL.md.

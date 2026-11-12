@@ -14,6 +14,8 @@ struct AttentionOutputProjectionTrace {
   std::span<std::uint8_t> wo_b_codes, wo_b_scales;
 };
 
+// Positive G, N and K with D and G*N positive multiples of 32; returns G*N and
+// throws std::invalid_argument otherwise.
 std::size_t check_attention_output_projection_shape(
     AttentionOutputProjectionShape shape);
 

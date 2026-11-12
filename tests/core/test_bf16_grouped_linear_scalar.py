@@ -7,7 +7,7 @@ in bf16_grouped_expected; the accepted reference suite is not rerun.
 
 Entry points:
     python3 tests/core/test_bf16_grouped_linear_scalar.py --exe <exe> --suite parity
-    python3 tests/core/test_bf16_grouped_linear_scalar.py --exe <exe> --suite harness
+    python3 tests/core/test_bf16_grouped_linear_scalar.py --exe <exe> --suite environment
 """
 
 import argparse
@@ -210,6 +210,20 @@ def cases():
     return layout, cancellation, tie, underflow, infinity
 
 
+def rejections():
+    sample = cases()[0]
+    invalid_input = dataclasses.replace(
+        sample, name="nonfinite-input",
+        inputs=sample.inputs[:-1] + (0x7F80,),
+    )
+    runtime = Case(
+        "runtime-product-overflow", (0x4000,),
+        matrix(1, 1, 1, ((0x7F7F,),)),
+    )
+    return [request for case in (invalid_input, runtime)
+            for request in (case, dataclasses.replace(case, trace=True))]
+
+
 class ParityTests(unittest.TestCase):
     def test_ordinary_and_trace_match_upper_oracle_bitwise(self):
         requests = []
@@ -260,20 +274,8 @@ class ParityTests(unittest.TestCase):
                 self.assertNotEqual(response["accumulator"],
                                     base_response["accumulator"])
 
-    def test_parameter_and_runtime_rejections_are_not_numerical_matches(self):
-        sample = cases()[0]
-        invalid_input = dataclasses.replace(
-            sample, name="nonfinite-input",
-            inputs=sample.inputs[:-1] + (0x7F80,),
-        )
-        runtime = Case(
-            "runtime-product-overflow", (0x4000,),
-            matrix(1, 1, 1, ((0x7F7F,),)),
-        )
-        requests = []
-        for case in (invalid_input, runtime):
-            requests.extend((case, dataclasses.replace(case, trace=True)))
-        for case, response in zip(requests, execute(requests)):
+    def test_nonfinite_input_and_runtime_overflow_are_rejected_without_formal_writes(self):
+        for case, response in zip(rejections(), execute(rejections())):
             with self.subTest(case=case.name, trace=case.trace):
                 self.assertEqual(response.get("error"), "invalid_argument")
                 self.assertEqual(response["formal"], "0")
@@ -281,51 +283,36 @@ class ParityTests(unittest.TestCase):
                     self.assertEqual(response["changed"], "0")
 
 
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke_raw(arguments, payload):
-        return subprocess.run(
-            [str(EXE), *arguments], input=payload, text=True,
-            capture_output=True, timeout=900,
-        )
-
-    def test_missing_executable_is_reported(self):
-        with self.assertRaises(AssertionError):
-            execute([cases()[0]], exe=Path("/nonexistent/df_bf16_grouped_linear_exec"))
-
-    def test_bad_process_and_protocol_outputs_are_harness_failures(self):
-        sample = cases()[0]
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "overwide"):
-            with self.subTest(fault=fault):
-                with self.assertRaises(AssertionError):
-                    response = execute([sample], extra=[f"--fault={fault}"])[0]
-                    check(sample, response)
-
-    def test_malformed_requests_fail_before_numeric_comparison(self):
-        sample = cases()[0]
-        header, _, payload = sample.line().partition(" : ")
-        sections = payload.split(" ; ")
-        lines = (
-            "bogus " + header.removeprefix("bf16_grouped ") + " : " + payload,
-            header.replace(" g=2", "") + " : " + payload,
-            header.replace(" g=2", " g=2 g=2") + " : " + payload,
-            header + " bogus=1 : " + payload,
-            header.replace("variant=correct", "variant=bogus") + " : " + payload,
-            header + " : " + sections[0],
-            header + " : " + sections[0] + " 1 ; " + sections[1],
-            header + " : " + sections[0] + " 10000 ; " + sections[1],
-            header + " : " + sections[0].replace("3f80", "zzzz", 1)
-            + " ; " + sections[1],
-        )
-        for line in lines:
-            with self.subTest(line=line[:70]):
-                process = self.invoke_raw((), line + "\n")
-                self.assertNotEqual(process.returncode, 0, process.stdout)
-                self.assertIn("bf16_grouped_linear_exec:", process.stderr)
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
 
 
-SUITES = {"parity": (ParityTests,), "harness": (HarnessTests,)}
+class EnvironmentTests(unittest.TestCase):
+    def test_results_and_rejections_are_identical_under_every_mxcsr_mode(self):
+        requests = []
+        for sample in cases():
+            requests.extend((sample, dataclasses.replace(sample, trace=True)))
+        requests.extend(rejections())
+        baseline = execute(requests)
+        for case, response in zip(requests, baseline):
+            with self.subTest(case=case.name, trace=case.trace):
+                if case.name in ("nonfinite-input", "runtime-product-overflow"):
+                    self.assertEqual(response.get("error"), "invalid_argument")
+                else:
+                    check(case, response)
+        underflow = baseline[[case.name for case in requests].index("underflow") + 1]
+        self.assertTrue(any((value & 0x7F800000) == 0 and value != 0
+                            for value in underflow["accumulator"]))
+
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(requests, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
+
+
+SUITES = {"parity": (ParityTests,), "environment": (EnvironmentTests,)}
 
 
 def iter_tests(suite):

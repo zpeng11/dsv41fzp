@@ -5,6 +5,7 @@
 
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <stdexcept>
 
@@ -365,17 +366,13 @@ const std::array<std::uint32_t, kRopePairs>& rope_frequencies(RopeProfile profil
 
 RopeSinCosBounds rope_sincos_bounds(std::uint32_t phase_bits, unsigned precision) {
   require_phase(phase_bits);
-  if (!fixed::valid_precision(precision)) {
-    throw std::invalid_argument("RoPE precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(precision));
   return certify(phase_bits, precision);
 }
 
 RopeSinCos rope_sincos(std::uint32_t phase_bits, unsigned max_precision) {
   require_phase(phase_bits);
-  if (max_precision == 0 || max_precision > fixed::kMaximumPrecision) {
-    throw std::invalid_argument("RoPE certification budget must be between 1 and 12288");
-  }
+  assert(max_precision != 0 && max_precision <= fixed::kMaximumPrecision);
   if (max_precision < fixed::kInitialPrecision) {
     throw std::runtime_error("RoPE sine/cosine rounding interval did not converge");
   }

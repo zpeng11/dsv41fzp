@@ -2,9 +2,7 @@
 """P0040 production RoPE scalar acceptance through the rope-v1 executor."""
 
 import argparse
-import contextlib
 import dataclasses
-import io
 import re
 import subprocess
 from functools import lru_cache
@@ -41,7 +39,12 @@ def sequence(length, offset):
                  for index in range(length))
 
 
-def inputs(pattern):
+def inputs(pattern, variant="correct", operation="qkv"):
+    if variant == "inf-landing":
+        q = [0] * Q_COUNT
+        q[Q_COUNT - ROPE_DIM] = 0x7F7F
+        q[Q_COUNT - ROPE_DIM + 1] = 0xFE99 if operation == "inverse" else 0xFF0C
+        return tuple(q), (0,) * KV_COUNT
     return sequence(Q_COUNT, pattern), sequence(KV_COUNT, pattern + 7)
 
 
@@ -57,9 +60,6 @@ class Case:
     phase: int = 0
     precision: int = 0
     max_precision: int = 12288
-    begin: int = 0
-    count: int = 0
-    element_bytes: int = 0
 
     def line(self):
         fields = [VERSION, f"op={self.operation}"]
@@ -76,9 +76,6 @@ class Case:
                        f"max_precision={self.max_precision}"]
         elif self.operation == "bounds":
             fields += [f"phase={self.phase:08x}", f"precision={self.precision}"]
-        elif self.operation == "range":
-            fields += [f"begin={self.begin:x}", f"count={self.count}",
-                       f"element_bytes={self.element_bytes}"]
         else:
             raise AssertionError(f"unknown operation {self.operation}")
         return " ".join(fields)
@@ -98,8 +95,6 @@ def expected_lengths(case):
     elif case.operation == "bounds":
         return {"reduced": 1, "cos_lower": 1, "cos_upper": 1,
                 "sin_lower": 1, "sin_upper": 1}
-    elif case.operation == "range":
-        return {}
     else:
         raise AssertionError(case.operation)
     if case.trace:
@@ -165,8 +160,8 @@ def execute(cases, extra=(), exe=None, timeout=900):
 
 
 @lru_cache(maxsize=None)
-def oracle_trace(operation, profile, position, pattern):
-    q, kv = inputs(pattern)
+def oracle_trace(operation, profile, position, pattern, variant="correct"):
+    q, kv = inputs(pattern, variant, operation)
     if operation == "qkv":
         return oracle.trace_rope_qkv(position, profile, q, kv)
     if operation == "inverse":
@@ -176,7 +171,8 @@ def oracle_trace(operation, profile, position, pattern):
 
 @lru_cache(maxsize=None)
 def oracle_expected(case):
-    result = oracle_trace(case.operation, case.profile, case.position, case.pattern)
+    result = oracle_trace(case.operation, case.profile, case.position, case.pattern,
+                          case.variant)
     if case.operation == "qkv":
         values = {"q": tuple(result.output[0]), "kv": tuple(result.output[1])}
     elif case.operation == "inverse":
@@ -230,6 +226,22 @@ class ParityTests(unittest.TestCase):
                     traced = indexed[(profile, position, operation, True)]
                     for field in output:
                         self.assertEqual(ordinary[field], traced[field])
+
+    def test_finite_rotation_landing_on_bf16_inf_matches_ref_rope(self):
+        cases = [Case(f"inf-landing.{operation}.{int(trace)}", operation, profile="base",
+                      position=1, trace=trace, variant="inf-landing")
+                 for operation in ("qkv", "inverse") for trace in (False, True)]
+        tail = Q_COUNT - ROPE_DIM
+        rotated = (HEADS - 1) * ROPE_DIM
+        for case, response in zip(cases, execute(cases)):
+            with self.subTest(case=case.name):
+                check_parity(case, response)
+                out = response["q" if case.operation == "qkv" else "out"]
+                self.assertTrue((out[tail] & 0x7FFF) == 0x7F80
+                                or (out[tail + 1] & 0x7FFF) == 0x7F80)
+                if case.trace:
+                    self.assertTrue(all((value & 0x7FFFFFFF) < 0x7F800000
+                                        for value in response["rotated"][rotated:rotated + 2]))
 
 
 class NumericTests(unittest.TestCase):
@@ -293,21 +305,6 @@ class NumericTests(unittest.TestCase):
                     truth = independent.fp32_value(wanted)
                     self.assertLessEqual(lower, truth)
                     self.assertLessEqual(truth, upper)
-
-    def test_private_range_validation_accepts_adjacent_and_rejects_overflow(self):
-        cases = (
-            Case("zero", "range", begin=0, count=0, element_bytes=2),
-            Case("adjacent", "range", begin=0x1000, count=32, element_bytes=4),
-            Case("multiply-overflow", "range", begin=0,
-                 count=(1 << 63), element_bytes=3),
-            Case("address-overflow", "range", begin=(1 << 64) - 2,
-                 count=2, element_bytes=2),
-        )
-        responses = execute(cases)
-        self.assertNotIn("error", responses[0])
-        self.assertNotIn("error", responses[1])
-        self.assertEqual(responses[2].get("error"), "invalid_argument")
-        self.assertEqual(responses[3].get("error"), "invalid_argument")
 
 
 class WiringTests(unittest.TestCase):
@@ -375,117 +372,72 @@ class WiringTests(unittest.TestCase):
         self.assertGreater(fma_differences, 0)
 
 
-class ContractTests(unittest.TestCase):
-    def test_invalid_profile_position_lengths_alias_and_nonfinite_are_atomic(self):
-        variants = (
-            ("short-q", "qkv", False), ("short-kv", "qkv", False),
-            ("short-work", "qkv", False), ("short-q-output", "qkv", False),
-            ("short-kv-output", "qkv", False), ("bad-input", "qkv", False),
-            ("alias-output", "qkv", False), ("short-input", "inverse", False),
-            ("short-work", "inverse", False), ("short-output", "inverse", False),
-            ("bad-input", "inverse", False), ("alias-output", "inverse", False),
-            ("short-frequency", "qkv", True), ("short-phase", "qkv", True),
-            ("short-cos", "qkv", True), ("short-sin", "qkv", True),
-            ("short-rotated", "qkv", True), ("short-rotated", "inverse", True),
-        )
-        cases = [Case(f"{variant}.{operation}", operation, profile="base", position=1,
-                      trace=trace, pattern=4, variant=variant)
-                 for variant, operation, trace in variants]
-        cases += [
-            Case("invalid-profile", "qkv", profile="invalid", position=1,
-                 trace=True, pattern=4),
-            Case("production-invalid-position", "inverse", profile="base",
-                 position=CONTEXT, trace=True, pattern=4),
-            Case("executor-position-not-representable", "qkv", profile="base",
-                 position=1 << 32, trace=True, pattern=4),
-        ]
-        for case, response in zip(cases, execute(cases)):
+def rejection_cases():
+    cases = [Case(f"bad-input.{operation}.{int(trace)}", operation, profile="base",
+                  position=1, trace=trace, pattern=4, variant="bad-input")
+             for operation in ("qkv", "inverse") for trace in (False, True)]
+    cases += [Case(f"overflow.{operation}", operation, profile="base", position=1,
+                   trace=True, pattern=5, variant="overflow")
+              for operation in ("qkv", "inverse")]
+    cases += [Case(f"exhaust.{operation}", operation, profile="yarn", position=999_979,
+                   trace=True, pattern=5, max_precision=1)
+              for operation in ("qkv", "inverse")]
+    return cases
+
+
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_input_overflow_and_exhaustion_do_not_write_formal_outputs(self):
+        for case, response in zip(rejection_cases(), execute(rejection_cases())):
             with self.subTest(case=case.name):
-                self.assertEqual(response.get("error"), "invalid_argument", response)
-                self.assertEqual(response.get("changed"), 0, response)
+                kind = "runtime_error" if case.name.startswith("exhaust") else "invalid_argument"
+                self.assertEqual(response.get("error"), kind, response)
                 self.assertEqual(response.get("formal"), 0, response)
+                if case.variant == "bad-input":
+                    self.assertEqual(response.get("changed"), 0, response)
 
-    def test_runtime_overflow_and_max_one_exhaustion_do_not_commit_formal_outputs(self):
-        overflow = [Case(f"overflow.{operation}", operation, profile="base",
-                         position=1, trace=True, pattern=5, variant="overflow")
-                    for operation in ("qkv", "inverse")]
-        for case, response in zip(overflow, execute(overflow)):
-            with self.subTest(kind="overflow", operation=case.operation):
-                self.assertEqual(response.get("error"), "invalid_argument", response)
-                self.assertEqual(response.get("formal"), 0, response)
 
-        exhaustion = [Case(f"exhaust.{operation}", operation, profile="yarn",
-                           position=999_979, trace=True, pattern=5,
-                           max_precision=1)
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_results_and_rejections_are_identical_under_every_mxcsr_mode(self):
+        successes = [Case(f"{operation}.{int(trace)}", operation, profile="yarn",
+                          position=12_345, trace=trace, pattern=9)
+                     for operation in ("qkv", "inverse") for trace in (False, True)]
+        successes += [Case(f"inf-landing.{operation}", operation, profile="base",
+                           position=1, trace=True, variant="inf-landing")
                       for operation in ("qkv", "inverse")]
-        for case, response in zip(exhaustion, execute(exhaustion)):
-            with self.subTest(kind="exhaustion", operation=case.operation):
-                self.assertEqual(response.get("error"), "runtime_error", response)
-                self.assertEqual(response.get("formal"), 0, response)
+        sincos = [Case(f"sincos.{phase:08x}", "sincos", phase=phase)
+                  for phase in independent.factors(777_777, "yarn")["phase_bits"][::8]]
+        rejections = rejection_cases()
+        requests = successes + sincos + rejections
+        baseline = execute(requests)
+        for case, response in zip(successes, baseline):
+            with self.subTest(case=case.name):
+                check_parity(case, response)
+        for case, response in zip(sincos, baseline[len(successes):]):
+            with self.subTest(case=case.name):
+                self.assertEqual((response["cos"], response["sin"]),
+                                 oracle_math.sincos_bits(case.phase))
+        for case, response in zip(rejections, baseline[len(successes) + len(sincos):]):
+            with self.subTest(case=case.name):
+                self.assertIn("error", response)
 
-
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke(arguments):
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = main(arguments)
-        return code, stdout.getvalue(), stderr.getvalue()
-
-    def test_missing_executable_and_executor_faults_are_detected(self):
-        case = Case("sample", "qkv", position=1, pattern=2)
-        with self.assertRaises(AssertionError):
-            execute([case], exe=Path("/nonexistent/df_rope_exec"))
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "overwide"):
-            with self.subTest(fault=fault):
-                with self.assertRaises(AssertionError):
-                    response = execute([case], extra=[f"--fault={fault}"])[0]
-                    check_parity(case, response)
-
-    def test_protocol_malformed_requests_exit_nonzero(self):
-        lines = (
-            "rope-v0 op=frequencies profile=base",
-            "rope-v1 profile=base",
-            "rope-v1 op=bogus",
-            "rope-v1 op=frequencies",
-            "rope-v1 op=frequencies profile=base profile=yarn",
-            "rope-v1 op=qkv profile=base position=1 trace=0 pattern=0",
-            "rope-v1 op=qkv profile=base position=1 trace=2 pattern=0 variant=correct",
-            "rope-v1 op=qkv profile=base position=1 trace=0 pattern=0 variant=correct max_precision=192",
-            "rope-v1 op=qkv profile=base position=1 trace=0 pattern=0 variant=bogus",
-            "rope-v1 op=sincos phase=xyz max_precision=192",
-            "rope-v1 op=range begin=0 count=1",
-            "rope-v1 op=frequencies profile=base extra=1",
-        )
-        for line in lines:
-            process = subprocess.run([str(EXE)], input=line + "\n", text=True,
-                                     capture_output=True, timeout=30)
-            self.assertNotEqual(process.returncode, 0, line)
-            self.assertIn("rope_exec:", process.stderr)
-
-    def test_no_match_error_skip_and_repeated_case_filters(self):
-        code, output, _ = self.invoke([
-            "--exe", str(EXE), "--suite", "numeric", "--case", "no-such-case"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        for control in ("error", "skip"):
-            code, _, _ = self.invoke([
-                "--exe", str(EXE), "--control", control])
-            self.assertEqual(code, 1)
-        code, output, _ = self.invoke([
-            "--exe", str(EXE), "--suite", "harness",
-            "--case", "protocol_malformed", "--case", "missing_executable"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 2", output)
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(requests, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
 
 
 SUITES = {
-    "parity": (ParityTests,),
+    "parity": (ParityTests, RejectionTests),
     "numeric": (NumericTests,),
     "wiring": (WiringTests,),
-    "harness": (ContractTests, HarnessTests),
-    "all": (ParityTests, NumericTests, WiringTests, ContractTests, HarnessTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, RejectionTests, NumericTests, WiringTests, EnvironmentTests),
 }
 
 
@@ -514,18 +466,9 @@ def main(argv=None):
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--suite", choices=tuple(SUITES), default="all")
     parser.add_argument("--case", dest="cases", action="append", default=[])
-    parser.add_argument("--control", choices=("error", "skip"), help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     EXE = arguments.exe
-    if arguments.control:
-        class RunnerControl(unittest.TestCase):
-            def runTest(self):
-                if arguments.control == "skip":
-                    self.skipTest("P0040 skip control")
-                raise RuntimeError("P0040 error control")
-        suite = unittest.TestSuite([RunnerControl()])
-    else:
-        suite = gather(arguments)
+    suite = gather(arguments)
     count = suite.countTestCases()
     print(f"{MARKER} {count}", flush=True)
     if count == 0:

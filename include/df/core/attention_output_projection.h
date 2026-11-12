@@ -7,7 +7,9 @@
 #include <span>
 
 // P0039 fixed-model single-token output projection under
-// docs/ATTENTION.md section 2.2.
+// docs/ATTENTION.md section 2.2. Matrix shapes and workspace capacities are
+// preconditions; each stage checks the encodings it consumes, so a failure may
+// change workspace prefixes only, while out is written after both stages succeed.
 namespace df::core {
 
 struct AttentionOutputProjectionParams {

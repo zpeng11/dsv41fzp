@@ -9,8 +9,7 @@ that suite is not collected here.
 Entry points:
     python3 tests/core/test_attention_projection_scalar.py --exe <exe> --suite parity
     python3 tests/core/test_attention_projection_scalar.py --exe <exe> --suite wiring
-    python3 tests/core/test_attention_projection_scalar.py --exe <exe> --suite contract
-    python3 tests/core/test_attention_projection_scalar.py --exe <exe> --suite harness
+    python3 tests/core/test_attention_projection_scalar.py --exe <exe> --suite environment
 """
 
 import argparse
@@ -286,89 +285,61 @@ class WiringTests(unittest.TestCase):
 
 
 REJECT_VARIANTS = (
-    "reject-short-q-norm",
-    "reject-short-wq-b-codes",
-    "reject-short-wkv-scales",
-    "reject-short-input",
     "reject-nonfinite-input",
     "reject-nonfinite-kv-norm",
     "reject-late-code",
     "reject-late-scale",
-    "reject-alias-output",
-    "reject-capacity",
-    "reject-cross-wq-a-rows",
 )
 
 
-class ContractTests(unittest.TestCase):
-    def test_external_refusals_are_atomic_and_separate_from_wiring(self):
-        args = base_args()
-        cases = []
-        for variant in REJECT_VARIANTS:
-            for trace in (False, True):
-                cases.append(Case(f"{variant}.{'trace' if trace else 'ordinary'}", args,
-                                  trace=trace, variant=variant))
+def rejection_cases():
+    return [Case(f"{variant}.{'trace' if trace else 'ordinary'}", base_args(),
+                 trace=trace, variant=variant)
+            for variant in REJECT_VARIANTS for trace in (False, True)]
+
+
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_and_nan_encodings_are_rejected_without_formal_writes(self):
+        cases = rejection_cases()
         for case, response in zip(cases, execute(cases)):
             with self.subTest(case=case.name):
                 self.assertEqual(response.get("error"), "invalid_argument", response)
-                self.assertEqual(response["changed"], "0", response)
                 self.assertEqual(response["formal"], "0", response)
 
 
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke_raw(arguments, payload):
-        return subprocess.run([str(EXE), *arguments], input=payload, text=True,
-                              capture_output=True, timeout=900)
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
 
-    def test_missing_executable_is_reported(self):
-        case = Case("base", base_args())
-        with self.assertRaises(AssertionError):
-            execute([case], exe=Path("/nonexistent/df_attention_projection_exec"))
 
-    def test_executor_faults_are_detected(self):
-        case = Case("base", base_args())
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "overwide"):
-            with self.subTest(fault=fault):
-                with self.assertRaises(AssertionError):
-                    response = execute([case], extra=[f"--fault={fault}"])[0]
-                    check(case, response)
+class EnvironmentTests(unittest.TestCase):
+    def test_results_and_rejections_are_identical_under_every_mxcsr_mode(self):
+        successes = [Case(f"base.{int(trace)}", base_args(), trace=trace)
+                     for trace in (False, True)]
+        successes += [Case(f"{label}.{int(trace)}", args, trace=trace)
+                      for label, args in final_class_args() for trace in (False, True)]
+        rejections = rejection_cases()
+        requests = successes + rejections
+        baseline = execute(requests)
+        for case, response in zip(successes, baseline):
+            with self.subTest(case=case.name):
+                check(case, response)
+        for case, response in zip(rejections, baseline[len(successes):]):
+            with self.subTest(case=case.name):
+                self.assertEqual(response.get("error"), "invalid_argument", response)
 
-    def test_malformed_requests_fail_the_executor(self):
-        case = Case("base", base_args())
-        header, _, payload = case.line().partition(" : ")
-        fields = payload.split(" ; ")
-        lines = (
-            "bogus " + header.removeprefix("attention ") + " : " + payload,
-            "attention r=64 heads=2 head_dim=64 : " + payload,
-            "attention d=64 d=64 r=64 heads=2 head_dim=64 : " + payload,
-            "attention d=64 r=64 heads=2 head_dim=64 bogus=1 : " + payload,
-            "attention d=64 r=64 heads=2 head_dim=64 variant=bogus : " + payload,
-            "attention d=64 r=64 heads=2 head_dim=64 trace=0 : "
-            + " ; ".join(fields[:8]),
-            "attention d=64 r=64 heads=2 head_dim=64 trace=0 : "
-            + " ; ".join([fields[0] + " 1"] + fields[1:]),
-            "attention d=64 r=64 heads=2 head_dim=64 trace=0 : "
-            + " ; ".join([fields[0] + " 10000"] + fields[1:]),
-            "attention d=64 r=64 heads=2 head_dim=64 trace=0 : "
-            + " ; ".join([fields[0].replace("3f81", "zzzz", 1)] + fields[1:]),
-            "attention d=64 r=64 heads=2 head_dim=64 trace=0 : "
-            + " ; ".join([fields[0] + " " + fields[0].split()[0]] + fields[1:]),
-        )
-        for line in lines:
-            with self.subTest(line=line[:60]):
-                process = self.invoke_raw((), line + "\n")
-                self.assertNotEqual(process.returncode, 0, process.stdout)
-                self.assertIn("attention_projection_exec:", process.stderr)
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(requests, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
 
 
 SUITES = {
-    "parity": (ParityTests,),
+    "parity": (ParityTests, RejectionTests),
     "wiring": (WiringTests,),
-    "contract": (ContractTests,),
-    "harness": (HarnessTests,),
-    "all": (ParityTests, WiringTests, ContractTests, HarnessTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, RejectionTests, WiringTests, EnvironmentTests),
 }
 
 

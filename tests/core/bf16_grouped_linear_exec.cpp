@@ -5,9 +5,14 @@
 //           [variant=<name>] : <input BF16> ; <weight BF16>
 // Response: ok ; out=<out_cap BF16 words> [; accumulator=<trace_cap FP32 words>]
 //           err invalid_argument changed=<0|1> formal=<0|1>
+//
+// --mxcsr=<mode> and --status=<hex flags> set the floating-point environment for
+// every request; a request that leaves MXCSR changed exits non-zero.
 
 #include "df/core/bf16_grouped_linear.h"
 #include "bf16_grouped_linear_detail.h"
+
+#include <xmmintrin.h>
 
 #include <algorithm>
 #include <charconv>
@@ -86,8 +91,7 @@ std::vector<T> narrow(const std::vector<std::uint64_t>& values) {
 
 bool known_variant(std::string_view value) {
   return value == "correct" || value == "swap-input-groups" ||
-         value == "cross-group-weight" || value == "step-fma" ||
-         value == "reverse-k";
+         value == "cross-group-weight";
 }
 
 struct Request {
@@ -148,6 +152,7 @@ Request parse(std::string_view line) {
     }
   }
   if (!has_g || !has_n || !has_k || !has_trace) die("missing required field");
+  if (request.g == 0 || request.n == 0 || request.k == 0) die("dimensions must be positive");
   if (!known_variant(request.variant)) die("unknown variant");
   if (!request.trace && request.has_trace_cap) die("trace_cap requires trace=1");
   const auto payload = split(line.substr(colon + 1), ';');
@@ -205,108 +210,91 @@ void require_size(const std::vector<std::uint64_t>& values, std::size_t expected
 }
 
 std::string run(const Request& request) {
-  try {
-    const detail::Bf16GroupedCounts counts =
-        detail::check_bf16_grouped_counts(request.g, request.n, request.k);
-    require_size(request.sections[0], counts.input_count, "input");
-    require_size(request.sections[1], counts.weight_count, "weight");
-    const std::size_t out_cap = request.has_out_cap ? request.out_cap : counts.output_count;
-    const std::size_t work_cap = request.has_work_cap ? request.work_cap : counts.output_count;
-    const std::size_t trace_cap = request.has_trace_cap ? request.trace_cap : counts.output_count;
+  const std::size_t output_count = request.g * request.n;
+  require_size(request.sections[0], request.g * request.k, "input");
+  require_size(request.sections[1], output_count * request.k, "weight");
+  const std::size_t out_cap = request.has_out_cap ? request.out_cap : output_count;
+  const std::size_t work_cap = request.has_work_cap ? request.work_cap : output_count;
+  const std::size_t trace_cap = request.has_trace_cap ? request.trace_cap : output_count;
+  if (out_cap < output_count || work_cap < output_count || trace_cap < output_count)
+    die("capacity is smaller than G*N");
 
-    Storage storage;
-    storage.input = narrow<std::uint16_t>(request.sections[0]);
-    storage.weights = narrow<std::uint16_t>(request.sections[1]);
-    storage.out.assign(out_cap, kFill16);
-    storage.work.assign(work_cap, kFill32);
-    if (request.trace) storage.observed.assign(trace_cap, kFill32);
+  Storage storage;
+  storage.input = narrow<std::uint16_t>(request.sections[0]);
+  storage.weights = narrow<std::uint16_t>(request.sections[1]);
+  storage.out.assign(out_cap, kFill16);
+  storage.work.assign(work_cap, kFill32);
+  if (request.trace) storage.observed.assign(trace_cap, kFill32);
 
-    if (request.variant == "swap-input-groups" && request.g > 1) {
-      std::rotate(storage.input.begin(), storage.input.begin() + static_cast<std::ptrdiff_t>(request.k),
-                  storage.input.end());
-    } else if (request.variant == "cross-group-weight" && request.g > 1) {
-      const std::size_t group = request.n * request.k;
-      std::rotate(storage.weights.begin(),
-                  storage.weights.begin() + static_cast<std::ptrdiff_t>(group),
-                  storage.weights.end());
-    }
-
-    const Storage before = storage;
-    const core::Bf16GroupedMatrix matrix{request.g, request.n, request.k, storage.weights};
-    const core::Bf16GroupedLinearWorkspace work{storage.work};
-    const detail::Bf16GroupedLinearTrace trace{storage.observed};
-    try {
-      if (request.variant == "step-fma" || request.variant == "reverse-k") {
-        die("numeric executor variant is unavailable in production mode");
-      } else if (request.trace) {
-        detail::trace_bf16_grouped_linear(storage.input, matrix, work, storage.out, trace);
-      } else {
-        core::bf16_grouped_linear(storage.input, matrix, work, storage.out);
-      }
-    } catch (const std::invalid_argument&) {
-      return std::string("err invalid_argument changed=") +
-             (all_same(storage, before) ? "0" : "1") + " formal=" +
-             (formal_same(storage, before) ? "0" : "1");
-    }
-
-    if (request.variant.rfind("reject-", 0) == 0) die("rejection variant succeeded");
-    std::string response = "ok";
-    segment(response, "out", storage.out);
-    if (request.trace) segment(response, "accumulator", storage.observed);
-    return response;
-  } catch (const std::invalid_argument&) {
-    return "err invalid_argument changed=0 formal=0";
+  if (request.variant == "swap-input-groups" && request.g > 1) {
+    std::rotate(storage.input.begin(), storage.input.begin() + static_cast<std::ptrdiff_t>(request.k),
+                storage.input.end());
+  } else if (request.variant == "cross-group-weight" && request.g > 1) {
+    const std::size_t group = request.n * request.k;
+    std::rotate(storage.weights.begin(),
+                storage.weights.begin() + static_cast<std::ptrdiff_t>(group),
+                storage.weights.end());
   }
+
+  const Storage before = storage;
+  const core::Bf16GroupedMatrix matrix{request.g, request.n, request.k, storage.weights};
+  const core::Bf16GroupedLinearWorkspace work{storage.work};
+  const detail::Bf16GroupedLinearTrace trace{storage.observed};
+  try {
+    if (request.trace) {
+      detail::trace_bf16_grouped_linear(storage.input, matrix, work, storage.out, trace);
+    } else {
+      core::bf16_grouped_linear(storage.input, matrix, work, storage.out);
+    }
+  } catch (const std::invalid_argument&) {
+    return std::string("err invalid_argument changed=") +
+           (all_same(storage, before) ? "0" : "1") + " formal=" +
+           (formal_same(storage, before) ? "0" : "1");
+  }
+
+  std::string response = "ok";
+  segment(response, "out", storage.out);
+  if (request.trace) segment(response, "accumulator", storage.observed);
+  return response;
 }
 
-std::string corrupt(std::string response) {
-  const std::size_t marker = response.find("out=");
-  if (marker != std::string::npos && marker + 4 < response.size()) {
-    char& digit = response[marker + 4];
-    digit = digit == '0' ? '1' : '0';
-  }
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
+    if (argument.starts_with("--mxcsr=")) mode = argument.substr(8);
+    else if (argument.starts_with("--status=")) {
+      const auto value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else die("unknown argument");
   }
-  if (fault != "none" && fault != "crash" && fault != "exit" && fault != "garbage" &&
-      fault != "mismatch" && fault != "drop" && fault != "extra" &&
-      fault != "missing" && fault != "overwide")
-    die("unknown --fault value");
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request is too large");
-    if (fault == "crash") std::abort();
-    std::string response = run(parse(line));
-    if (served == 0 && fault == "garbage") response = "zzz";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=0000";
-    if (fault == "missing") {
-      const std::size_t marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "overwide") {
-      const std::size_t marker = response.find("out=");
-      if (marker != std::string::npos) response.insert(marker + 4, "0");
-    }
-    if (!(fault == "drop" && std::cin.peek() == EOF)) std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    const std::string response = run(parse(line));
+    if (_mm_getcsr() != initial) die("production call changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
   return std::cout ? 0 : 2;

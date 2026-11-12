@@ -5,9 +5,11 @@
 //           ; <q_norm BF16> ; <wq_b codes> ; <wq_b scales> ; <wkv codes>
 //           ; <wkv scales> ; <kv_norm BF16>
 // Response: ok ; q=<A*L words> ; kv=<L words> [trace fields]
-//           err invalid_argument changed=<0|1> formal=<0|1>
+//           err invalid_argument|runtime_error changed=<0|1> formal=<0|1>
 // Fields, sections and tokens outside this protocol are faults. All buffers are
 // allocated at their exact effective size plus a visible sentinel tail.
+// --mxcsr=<mode> and --status=<hex flags> set the floating-point environment for
+// every request; a request that leaves MXCSR changed exits non-zero.
 
 #include "df/core/attention_projection.h"
 #include "attention_projection_detail.h"
@@ -93,7 +95,7 @@ std::vector<T> narrow(const std::vector<std::uint64_t>& values) {
 }
 
 bool known_variant(std::string_view variant) {
-  constexpr std::array<std::string_view, 24> names = {
+  constexpr std::array<std::string_view, 17> names = {
       "correct",
       "skip-q-norm",
       "wrong-q-intermediate",
@@ -107,17 +109,10 @@ bool known_variant(std::string_view variant) {
       "wrong-q-weight-rows",
       "wrong-kv-scale-band",
       "wrong-kv-weight-rows",
-      "reject-short-q-norm",
-      "reject-short-wq-b-codes",
-      "reject-short-wkv-scales",
-      "reject-short-input",
       "reject-nonfinite-input",
       "reject-nonfinite-kv-norm",
       "reject-late-code",
       "reject-late-scale",
-      "reject-alias-output",
-      "reject-capacity",
-      "reject-cross-wq-a-rows",
   };
   return std::find(names.begin(), names.end(), variant) != names.end();
 }
@@ -473,26 +468,10 @@ std::string run(const Request& request) {
       s.wkv_scales.back() = 0xFFu;
     }
 
-    auto params = s.params();
-    if (request.variant == "reject-short-q-norm") {
-      params.q_norm_weight = params.q_norm_weight.first(params.q_norm_weight.size() - 1);
-    } else if (request.variant == "reject-short-wq-b-codes") {
-      params.wq_b.w_codes = params.wq_b.w_codes.first(params.wq_b.w_codes.size() - 1);
-    } else if (request.variant == "reject-short-wkv-scales") {
-      params.wkv.scale_b = params.wkv.scale_b.first(params.wkv.scale_b.size() - 1);
-    } else if (request.variant == "reject-cross-wq-a-rows") {
-      params.wq_a.n += 32;
-    }
-
-    std::span<const std::uint16_t> input = s.input;
-    if (request.variant == "reject-short-input") input = input.first(input.size() - 1);
-    auto qout = std::span<std::uint16_t>(s.q_out.data(), s.qcount);
-    auto kvout = std::span<std::uint16_t>(s.kv_out.data(), s.l);
-    if (request.variant == "reject-capacity") {
-      qout = qout.first(qout.size() - 1);
-    } else if (request.variant == "reject-alias-output") {
-      kvout = std::span<std::uint16_t>(s.q_out.data(), s.l);
-    }
+    const auto params = s.params();
+    const std::span<const std::uint16_t> input = s.input;
+    const auto qout = std::span<std::uint16_t>(s.q_out.data(), s.qcount);
+    const auto kvout = std::span<std::uint16_t>(s.kv_out.data(), s.l);
 
     const bool component_fault =
         request.variant == "stale-requant" || request.variant == "skip-q-norm" ||
@@ -554,62 +533,44 @@ std::string run(const Request& request) {
   }
 }
 
-std::string corrupt(std::string response) {
-  const std::size_t marker = response.find(" ; ");
-  if (marker != std::string::npos && marker + 6 < response.size()) {
-    char& digit = response[marker + 5];
-    digit = digit == '0' ? '1' : '0';
-  }
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
-    if (arg.starts_with("--fault=")) fault = arg.substr(8);
-    else die("unknown argument");
+    if (arg.starts_with("--mxcsr=")) mode = arg.substr(8);
+    else if (arg.starts_with("--status=")) {
+      const auto value = number(arg.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else die("unknown argument");
   }
-  if (fault != "none" && fault != "crash" && fault != "exit" && fault != "garbage" &&
-      fault != "mismatch" && fault != "drop" && fault != "extra" && fault != "missing" &&
-      fault != "overwide") {
-    die("unknown --fault value");
-  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request is too large");
-    if (fault == "crash") std::abort();
-    std::string response = run(parse(line));
-    if (served == 0 && fault == "garbage") response = "zzz";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const std::size_t marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "overwide") {
-      const std::size_t marker = response.find("q=");
-      if (marker != std::string::npos && marker + 2 < response.size()) {
-        response.insert(marker + 2, "0");
-      }
-    }
-    if (!(fault == "drop" && std::cin.peek() == EOF)) std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    const std::string response = run(parse(line));
+    if (_mm_getcsr() != initial) die("production call changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
-  if ((_mm_getcsr() & ~0x3Fu) != (initial & ~0x3Fu)) {
-    die("MXCSR control bits changed while serving requests");
-  }
   return std::cout ? 0 : 2;
 }

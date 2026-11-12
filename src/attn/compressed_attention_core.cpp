@@ -199,15 +199,8 @@ AttentionCoreCounts attention_core_counts_rows(AttentionCoreShape shape,
         "compressed attention groups must divide the attention width");
   }
   size.group_k = size.q_count / shape.groups;
-  const df::core::detail::Bf16GroupedCounts grouped =
-      df::core::detail::check_bf16_grouped_counts(shape.groups, shape.o_rank,
-                                                  size.group_k);
   size.middle = df::core::detail::check_attention_output_projection_shape(
       {shape.d, shape.groups, shape.o_rank, size.group_k});
-  if (grouped.input_count != size.q_count || grouped.output_count != size.middle) {
-    throw std::invalid_argument(
-        "compressed attention output projection shape is inconsistent");
-  }
 
   size.local_rows = std::min<std::size_t>(position, kWindow - 1);
   size.source_rows = checked_sum(
@@ -370,10 +363,9 @@ void validate_attention_core_metadata(
     throw std::invalid_argument(
         "compressed attention wo_a does not match the shape");
   }
-  const df::core::detail::Bf16GroupedCounts grouped =
-      df::core::detail::check_bf16_grouped_counts(
-          output.wo_a.g, output.wo_a.n, output.wo_a.k);
-  if (output.wo_a.weight_bf16.size() != grouped.weight_count) {
+  if (output.wo_a.weight_bf16.size() !=
+      checked_product(size.middle, size.group_k,
+                      "compressed attention count overflows size_t")) {
     throw std::invalid_argument(
         "compressed attention wo_a payload length does not match the shape");
   }

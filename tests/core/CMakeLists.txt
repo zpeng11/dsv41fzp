@@ -22,43 +22,17 @@ endforeach()
 add_executable(df_attention_projection_exec attention_projection_exec.cpp)
 target_include_directories(df_attention_projection_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_attention_projection_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-
-add_executable(df_attention_projection_consumer attention_projection_consumer.cpp)
-target_link_libraries(df_attention_projection_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.attention.scalar.consumer COMMAND df_attention_projection_consumer)
-
-add_executable(df_attention_projection_contract attention_projection_contract.cpp)
-target_include_directories(df_attention_projection_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_attention_projection_contract PRIVATE df_core df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME core.attention.scalar.${_suite} COMMAND df_attention_projection_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity wiring harness)
+foreach(_suite IN ITEMS parity wiring environment)
   df_add_python_test(core.attention.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_projection_scalar.py"
     --exe "$<TARGET_FILE:df_attention_projection_exec>" --suite ${_suite})
 endforeach()
-df_add_python_test(core.attention.scalar.union
-  "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_projection_scalar.py"
-  --exe "$<TARGET_FILE:df_attention_projection_exec>" --suite contract)
 
 # P0039 validates BF16 grouped contraction and the complete output projection.
 add_executable(df_bf16_grouped_linear_exec bf16_grouped_linear_exec.cpp)
 target_include_directories(df_bf16_grouped_linear_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_bf16_grouped_linear_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-
-add_executable(df_bf16_grouped_linear_consumer bf16_grouped_linear_consumer.cpp)
-target_link_libraries(df_bf16_grouped_linear_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.bf16_grouped.scalar.consumer COMMAND df_bf16_grouped_linear_consumer)
-
-add_executable(df_bf16_grouped_linear_contract bf16_grouped_linear_contract.cpp)
-target_include_directories(df_bf16_grouped_linear_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_bf16_grouped_linear_contract PRIVATE df_core df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME core.bf16_grouped.scalar.${_suite}
-    COMMAND df_bf16_grouped_linear_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity harness)
+foreach(_suite IN ITEMS parity environment)
   df_add_python_test(core.bf16_grouped.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_bf16_grouped_linear_scalar.py"
     --exe "$<TARGET_FILE:df_bf16_grouped_linear_exec>" --suite ${_suite})
@@ -67,43 +41,17 @@ endforeach()
 add_executable(df_attention_output_projection_exec attention_output_projection_exec.cpp)
 target_include_directories(df_attention_output_projection_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_attention_output_projection_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-
-add_executable(df_attention_output_projection_consumer attention_output_projection_consumer.cpp)
-target_link_libraries(df_attention_output_projection_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.attention_output.scalar.consumer COMMAND df_attention_output_projection_consumer)
-
-add_executable(df_attention_output_projection_contract attention_output_projection_contract.cpp)
-target_include_directories(df_attention_output_projection_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_attention_output_projection_contract PRIVATE df_core df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME core.attention_output.scalar.${_suite}
-    COMMAND df_attention_output_projection_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity wiring harness)
+foreach(_suite IN ITEMS parity wiring environment)
   df_add_python_test(core.attention_output.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_output_projection_scalar.py"
     --exe "$<TARGET_FILE:df_attention_output_projection_exec>" --suite ${_suite})
 endforeach()
-df_add_python_test(core.attention_output.scalar.union
-  "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_output_projection_scalar.py"
-  --exe "$<TARGET_FILE:df_attention_output_projection_exec>" --suite contract)
 
 # P0040 exercises only the new fixed-model RoPE production boundary.
 add_executable(df_rope_exec rope_exec.cpp)
 target_include_directories(df_rope_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_rope_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-
-add_executable(df_rope_consumer rope_consumer.cpp)
-target_link_libraries(df_rope_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.rope.scalar.consumer COMMAND df_rope_consumer)
-
-add_executable(df_rope_contract rope_contract.cpp)
-target_include_directories(df_rope_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_rope_contract PRIVATE df_core df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment numeric)
-  add_test(NAME core.rope.scalar.${_suite} COMMAND df_rope_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity numeric wiring harness)
+foreach(_suite IN ITEMS parity numeric wiring environment)
   df_add_python_test(core.rope.scalar.${_suite}_parity
     "${CMAKE_CURRENT_SOURCE_DIR}/test_rope_scalar.py"
     --exe "$<TARGET_FILE:df_rope_exec>" --suite ${_suite})

@@ -44,14 +44,7 @@ Counts counts(Shape shape) {
 }
 
 template <class T>
-void check_range(std::span<T> values) {
-  df::core::detail::check_rope_range(
-      reinterpret_cast<std::uintptr_t>(values.data()), values.size(), sizeof(T));
-}
-
-template <class T>
 void exact(std::span<T> values, std::size_t count) {
-  check_range(values);
   if (values.size() != count) {
     throw std::invalid_argument("compressed KV input length differs from its shape");
   }
@@ -59,7 +52,6 @@ void exact(std::span<T> values, std::size_t count) {
 
 template <class T>
 void capacity(std::span<T> values, std::size_t count) {
-  check_range(values);
   if (values.size() < count) {
     throw std::invalid_argument("compressed KV output, workspace or trace capacity is too small");
   }
@@ -85,8 +77,6 @@ void metadata(std::span<const std::uint16_t> latent,
               const Trace* trace, const Counts& size, bool latent_ready) {
   if (latent_ready) {
     exact(latent, size.head);
-  } else {
-    (void)check_range(latent);
   }
   exact(params.wk_weight_bf16, size.weight);
   exact(params.k_norm_weight_bf16, size.index);
