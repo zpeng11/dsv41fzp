@@ -80,19 +80,3 @@ df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_rou
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")
 df_add_python_test(tools.ckpt_inventory "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_inventory.py")
-df_add_python_test(tools.ckpt_expert "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_expert.py"
-  --exe $<TARGET_FILE:df_quant_exec>)
-df_add_python_test(tools.ckpt_expert_mlp "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_expert_mlp.py"
-  --exe $<TARGET_FILE:df_quant_exec>)
-df_add_python_test(tools.ckpt_shared_expert "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_shared_expert.py"
-  --exe $<TARGET_FILE:df_quant_exec>)
-df_add_python_test(tools.ckpt_full_moe "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_full_moe.py"
-  --exe $<TARGET_FILE:df_full_moe_ckpt_exec>)
-df_add_python_test(tools.ckpt_ffn "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ffn.py"
-  --exe $<TARGET_FILE:df_ffn_ckpt_exec>)
-df_add_python_test(tools.ckpt_attention_projection "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_projection.py"
-  --exe $<TARGET_FILE:df_attention_projection_ckpt_exec>)
-df_add_python_test(tools.ckpt_attention_output_projection "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_output_projection.py"
-  --exe $<TARGET_FILE:df_attention_output_projection_ckpt_exec>)
-df_add_python_test(tools.ckpt_linear "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_linear.py"
-  --exe $<TARGET_FILE:df_quant_exec>)

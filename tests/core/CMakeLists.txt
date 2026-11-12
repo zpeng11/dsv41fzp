@@ -8,27 +8,6 @@ add_executable(df_full_moe_exec full_moe_exec.cpp)
 target_include_directories(df_full_moe_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_full_moe_exec PRIVATE df_core df_cxx_baseline df_sanitize)
 
-# P0034 test-only file-mapping executor for the real checkpoint closed loop; it links
-# the same production core and is exercised under the existing core sanitizer scope.
-add_executable(df_full_moe_ckpt_exec full_moe_ckpt_exec.cpp)
-target_include_directories(df_full_moe_ckpt_exec PRIVATE
-  "${PROJECT_SOURCE_DIR}/src/core" "${PROJECT_SOURCE_DIR}/src/quant")
-target_link_libraries(df_full_moe_ckpt_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-if(DF_TEST_SCOPE STREQUAL "core")
-  df_add_python_test(core.full_moe.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_full_moe.py"
-    --exe "$<TARGET_FILE:df_full_moe_ckpt_exec>")
-endif()
-
-# P0037 exercises FFN checkpoint binding without widening the sanitizer scope.
-add_executable(df_ffn_ckpt_exec ffn_ckpt_exec.cpp)
-target_include_directories(df_ffn_ckpt_exec PRIVATE
-  "${PROJECT_SOURCE_DIR}/src/core" "${PROJECT_SOURCE_DIR}/src/quant")
-target_link_libraries(df_ffn_ckpt_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-if(DF_TEST_SCOPE STREQUAL "core")
-  df_add_python_test(core.ffn.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ffn.py"
-    --exe "$<TARGET_FILE:df_ffn_ckpt_exec>")
-endif()
-
 # P0037 production FFN validation reuses the accepted Python trace as its oracle.
 add_executable(df_ffn_exec ffn_exec.cpp)
 target_include_directories(df_ffn_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
@@ -77,14 +56,6 @@ df_add_python_test(core.attention.scalar.union
   "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_projection_scalar.py"
   --exe "$<TARGET_FILE:df_attention_projection_exec>" --suite contract)
 
-add_executable(df_attention_projection_ckpt_exec attention_projection_ckpt_exec.cpp)
-target_include_directories(df_attention_projection_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_attention_projection_ckpt_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-if(DF_TEST_SCOPE STREQUAL "core")
-  df_add_python_test(core.attention.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_projection.py"
-    --exe "$<TARGET_FILE:df_attention_projection_ckpt_exec>")
-endif()
-
 # P0039 validates BF16 grouped contraction and the complete output projection.
 add_executable(df_bf16_grouped_linear_exec bf16_grouped_linear_exec.cpp)
 target_include_directories(df_bf16_grouped_linear_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
@@ -130,14 +101,6 @@ endforeach()
 df_add_python_test(core.attention_output.scalar.union
   "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_output_projection_scalar.py"
   --exe "$<TARGET_FILE:df_attention_output_projection_exec>" --suite contract)
-
-add_executable(df_attention_output_projection_ckpt_exec attention_output_projection_ckpt_exec.cpp)
-target_include_directories(df_attention_output_projection_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_attention_output_projection_ckpt_exec PRIVATE df_core df_quant df_cxx_baseline df_sanitize)
-if(DF_TEST_SCOPE STREQUAL "core")
-  df_add_python_test(core.attention_output.ckpt "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_attention_output_projection.py"
-    --exe "$<TARGET_FILE:df_attention_output_projection_ckpt_exec>")
-endif()
 
 # P0040 exercises only the new fixed-model RoPE production boundary.
 add_executable(df_rope_exec rope_exec.cpp)

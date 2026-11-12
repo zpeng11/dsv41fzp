@@ -25,13 +25,6 @@ df_add_python_test(attn.sparse_attention.scalar.contract_parity
   "${CMAKE_CURRENT_SOURCE_DIR}/test_sparse_attention_scalar.py"
   --exe "$<TARGET_FILE:df_sparse_attention_exec>" --suite contract)
 
-add_executable(df_sparse_attention_ckpt_exec sparse_attention_ckpt_exec.cpp)
-target_include_directories(df_sparse_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_sparse_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.sparse_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_sparse_attention.py"
-  --exe "$<TARGET_FILE:df_sparse_attention_ckpt_exec>")
-
 add_executable(df_swa_attention_exec swa_attention_exec.cpp)
 target_include_directories(df_swa_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_swa_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
@@ -52,13 +45,6 @@ foreach(_suite IN ITEMS parity contract harness)
     "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_attention_scalar.py"
     --exe "$<TARGET_FILE:df_swa_attention_exec>" --suite ${_suite})
 endforeach()
-
-add_executable(df_swa_attention_ckpt_exec swa_attention_ckpt_exec.cpp)
-target_include_directories(df_swa_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_swa_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.swa_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_attention.py"
-  --exe "$<TARGET_FILE:df_swa_attention_ckpt_exec>")
 
 add_executable(df_swa_sublayer_exec swa_sublayer_exec.cpp)
 target_include_directories(df_swa_sublayer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -81,13 +67,6 @@ foreach(_suite IN ITEMS parity contract harness)
     --exe "$<TARGET_FILE:df_swa_sublayer_exec>" --suite ${_suite})
 endforeach()
 
-add_executable(df_swa_sublayer_ckpt_exec swa_sublayer_ckpt_exec.cpp)
-target_include_directories(df_swa_sublayer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_swa_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.swa_sublayer.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_sublayer.py"
-  --exe "$<TARGET_FILE:df_swa_sublayer_ckpt_exec>")
-
 add_executable(df_engram_exec engram_exec.cpp)
 target_include_directories(df_engram_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_engram_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
@@ -108,13 +87,6 @@ foreach(_suite IN ITEMS parity contract harness)
     "${CMAKE_CURRENT_SOURCE_DIR}/test_engram_scalar.py"
     --exe "$<TARGET_FILE:df_engram_exec>" --suite ${_suite})
 endforeach()
-
-add_executable(df_engram_ckpt_exec engram_ckpt_exec.cpp)
-target_include_directories(df_engram_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_engram_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.engram.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_engram.py"
-  --exe "$<TARGET_FILE:df_engram_ckpt_exec>")
 
 add_executable(df_compressor_exec compressor_exec.cpp)
 target_include_directories(df_compressor_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -194,20 +166,6 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_full_indexer_exec>" --suite ${_driver_suite})
 endforeach()
 
-add_executable(df_full_indexer_ckpt_exec full_indexer_ckpt_exec.cpp)
-target_include_directories(df_full_indexer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_full_indexer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.full_indexer.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_full_indexer.py"
-  --exe "$<TARGET_FILE:df_full_indexer_ckpt_exec>")
-
-add_executable(df_compressed_kv_ckpt_exec compressed_kv_ckpt_exec.cpp)
-target_include_directories(df_compressed_kv_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_compressed_kv_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.compressed_kv.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressed_kv.py"
-  --exe "$<TARGET_FILE:df_compressed_kv_ckpt_exec>")
-
 add_executable(df_compressed_attention_exec compressed_attention_exec.cpp)
 target_include_directories(df_compressed_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_compressed_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
@@ -234,13 +192,6 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_compressed_attention_exec>" --suite ${_driver_suite})
 endforeach()
 
-add_executable(df_compressed_attention_ckpt_exec compressed_attention_ckpt_exec.cpp)
-target_include_directories(df_compressed_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_compressed_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.compressed_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressed_attention.py"
-  --exe "$<TARGET_FILE:df_compressed_attention_ckpt_exec>")
-
 add_executable(df_compressed_attention_runtime_exec compressed_attention_runtime_exec.cpp)
 target_include_directories(df_compressed_attention_runtime_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_compressed_attention_runtime_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
@@ -266,13 +217,6 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     "${CMAKE_CURRENT_SOURCE_DIR}/test_compressed_attention_runtime_scalar.py"
     --exe "$<TARGET_FILE:df_compressed_attention_runtime_exec>" --suite ${_driver_suite})
 endforeach()
-
-add_executable(df_compressed_attention_runtime_ckpt_exec compressed_attention_runtime_ckpt_exec.cpp)
-target_include_directories(df_compressed_attention_runtime_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_compressed_attention_runtime_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.compressed_attention_runtime.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressed_attention_runtime.py"
-  --exe "$<TARGET_FILE:df_compressed_attention_runtime_ckpt_exec>")
 
 add_executable(df_reuse_compressed_attention_exec reuse_compressed_attention_exec.cpp)
 target_include_directories(df_reuse_compressed_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -304,8 +248,8 @@ add_executable(df_reuse_compressed_attention_ckpt_exec reuse_compressed_attentio
 target_include_directories(df_reuse_compressed_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_reuse_compressed_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
 df_add_python_test(attn.reuse_compressed_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_reuse_compressed_attention.py"
-  --exe "$<TARGET_FILE:df_reuse_compressed_attention_ckpt_exec>")
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec ratio2_full_reuse --exe "$<TARGET_FILE:df_reuse_compressed_attention_ckpt_exec>")
 
 add_executable(df_candidate_indexer_exec candidate_indexer_exec.cpp)
 target_include_directories(df_candidate_indexer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -359,13 +303,6 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_ratio1_kv_exec>" --suite ${_driver_suite})
 endforeach()
 
-add_executable(df_ratio1_kv_ckpt_exec ratio1_kv_ckpt_exec.cpp)
-target_include_directories(df_ratio1_kv_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_kv_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.ratio1_kv.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_kv.py"
-  --exe "$<TARGET_FILE:df_ratio1_kv_ckpt_exec>")
-
 # P0056 explicit-pool Reindex production entry and incremental validation.
 add_executable(df_reindex_indexer_exec reindex_indexer_exec.cpp)
 target_include_directories(df_reindex_indexer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -392,21 +329,6 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     "${CMAKE_CURRENT_SOURCE_DIR}/test_reindex_indexer_scalar.py"
     --exe "$<TARGET_FILE:df_reindex_indexer_exec>" --suite ${_driver_suite})
 endforeach()
-
-# P0056 test-only source-to-Reindex checkpoint handoff.
-add_executable(df_reindex_indexer_ckpt_exec reindex_indexer_ckpt_exec.cpp)
-target_include_directories(df_reindex_indexer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_reindex_indexer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.reindex_indexer.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_reindex_indexer.py"
-  --exe "$<TARGET_FILE:df_reindex_indexer_ckpt_exec>")
-
-add_executable(df_candidate_indexer_ckpt_exec candidate_indexer_ckpt_exec.cpp)
-target_include_directories(df_candidate_indexer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_candidate_indexer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.candidate_indexer.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_candidate_indexer.py"
-  --exe "$<TARGET_FILE:df_candidate_indexer_ckpt_exec>")
 
 add_executable(df_ratio1_attention_exec ratio1_attention_exec.cpp)
 target_include_directories(df_ratio1_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -513,14 +435,6 @@ foreach(_suite IN ITEMS parity contract_parity harness)
     --exe "$<TARGET_FILE:df_ratio1_attention_sublayer_exec>" --suite ${_driver_suite})
 endforeach()
 
-# P0064 layer.20 real-weight checkpoint continuation for the ratio-1 sublayer.
-add_executable(df_ratio1_attention_sublayer_ckpt_exec ratio1_attention_sublayer_ckpt_exec.cpp)
-target_include_directories(df_ratio1_attention_sublayer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_attention_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.ratio1_attention_sublayer.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_attention_sublayer.py"
-  --exe "$<TARGET_FILE:df_ratio1_attention_sublayer_ckpt_exec>")
-
 add_executable(df_ratio1_reuse_attention_runtime_exec ratio1_reuse_attention_runtime_exec.cpp)
 target_include_directories(df_ratio1_reuse_attention_runtime_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_ratio1_reuse_attention_runtime_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
@@ -575,27 +489,6 @@ df_add_python_test(attn.ratio1_reuse_attention_sublayer.scalar.parity
   --exe "$<TARGET_FILE:df_ratio1_reuse_attention_sublayer_exec>" --suite parity)
 add_test(NAME attn.ratio1_reuse_attention_sublayer.boundary.hc_post
   COMMAND df_ratio1_reuse_attention_sublayer_boundaries --suite hc-post)
-
-add_executable(df_ratio1_reuse_attention_sublayer_ckpt_exec ratio1_reuse_attention_sublayer_ckpt_exec.cpp)
-target_include_directories(df_ratio1_reuse_attention_sublayer_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_reuse_attention_sublayer_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.ratio1_reuse_attention_sublayer.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_reuse_attention_sublayer.py"
-  --exe "$<TARGET_FILE:df_ratio1_reuse_attention_sublayer_ckpt_exec>")
-
-add_executable(df_ratio1_reuse_attention_ckpt_exec ratio1_reuse_attention_ckpt_exec.cpp)
-target_include_directories(df_ratio1_reuse_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_reuse_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.ratio1_reuse_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_reuse_attention.py"
-  --exe "$<TARGET_FILE:df_ratio1_reuse_attention_ckpt_exec>")
-
-add_executable(df_reindex_attention_ckpt_exec reindex_attention_ckpt_exec.cpp)
-target_include_directories(df_reindex_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_reindex_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.reindex_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_reindex_attention.py"
-  --exe "$<TARGET_FILE:df_reindex_attention_ckpt_exec>")
 
 add_executable(df_ratio1_attention_runtime_exec ratio1_attention_runtime_exec.cpp)
 target_include_directories(df_ratio1_attention_runtime_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
@@ -653,33 +546,6 @@ add_executable(df_ratio1_reuse_attention_runtime_ckpt_exec ratio1_reuse_attentio
 target_include_directories(df_ratio1_reuse_attention_runtime_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_ratio1_reuse_attention_runtime_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
 df_add_python_test(attn.ratio1_reuse_attention_runtime.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_reuse_attention_runtime.py"
-  --exe "$<TARGET_FILE:df_ratio1_reuse_attention_runtime_ckpt_exec>")
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec ratio1_runtime_chain --exe "$<TARGET_FILE:df_ratio1_reuse_attention_runtime_ckpt_exec>")
 
-add_executable(df_reindex_attention_runtime_ckpt_exec reindex_attention_runtime_ckpt_exec.cpp)
-target_include_directories(df_reindex_attention_runtime_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_reindex_attention_runtime_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.reindex_attention_runtime.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_reindex_attention_runtime.py"
-  --exe "$<TARGET_FILE:df_reindex_attention_runtime_ckpt_exec>")
-
-add_executable(df_ratio1_attention_runtime_ckpt_exec ratio1_attention_runtime_ckpt_exec.cpp)
-target_include_directories(df_ratio1_attention_runtime_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_attention_runtime_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.ratio1_attention_runtime.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_attention_runtime.py"
-  --exe "$<TARGET_FILE:df_ratio1_attention_runtime_ckpt_exec>")
-
-add_executable(df_ratio1_attention_ckpt_exec ratio1_attention_ckpt_exec.cpp)
-target_include_directories(df_ratio1_attention_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_attention_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.ratio1_attention.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_attention.py"
-  --exe "$<TARGET_FILE:df_ratio1_attention_ckpt_exec>")
-
-add_executable(df_compressor_ckpt_exec compressor_ckpt_exec.cpp)
-target_include_directories(df_compressor_ckpt_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_compressor_ckpt_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-df_add_python_test(attn.compressor.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_compressor.py"
-  --exe "$<TARGET_FILE:df_compressor_ckpt_exec>")

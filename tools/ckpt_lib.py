@@ -252,6 +252,7 @@ def check(spec, checkpoint, exes, steps=None, test_shape=False, workdir=None):
     """绑定、运行 spec 并返回报告字典；对照失败抛 CheckFailure。"""
     shape = spec.TEST_SHAPE if test_shape else spec.MODEL_SHAPE
     steps = spec.DEFAULT_STEPS if steps is None else steps
+    source = manifest()
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix=f"ckpt-{spec.NAME}-") as scratch:
         work = Path(workdir) if workdir else Path(scratch)
@@ -260,7 +261,7 @@ def check(spec, checkpoint, exes, steps=None, test_shape=False, workdir=None):
                       [Path(exe).absolute() for exe in exes], steps, tuple(shape),
                       test_shape, work)
         comparisons = spec.check(ctx)
-    return {"spec": spec.NAME, "pass": True, **manifest(), "checkpoint": str(ctx.checkpoint),
+    return {"spec": spec.NAME, "pass": True, **source, "checkpoint": str(ctx.checkpoint),
             "executors": [str(exe) for exe in ctx.exes], "steps": steps,
             "shape": list(shape), "test_shape": test_shape, "comparisons": comparisons,
             "seconds": round(time.monotonic() - started, 1)}
