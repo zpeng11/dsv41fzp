@@ -1,4 +1,4 @@
-"""P0025: single-token routed MoE branch oracle under docs/MOE.md.
+"""P0025: single-token routed MoE branch oracle under docs/FFN.md.
 
 The fixed composition reuses the established router and FP4 expert contracts,
 then accumulates weighted expert outputs in ascending global expert order.

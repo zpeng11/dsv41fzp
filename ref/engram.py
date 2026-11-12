@@ -1,4 +1,4 @@
-"""P0045: single-token layer.1 Engram consumption under docs/ENGRAM.md.
+"""P0045: single-token layer.1 Engram consumption under docs/BLOCK.md.
 
 The fixed public entry consumes one token's already-selected Engram rows. All
 cross-component metadata is checked before any payload is read; every external

@@ -1,4 +1,4 @@
-"""P0044: single-token layer.0 SWA block composition under docs/SWA_BLOCK.md.
+"""P0044: single-token layer.0 SWA block composition under docs/BLOCK.md.
 
 Both sublayer parameter groups are checked as metadata and cross-shape facts
 before any payload is read. Every external sequence is then snapshotted and

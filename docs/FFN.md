@@ -1,94 +1,92 @@
-# FFN — 单 token 子层组合契约
+# FFN — 路由、专家、MoE 与 FFN 子层
 
-本页是 [P0037](../plan/p0037-ffn-sublayer-closure.md) 新增组合规则的唯一来源，接口取舍见 [D0029](../plan/decisions/d0029-ffn-sublayer-composition.md)。**[官方]** 指只读镜像 `third_party/reference/inference/model.py:988-994`；**[组合]** 为沿用既有组件数值语义的 CPU 接口约束；**[生产]** 为对应 C++ 存储与环境约束。模型常量引用 [MODEL](MODEL.md)，支持环境引用 [BUILD §1](BUILD.md#1-支持环境)。审议及实施状态只见 P/D，本文不声明实现或验收已经完成。
+单 token 的主干 MoE 路由、FP4 routed 专家、FP8 共享专家、MoE 合流与 FFN 残差子层的 CPU 数值契约。模型常量（激活专家数、温度、防零项、缩放、SwiGLU 钳位）只见 [MODEL §3.5](MODEL.md#35-路由srccore)；格式、激活量化与分组点积见 [QUANT](QUANT.md)；mHC 与 RMSNorm 见 [BLOCK](BLOCK.md)。`R32` 与特殊值规则沿用 QUANT §3。本页数字均为规格或算术约束，不是性能测量。
 
-## 1. 输入与结果
+**来源**：**[代码]** 官方只读镜像 `model.py:809–827`（路由）、`model.py:830–851`（专家）、`model.py:875–904`（MoE 合流）、`model.py:988–994`（FFN 子层）、`kernel.py:478–484,550–557`；**[CPU]** 本项目选择。
 
-以 H 表示 [MHC §1](MHC.md#1-接口与输入) 的固定残差副本数，D 为隐藏维度，I 为专家中间维度。输入采用同一单 token、单进程形状域：[组合]
+## 1. 路由
 
-- `residual_bf16` 为按 `[H,D]` 行连续展开的 BF16 位序列，`incoming_pre_bits` 为长度 H 的 FP32 位序列；二者均须有限。pre 是调用方提供的上游系数，不强制 one-hot、正值或归一化，不在组合层重算或裁剪。
-- `hc_params` 复用 MHC 的 `HcParams`，其 `dim == D`；`norm_weight_bf16` 为长度 D 的有限 BF16。投影、拆分、归约和转换完全继承 MHC。
-- 完整 MoE 参数复用 [MOE §6](MOE.md#6-单-token-完整-moe-参照) 的 Gate、bias、完整 routed 专家表、共享三矩阵及 `image_token`/可选 `bias_vl_bits`。Gate 输入维度及两类专家输入/输出维度均为 D，两类专家采用共同 I；各自维度倍数、布局和编码限制继续引用 MOE 及其上游，不扩展形状域。提供但未选择的视觉 bias 也须验证。
-- 结果为长度 H*D 的 `output_bf16` 和长度 H 的 `next_pre_bits`。前者为新残差，后者来自当前 FFN 的混合计算，供下一子层使用。输入并不代表已验证的真实模型激活。[官方][组合]
+```text
+for each expert row i:
+    linear[i]    = sequential R32 dot(widen(input), widen(gate[i]))   # K 递增，逐步 R32
+    temp[i]      = R32(linear[i] / model_temperature)
+    softplus[i]  = temp[i] if above_softplus_threshold(temp[i])
+                   else R32(log(1 + exp(temp[i])))
+    score[i]     = R32(sqrt(softplus[i]))
+    selection[i] = R32(score[i] + chosen_bias[i])
+indices     = top model_topk rows by descending selection, ties by ascending index
+selected    = score[indices]                       # 不含 bias
+denominator = R32(sequential R32 sum(selected) + R32(model_routing_epsilon))
+weights[t]  = R32(R32(selected[t] / denominator) * model_route_scale)
+```
 
-## 2. 接线与数值域
+- Gate 为行连续 N×K BF16，bias 为 N 个有限 FP32。`image_token` 为真且提供视觉 bias 时用视觉 bias，否则用普通 bias；两份都提供时都要校验。[代码][CPU]
+- 投影不重排归约、不融合乘加；投影乘积、累加与加 bias 后的选择分数都要求有限，出现非有限即拒绝，不靠后续抵消挽救。[CPU]
+- softplus 保留 PyTorch 算子的严格阈值分支；非线性为实数函数一次正确舍入，sqrt 消费已舍入的 softplus，不能合并为一次舍入。bias 只参与选择，权重来自未加 bias 的 score。[代码][CPU]
+- top-k 数值比较，正负零同分，同分编号升序；返回顺序就是归一化求和顺序。这不推定官方 `torch.topk` 平局或 GPU 归约行为。[CPU]
+- **正确舍入的认证**：softplus 用稳定形式 `max(x,0)+ln(1+exp(-|x|))` 外向区间包围，两端 FP32 RNE 同码才返回；`x ≤ −128` 时直接得到正零（`softplus(x) < exp(−128) < 2^−150`）。Python 参照用 Decimal 从 192 位十进制精度翻倍到 3072 位；C++ 用私有定宽整数（exp 级数与几何余项、atanh 级数包围 log1p），从 192 位二进制小数翻倍到 12288 位。预算耗尽即失败，这是资源上限，不是数值容差。sqrt 用整数平方根与精确中点比较。[CPU]
 
-以下变量均为真实上游结果，残差在整个调用中保持稳定：[官方][组合]
+## 2. FP4 routed 专家与 SwiGLU
+
+```text
+(codes, scales) = act_quant(input_bf16)
+gate  = widen(linear_bf16(codes, scales, w1))      # w1/w3 共享同一套激活编码
+up    = widen(linear_bf16(codes, scales, w3))
+gate  = min(gate, limit)
+up    = clamp(up, -limit, limit)
+silu  = R32(gate / (1 + exp(-gate)))               # 实数函数一次正确舍入
+gated = R32(silu * up)
+weighted    = gated if route_weight is None else R32(route_weight * gated)
+hidden_bf16 = RNE_BF16(weighted)
+out = linear_bf16(act_quant(hidden_bf16), w2)
+```
+
+- 矩阵为逐行连续 packed E2M1 与逐行 E8M0 scale（QUANT §5），w1/w3 为 H×D，w2 为 D×H；D、H 为 32 的正整数倍。`linear_bf16` 为 QUANT §8 的 FP4 专家线性层，每个线性层保留 BF16 落点。[CPU]
+- 非对称钳位、路由权重在 w2 之前、最后转回输入 dtype 的顺序来自官方；禁止把权重移到 w2 之后、提前 BF16 或跨步融合。[代码]
+- SiLU 不是 exp/add/div 各自舍入。`gate ≤ −128` 直接得到负零。Python 参照用 Decimal 区间认证（192～3072 位）；生产 SiLU 只覆盖钳位后的有限域，用构建期生成的全域表实现（`tools/gen_silu_table.py`，生成物不入库）。[CPU]
+- 特殊值：clamp 传播 NaN；gate 的 +Inf 被钳位、−Inf 保留，up 的两种 Inf 都被钳位；SiLU 对 NaN 与 −Inf 得 NaN；零乘 Inf 得 NaN。只有原始输入与 hidden（第二次量化入口）要求有限，能被钳位恢复的投影 Inf 不提前拒绝；w2 输出的 Inf/NaN 是合法结果。[CPU]
+
+## 3. FP8 共享专家
+
+与 §2 相同的流水，`route_weight` 完全省略（不是乘以 1），三个线性层改为 QUANT §8 的 FP8 矩阵线性层：E4M3FN 权重 `[N,K]`，E8M0 scale `[N/32,K/32]`，输出行 r 的第 j 块用 `scale_b[(r//32)*(K//32)+j]`。D、H 为 32 的正整数倍。依据 `model.py:27–30,181–205,225–233,830–851,886–904` 与 `kernel.py:227–307`。[代码][CPU]
+
+## 4. routed 聚合与完整 MoE
+
+```text
+(indices, weights) = route(input, gate, bias, ...)
+routed = D copies of +0
+for (index, weight) in pairs sorted by ascending expert index:
+    routed[j] = R32(routed[j] + widen(expert(input, experts[index], weight)[j]))
+shared = shared_expert(input, shared_w1, shared_w2, shared_w3)
+merged[j] = R32(routed[j] + widen(shared[j]))
+output[j] = RNE_BF16(merged[j])
+```
+
+- 编号与权重始终配对，按全局专家编号递增累加，不按 top-k 返回次序；每个专家只求值一次。聚合不再乘权重（已在专家内部 w2 之前应用）。[代码][CPU]
+- routed 部分和保持 FP32，加入共享专家的 BF16 输出后才转换一次 BF16。逐步 RNE 与编号顺序是确定性 CPU 规范，不推定官方 GPU 或多进程 all-reduce 的逐位行为。[代码][CPU]
+- 全部 routed 专家采用共同 H，与共享专家相同；专家表按全局编号组织，长度等于 Gate 行数，全部专家（含未选中的）在求值前校验。只有一个共享专家。[CPU]
+- 累加器初值为正零；精确抵消与异号零相加得正零，同号负零相加保持负零。[CPU]
+
+## 5. FFN 残差子层
+
+以 H 为 mHC 残差副本数（BLOCK §1），D 为隐藏维度：
 
 ```text
 next_pre, post, comb = hc_mixes(residual, hc_params)
-collapsed           = hc_pre(residual, incoming_pre)
-normalized          = rms_norm(collapsed, norm_weight)
-moe_output          = full_moe(normalized, moe_params)
-output              = hc_post(moe_output, residual, post, comb)
+collapsed  = hc_pre(residual, incoming_pre)
+normalized = rms_norm(collapsed, norm_weight)
+moe_output = full_moe(normalized, moe_params)
+output     = hc_post(moe_output, residual, post, comb)
 return output, next_pre
 ```
 
-当前折叠仅使用 `incoming_pre`；当前计算的 `next_pre` 不回灌给本次折叠。`collapsed`、`normalized`、`moe_output` 均为各组件正式 BF16 结果，不旁路已有舍入落点；post 使用原始输入残差和当前混合系数，不另加残差或路由权重。[官方][组合]
+- 残差为 `[H,D]` 行连续 BF16，`incoming_pre` 为 H 个有限 FP32（由上游子层给出，不强制 one-hot 或归一化）。本次折叠只用 `incoming_pre`，当前算出的 `next_pre` 交给下一子层，不回灌。[代码]
+- `collapsed`、`normalized`、`moe_output` 均为各组件的正式 BF16 结果，不旁路舍入落点；post 使用原始输入残差与当前混合系数。[代码]
+- 中间值在进入下一组件时按其输入域检查：`collapsed` 与 `normalized` 须有限；`moe_output` 允许 MoE 成功产生的 Inf/NaN，但在进入 `hc_post` 时被拒绝。最终输出可以是 BF16 Inf，不额外做有限性筛选。[CPU]
 
-外部参数在求值前完整验证，生成的中间值则在到达下一组件时检查其输入域：[组合]
+## 6. 实现
 
-| 边界 | 子层行为 |
-| --- | --- |
-| `collapsed` 进入 RMSNorm | 非有限 BF16 按 RMSNorm 的有限输入域拒绝 |
-| `normalized` 进入完整 MoE | 非有限 BF16 按 MoE 的有限输入域拒绝 |
-| `moe_output` 进入 post | MoE 自身允许成功产生的 Inf/NaN，在此按 mHC 有限输入域拒绝 |
-| 最终 post 输出 | 继承 MHC 的最终转换规则，可成功产生 BF16 Inf，不额外增加有限性筛选 |
-
-这些中间拒绝属于组合运行失败，不追溯为调用方参数错误；不钳位、回退或改变旧入口的合法输出域。阶段内部有限性检查和认证耗尽继续沿用 [MHC §5](MHC.md#5-拒绝环境与认证方法)、[MOE §6.3](MOE.md#63-特殊值失败与环境)；Python 异常类别与 C++ 上游异常原样传播，不新增异常层级。[组合]
-
-## 3. Python 参照
-
-`ref/ffn.py` 定义下列接口；`ffn` 与 `trace_ffn` 参数相同，共用一个求值核心：[组合]
-
-```text
-ffn(residual_bf16, incoming_pre_bits, hc_params, norm_weight_bf16,
-    gate, bias_bits, experts, shared_w1, shared_w2, shared_w3,
-    *, image_token=False, bias_vl_bits=None) -> FfnOutput
-trace_ffn(...) -> FfnTrace
-```
-
-`FfnOutput` 为不可变记录，字段为 `output_bf16`、`next_pre_bits`，均为原始位 tuple。`FfnTrace` 为不可变记录，仅含 `output: FfnOutput`、`post_bits`、`comb_bits`、`collapsed_bf16`、`normalized_bf16`、`moe_bf16`；comb 按 MHC 的源/目标次序展开。普通与观测结果相同，观测只保留组合边界，不重建上游内部轨迹。[组合]
-
-进入求值前，对所有调用方序列、参数和专家载荷完成不可变快照及参数专用预检，包含未选专家与全部共享矩阵；跨组件形状关系也在此检查。不为尚未生成的 MoE 输入构造零向量或其他占位输入，不提前执行 pre、归一化或路由来完成预检。既有私有参数检查可以复用，缺少参数专用入口时仅在新组合模块补必要检查，不修改旧 oracle、不复制数值核心。生成真实中间量后允许既有公开入口再次检查已经快照的材料。[组合]
-
-参数拒绝先于任何数值求值；类型、形状和编码错误遵循上游 `TypeError`/`ValueError`。调用方材料不变，不承诺并发修改或自定义序列主动修改其他对象时的一致性。任何阶段失败均不返回结果或部分 trace，`next_pre_bits` 也不提前交付。Python 的环境保证按上游共同约束继承：输出不依赖调用方舍入模式和 FTZ/DAZ，硬件异常须屏蔽，既有 sticky 不清除，允许 Decimal 新增 sticky，不宣称完整 MXCSR 不变。[组合]
-
-## 4. C++ 生产接口
-
-公共头 `include/df/core/ffn.h`，命名空间 `df::core`，仅链接 `df_core` 即可消费。BF16/FP32 分别用 `uint16_t`/`uint32_t` 原始位表示。拟入口为：[生产]
-
-```text
-std::array<uint32_t, kMhcCopies> ffn(
-    span<const uint16_t> residual, span<const uint32_t> incoming_pre,
-    FfnParams params, FfnWorkspace work, span<uint16_t> out);
-```
-
-`FfnParams` 是按值传递的非拥有描述符，含 `HcParams hc`、只读 BF16 `norm_weight`、`GateMatrix gate`、只读 FP32 `bias`、只读 `RoutedExpert` 表 `experts`、`SharedExpertMatrix shared_w1/shared_w2/shared_w3`、`bool image_token` 和可选只读 FP32 `bias_vl`；路由选择默认值沿用完整 MoE。它只组织既有参数，不引入拥有式模型或新的矩阵格式。`out` 至少 H*D 个 BF16 元素；定长返回数组承载下一 pre，不另引入系数输出 span。[生产]
-
-`FfnWorkspace` 的变长存储全部由调用方提供：[生产]
-
-| 字段 | 类型与有效容量 |
-| --- | --- |
-| `pre`、`norm`、`moe`、`post` | 分别为既有 `HcPreWorkspace`、`RmsNormWorkspace`、`FullMoEWorkspace`、`HcPostWorkspace`，容量沿用各自契约 |
-| `collapsed_bf16`、`normalized_bf16`、`moe_bf16` | 各 D 个 BF16 元素 |
-
-不跨阶段复用这些有效存储；`hc_mixes` 的固定尺寸结果使用有界私有存储。容量允许大于有效前缀，尾部不写。最终直接调用既有 `hc_post` 写入正式 `out`，复用其工作区求值及成功后提交保证，不另设最终 BF16 副本；其返回后仅允许执行已完整预检且不会失败的观测复制和下一 pre 按值返回。[生产]
-
-### 4.1 联合预检与提交
-
-描述符在入口按值快照，借用载荷及专家描述符表在整个调用期间须稳定有效，不复制整套权重。先检查全部外部元数据、维度关系、容量、计数乘法及地址范围，再完整检查全部外部编码；参数预检完成前不得数值求值或写入调用方存储。未生成的中间量不参与外部参数预检，生成后依 §2 检查。允许局部提取、复用旧生产私有预检和公开求值的再次校验，不改变旧公开入口行为。[生产]
-
-所有有效工作区写前缀两两分离，并与全部只读材料（含专家描述符表）及完整正式输出/观测 span 分离。正式输出与各观测 span 的完整范围互不重叠，其有效写前缀与全部只读材料分离；只读材料可共享，精确相邻合法。工作区非有效尾部不作为工作区写范围。不支持输入与结果原地覆盖，也不以阶段生命周期允许工作区重叠。[生产]
-
-外部参数拒绝抛 `std::invalid_argument`，所有调用方存储不变。运行失败按上游异常传播，§2 的中间非有限拒绝同样使用 `std::invalid_argument`，仅有效工作区可变；只读材料、完整正式输出和观测保持不变，下一 pre 不返回。所有可能失败的检查和求值完成后，才以不再失败的复制与按值返回统一交付正式结果及观测。此为异常可见性保证，不承诺并发观察下的事务原子性。[生产]
-
-### 4.2 观测、资源与环境
-
-私有 `df::core::detail::trace_ffn` 与普通入口共用核心，返回相同下一 pre、使用相同 `out`，额外按值接收只读观测描述符。观测缓冲为 `post_bits`（H 个 FP32）、`comb_bits`（H*H 个 FP32）及 `collapsed_bf16`、`normalized_bf16`、`moe_bf16`（各 D 个 BF16）；容量可更大，仅写有效前缀。最终输出及下一 pre 不重复存储。观测沿用 §4.1 的联合预检、分离与成功后提交规则，不要求调用上游完整 trace。[生产]
-
-成功数值路径无动态分配，私有自动存储有界、不随 D/I/专家数增长；全部变长存储由工作区承载。异常对象的运行库分配不在此保证内。普通/观测在参数拒绝、运行失败与成功下均保持完整 MXCSR，输出不依赖舍入模式或 FTZ/DAZ，调用要求硬件异常屏蔽；该保证不外推给 Python。[生产]
-
-## 5. 验证与知识路由
-
-生产组合直接对照本页 Python 参照的组合边界与结果；参照复用已经验证的上游算术，并以独立期望验证新增接线。真实权重验证只负责固定层张量绑定及同一组合路径，不另造 oracle。旧组件的数值证明、真实权重既有证据与昂贵离线复跑约束分别沿用其契约和 BUILD；新增验收清单及最终证据只记 P0037，实际覆盖与可运行命令在交付后分别归 MODEL §4、BUILD §7，不在本页复制。[组合]
+- **Python 参照**：`ref/router.py`、`ref/expert.py`（含 `swiglu`）、`ref/shared_expert.py`、`ref/moe.py`（routed）、`ref/full_moe.py`、`ref/ffn.py`。各有 `trace_*` 入口与普通入口共用核心。
+- **C++**：`df::quant::swiglu` / `expert` / `shared_expert`（`include/df/quant/`），`df::core::route` / `routed` / `full_moe` / `ffn`（`include/df/core/`）。调用方提供全部存储，成功路径无动态分配；纯整数数值路径，不读写调用方浮点环境，完整 MXCSR 不变。
+- **环境**：Python 参照的输出不依赖调用方舍入模式与 FTZ/DAZ，要求硬件异常屏蔽；Decimal 可能新增 sticky 异常位，不承诺完整 MXCSR 不变。生产 C++ 在 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上保持完整 MXCSR。
+- **独立期望**：Fraction 精确运算、Taylor 级数与保守余项、FP32 格点搜索；不调用被测的 exp/ln/sqrt 或舍入 helper。生产 SwiGLU 穷举全部 BF16 gate 编码对照参照。

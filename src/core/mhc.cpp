@@ -13,7 +13,7 @@
 #include <span>
 #include <stdexcept>
 
-// Production scalar mHC / RMSNorm core under docs/MHC.md section 6 (P0036, D0028).
+// Production scalar mHC / RMSNorm core under docs/BLOCK.md section 1 (P0036, D0028).
 // The ordinary entries and the private observing entries share every core here. A
 // core validates all metadata, storage separation and input encodings before it
 // evaluates, keeps every variable-length stage in the caller workspace, and commits

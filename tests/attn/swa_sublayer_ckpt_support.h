@@ -13,8 +13,7 @@
 // P0043 checkpoint executor storage owner.  It borrows every real-weight
 // payload from the caller's mapped files and allocates only the production
 // workspaces.  The nested attention workspace remains internal; the sublayer
-// SWA hidden and current-KV stages have their own storage as required by
-// docs/SWA_SUBLAYER.md section 4.1.
+// SWA hidden and current-KV stages have their own storage.
 namespace df::test::swa_sublayer_ckpt {
 
 using Shape = df::test::swa_ckpt::Shape;

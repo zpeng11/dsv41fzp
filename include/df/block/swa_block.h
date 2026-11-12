@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0044 single-token layer.0 pure SWA block composition under docs/SWA_BLOCK.md.
+// P0044 single-token layer.0 pure SWA block composition under docs/BLOCK.md.
 // Both half-layer parameters are snapshotted by value; borrowed payloads stay
 // stable for the call. The union preflight validates both halves and every
 // caller range before numerical evaluation. The formal residual, next pre and

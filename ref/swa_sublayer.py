@@ -1,4 +1,4 @@
-"""P0043: single-token SWA sublayer composition under docs/SWA_SUBLAYER.md.
+"""P0043: single-token SWA sublayer composition under docs/BLOCK.md.
 
 All external metadata and shapes are checked before any payload snapshot. Every
 material is then snapshotted and validated before the ordinary mHC, RMSNorm,

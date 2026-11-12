@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <span>
 
-// P0050 fixed-model compressed rows under docs/COMPRESSED_KV.md.
+// P0050 fixed-model compressed rows under docs/ATTENTION.md.
 namespace df::attn {
 
 inline constexpr std::size_t kCompressedKvHeadDim = 512;

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0065 single-token ratio-1 Full complete block under docs/RATIO1_BLOCK.md.
+// P0065 single-token ratio-1 Full complete block under docs/BLOCK.md.
 // Both half-layer descriptor groups are snapshotted by value and validated
 // before evaluation. The Attention state advance, FFN final residual and pre,
 // and the Attention current KV/selection publication happen only after the

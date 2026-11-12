@@ -12,7 +12,7 @@
 #include <span>
 
 // P0054 single-token Reuse attention over a source layer's explicit shared
-// main rows and published selection under docs/REUSE_COMPRESSED_ATTENTION.md.
+// main rows and published selection under docs/ATTENTION.md.
 // The entry fixes the complete model shape and ratio 2; it never runs a
 // Compressor, index-K projection or Indexer.
 namespace df::attn {

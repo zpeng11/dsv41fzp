@@ -1,4 +1,4 @@
-"""P0055: ratio-1 index-K row production under docs/CANDIDATE_INDEXER.md.
+"""P0055: ratio-1 index-K row production under docs/ATTENTION.md.
 
 The reference composes the existing BF16 grouped linear, RMSNorm, RoPE and
 index FP4 quantizer. Every payload is snapshotted and externally checked before

@@ -1,4 +1,4 @@
-"""P0014: single-row BF16 activation quantization under docs/ACTQUANT.md.
+"""P0014: single-row BF16 activation quantization under docs/QUANT.md.
 
 All numeric stages construct integer bit patterns, including binary32 RNE and
 signed gradual underflow. This CPU contract does not imply GPU cast parity.

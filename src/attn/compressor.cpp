@@ -14,7 +14,7 @@
 #include <span>
 #include <stdexcept>
 
-// P0049 production scalar ratio-2 Compressor under docs/COMPRESSOR.md.
+// P0049 production scalar ratio-2 Compressor under docs/ATTENTION.md.
 // The ordinary and observing entries share one core: all external metadata,
 // capacities, ranges and storage separation are checked first, every external
 // payload is then validated, and caller outputs commit only after the complete

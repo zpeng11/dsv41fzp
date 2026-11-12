@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0043 single-token pure SWA sublayer composition under docs/SWA_SUBLAYER.md.
+// P0043 single-token pure SWA sublayer composition under docs/BLOCK.md.
 // Descriptors are copied; borrowed payloads stay stable for the call. The union
 // preflight validates every external material before any caller storage is written,
 // and all three formal results commit only after the whole numerical path succeeds.

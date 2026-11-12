@@ -1,4 +1,4 @@
-"""P0048: fixed-profile BF16 to packed FP4 under docs/FP4_ACTQUANT.md.
+"""P0048: fixed-profile BF16 to packed FP4 under docs/QUANT.md.
 
 Integer arithmetic defines every binary32 and low-precision rounding boundary;
 this CPU contract does not imply device cast or cache equivalence.

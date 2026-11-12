@@ -6,7 +6,7 @@
 #include <span>
 
 // P0062 caller-owned ratio-1 Reindex step state. The local window and progress
-// advance with the existing formal result under docs/REINDEX_ATTENTION_RUNTIME.md;
+// advance with the existing formal result under docs/ATTENTION.md;
 // shared main/index rows and the source pool stay passive borrows.
 namespace df::attn {
 

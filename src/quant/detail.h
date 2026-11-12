@@ -36,7 +36,7 @@ std::uint32_t multiply_fp32(std::uint32_t left, std::uint32_t right) noexcept;
 std::uint32_t binary_to_fp32(std::uint32_t sign, std::uint64_t significand, int exponent) noexcept;
 
 // One binary32 RNE addition of arbitrary bit patterns, specials included, under the
-// zero-sign and NaN rules of docs/COMPUTE.md §3.
+// zero-sign and NaN rules of docs/QUANT.md
 std::uint32_t add_fp32(std::uint32_t left, std::uint32_t right) noexcept;
 
 // Per-stage FP32 bit patterns of one expert grouped dot: products and partial_sums

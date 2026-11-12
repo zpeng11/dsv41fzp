@@ -3,7 +3,7 @@
 
 The synthetic checkpoint is written by ``ckpt_ratio1_kv_fixture`` from local
 config, shard headers and raw BF16 bytes.  It contains exactly the four
-layer.20 weights owned by [RATIO1_KV §1]: Compressor ``wkv``/``norm`` and
+layer.20 weights owned by [docs/ATTENTION.md section 7.2]: Compressor ``wkv``/``norm`` and
 Indexer ``wk``/``k_norm``.  No wgate, query, history or main-attention tensor is
 read or constructed.
 

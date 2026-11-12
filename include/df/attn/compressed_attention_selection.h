@@ -5,7 +5,7 @@
 #include <span>
 
 // P0054 passive Full selection descriptor under
-// docs/COMPRESSED_ATTENTION_RUNTIME.md section 6. It borrows the producer's
+// docs/ATTENTION.md section 6.6. It borrows the producer's
 // storage, owns no state and performs no authentication.
 namespace df::attn {
 

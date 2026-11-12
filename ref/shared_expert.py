@@ -1,4 +1,4 @@
-"""P0029: single-token FP8 shared-expert oracle under docs/EXPERT.md §7.
+"""P0029: single-token FP8 shared-expert oracle under docs/FFN.md
 
 The oracle composes the public activation quantizer, FP8 grouped dot, and
 unweighted SwiGLU bridge after snapshotting and validating every input. It

@@ -1,4 +1,4 @@
-"""P0042: single-token pure SWA composition under docs/SWA_ATTENTION.md.
+"""P0042: single-token pure SWA composition under docs/ATTENTION.md.
 
 History is a caller-owned chronological snapshot. All external material is
 validated and snapshotted before numerical work; hidden output and the current

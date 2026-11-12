@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <span>
 
-// P0051 explicit-history single-query Full indexer under docs/INDEXER.md.
+// P0051 explicit-history single-query Full indexer under docs/ATTENTION.md.
 // The public entry uses the fixed model shape, ratio 2 and top-k 512. Callers
 // supply every payload and the complete workspace; only the returned prefix of
 // out is written. Metadata, capacities and storage separation are checked before

@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <span>
 
-// P0049 ratio-2 single-token Compressor under docs/COMPRESSOR.md sections 1-4.
+// P0049 ratio-2 single-token Compressor under docs/ATTENTION.md section 6.1.
 // Model dimensions are defined by docs/MODEL.md; BF16 and FP32 use raw bit spans.
 namespace df::attn {
 

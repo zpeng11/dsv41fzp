@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-// P0040 model-specialized RoPE under docs/ROPE.md. Payloads remain stable during
+// P0040 model-specialized RoPE under docs/ATTENTION.md. Payloads remain stable during
 // the call; formal outputs are committed only after every rotated tail succeeds.
 namespace df::core {
 

@@ -1,4 +1,4 @@
-"""P0049: ratio-2 single-token Compressor latent CPU oracle under docs/COMPRESSOR.md.
+"""P0049: ratio-2 single-token Compressor latent CPU oracle under docs/ATTENTION.md.
 
 The public entry fixes the model hidden size, head dimension, context limit, and
 ratio. BF16 storage is widened exactly to binary32 for every projection product;

@@ -11,7 +11,7 @@
 #include <span>
 
 // P0052 single-token Full compressed attention over an explicit two-way history
-// under docs/COMPRESSED_ATTENTION.md. The public entry fixes the complete model
+// under docs/ATTENTION.md. The public entry fixes the complete model
 // shape, ratio 2 and top-k; every payload, history and workspace is caller-owned.
 // Both formal outputs commit only after all numerical stages succeed.
 namespace df::attn {

@@ -2,7 +2,7 @@
 """P0052 layer.2 compressed-attention checkpoint binding and chain seams.
 
 The fixture is an independently written synthetic checkpoint containing exactly
-the twenty-one ``layers.2.attn`` tensors from docs/COMPRESSED_ATTENTION.md §5
+the twenty-one ``layers.2.attn`` tensors from docs/ATTENTION.md
 plus layer.0 / layer.20 / wrong-suffix decoys.  Safetensors headers, raw payload
 bytes, offsets and bounded intervals are checked here without using the tool's
 selector or its expected-value construction.

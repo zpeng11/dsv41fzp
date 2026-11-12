@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <span>
 
-// P0055 ratio-1 index-K row production under docs/CANDIDATE_INDEXER.md
+// P0055 ratio-1 index-K row production under docs/ATTENTION.md
 // sections 1, 2.1 and 4. The fixed model shape produces the row for one token:
 // the position is both the row slot and the RoPE anchor, and no gate, pending
 // pair or main KV is involved. Callers own every payload and the complete

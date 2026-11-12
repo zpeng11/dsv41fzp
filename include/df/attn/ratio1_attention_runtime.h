@@ -7,7 +7,7 @@
 #include <span>
 
 // P0061 caller-owned ratio-1 Full state. The current dual row, window and
-// existing formal results commit together under docs/RATIO1_ATTENTION_RUNTIME.md.
+// existing formal results commit together under docs/ATTENTION.md.
 namespace df::attn {
 
 struct Ratio1AttentionRuntimeState {

@@ -14,8 +14,7 @@
 // The accepted P0043 sublayer workspace is reused unchanged; the FFN storage
 // mirrors the accepted P0037 executor because the production FfnWorkspace is
 // assembled from the same caller-owned vectors. The two Block temporaries stay
-// separate from both nested sublayer workspaces as required by
-// docs/SWA_BLOCK.md section 4.1.
+// separate from both nested sublayer workspaces.
 namespace df::test::swa_block_ckpt {
 
 namespace core = df::core;

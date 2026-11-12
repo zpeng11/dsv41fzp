@@ -1,4 +1,4 @@
-"""P0047: layer.0 to layer.1 single-token composition under docs/TWO_LAYER_FORWARD.md.
+"""P0047: layer.0 to layer.1 single-token composition under docs/BLOCK.md.
 
 All external metadata is checked across both layers first, then every external
 payload is snapshotted and validated before layer.0 runs. Layer.1 parameter

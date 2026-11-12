@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <span>
 
-// P0042 single-token pure SWA composition under docs/SWA_ATTENTION.md.
+// P0042 single-token pure SWA composition under docs/ATTENTION.md.
 // Caller-owned workspaces cover every stage; both formal outputs commit only
 // after every numerical stage succeeds. Model dimensions follow docs/MODEL.md.
 namespace df::attn {

@@ -8,7 +8,7 @@
 #include <span>
 
 // P0047 fixed layer.0 -> layer.1 single-token composition under
-// docs/TWO_LAYER_FORWARD.md. Both layers are snapshotted by value; every external
+// docs/BLOCK.md. Both layers are snapshotted by value; every external
 // material is joined into one metadata/storage preflight before any payload is
 // read, and the four formal results commit only after the complete two-layer
 // evaluation succeeds.

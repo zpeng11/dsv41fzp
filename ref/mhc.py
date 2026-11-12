@@ -1,4 +1,4 @@
-"""P0035: single-token mHC residual mixing and RMSNorm CPU oracle under docs/MHC.md.
+"""P0035: single-token mHC residual mixing and RMSNorm CPU oracle under docs/BLOCK.md.
 
 The fixed mainline contract uses binary32 RNE at every stated stage and keeps all
 public inputs and outputs as encoded bit patterns. The ordinary and observing

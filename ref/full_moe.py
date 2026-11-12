@@ -1,4 +1,4 @@
-"""P0031: single-token full MoE oracle under docs/MOE.md §6.
+"""P0031: single-token full MoE oracle under docs/FFN.md
 
 The oracle reuses the validated routed and shared-expert branches, joins their
 outputs with the established integer FP32 addition, and converts once to BF16.

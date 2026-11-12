@@ -10,7 +10,7 @@
 #include <span>
 
 // P0053 single-sequence cross-step state for full compressed attention under
-// docs/COMPRESSED_ATTENTION_RUNTIME.md. One call advances exactly one token:
+// docs/ATTENTION.md. One call advances exactly one token:
 // it runs Compressor, completes a compressed row on odd positions, consumes the
 // visible history through the shared attention core, and commits the next state
 // only after every external and storage check has passed. All payloads are

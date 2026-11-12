@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0066 Reuse residual sublayer under docs/RATIO1_REUSE_ATTENTION_SUBLAYER.md.
+// P0066 Reuse residual sublayer under docs/BLOCK.md.
 // Caller-owned state and results are published only after hc_post succeeds.
 namespace df::attn {
 

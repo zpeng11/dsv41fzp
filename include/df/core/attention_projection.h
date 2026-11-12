@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0038 pre-RoPE projection under docs/ATTENTION_PROJECTION.md. Borrowed payloads
+// P0038 pre-RoPE projection under docs/ATTENTION.md. Borrowed payloads
 // remain stable during the call; both outputs commit only after both branches
 // succeed. Model dimensions follow docs/MODEL.md section 1.
 namespace df::core {

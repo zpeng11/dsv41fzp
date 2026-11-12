@@ -1,4 +1,4 @@
-"""P0055: ratio-1 explicit-history candidate indexer under docs/CANDIDATE_INDEXER.md.
+"""P0055: ratio-1 explicit-history candidate indexer under docs/ATTENTION.md.
 
 The reference composes the existing FP8 projection, BF16 grouped linear, fixed
 RoPE and index quantization/dequantization cores, then scores every visible

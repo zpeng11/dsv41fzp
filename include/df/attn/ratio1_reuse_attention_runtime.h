@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <span>
 
-// P0063 local progress and window under docs/RATIO1_REUSE_ATTENTION_RUNTIME.md.
+// P0063 local progress and window under docs/ATTENTION.md.
 // Shared main rows and the latest formal selection remain passive borrows;
 // only a successful local step changes state and the two formal outputs.
 namespace df::attn {

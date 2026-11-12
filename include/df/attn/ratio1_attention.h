@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <span>
 
-// P0058 single-token ratio-1 Full attention under docs/RATIO1_ATTENTION.md.
+// P0058 single-token ratio-1 Full attention under docs/ATTENTION.md.
 // Histories, workspace and all formal buffers are caller-owned. The four result
 // roles commit together after every potentially failing numerical stage.
 namespace df::attn {
