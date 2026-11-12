@@ -38,7 +38,7 @@ followups: []
 - 2026-11-12 · `cbc38b2` · 81 个文件的注释与 docstring 改指新页，修正 11 处章节号；`git diff` 仅注释行，`py_compile` 全过。
 - 2026-11-12 · 同上 · `scratch/p0069/check_links.py` · docs 内部链接与锚点 broken=0；代码中剩余 13 处为 `tests/tools/test_check_repo.py` 的假路径夹具。
 - 2026-11-12 · 同上 · `check_repo --range main..HEAD --strict` · E=0 W=1 I=2：W 为 `ref/` docstring 路径修改（用户决定接受），I 为两张新建页提示。
-- 2026-11-12 · 同上 · `cmake --build --preset cpu-release` 与 `ctest --preset cpu-release -j 32` · 362/363 通过；`block.ratio1_block.ckpt` 的 `test_asan_is_scoped_to_marked_child_and_weak_env_overridden` 在干净 `main` 工作树上同样失败（`'io' != 'argument'`），为既有问题。
+- 2026-11-12 · `03036a8`（合入后 main，运行期间工作树不变）· `ctest --preset cpu-release -j 32` · 354/363 通过；9 项 `*.ckpt` 报 `identity changed`，逐项 `-j 1` 重跑 8 项通过，属并发干扰（运行中仓库出现未忽略文件），移交 P0070。`block.ratio1_block.ckpt` 的 `test_asan_is_scoped_to_marked_child_and_weak_env_overridden` 单独运行仍失败（`'io' != 'argument'`），在干净 `main` 上同样失败，为既有问题。此前记录的「362/363」读自未完成且运行中工作树被改动的一轮，作废。
 
 - 2026-11-12 · 合并提交 `Merge P0069` · 用户批准合入，VERSION 0.1.68 → 0.1.69。
 
