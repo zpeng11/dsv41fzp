@@ -16,5 +16,5 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0069 — docs 按领域合并为七页](p0069-docs-domain-merge.md) | active | 分支 `p0069-docs-domain-merge` 上逐领域合并 |
+| [P0069 — docs 按领域合并为七页](p0069-docs-domain-merge.md) | active | 分支 `p0069-docs-domain-merge` 已完成合并，待合入审阅 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
