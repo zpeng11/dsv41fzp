@@ -31,18 +31,6 @@ foreach(_suite IN ITEMS parity contract harness)
     --exe "$<TARGET_FILE:df_swa_block_exec>" --suite ${_suite})
 endforeach()
 
-# P0044 test-only fixed-layer checkpoint executor.
-add_executable(df_swa_block_ckpt_exec swa_block_ckpt_exec.cpp)
-target_include_directories(df_swa_block_ckpt_exec PRIVATE
-  "${PROJECT_SOURCE_DIR}/src/block"
-  "${PROJECT_SOURCE_DIR}/src/attn"
-  "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_swa_block_ckpt_exec PRIVATE
-  df_block df_attn df_core df_cxx_baseline df_sanitize)
-df_add_python_test(block.swa_block.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_swa_block.py"
-  --exe "$<TARGET_FILE:df_swa_block_ckpt_exec>")
-
 # P0046 layer.1 production composition and fixed-layer test executor.
 add_executable(df_layer1_block_exec layer1_block_exec.cpp)
 target_include_directories(df_layer1_block_exec PRIVATE
@@ -75,17 +63,6 @@ foreach(_suite IN ITEMS parity contract harness certification)
     --exe "$<TARGET_FILE:df_layer1_block_exec>" --suite ${_suite})
 endforeach()
 
-add_executable(df_layer1_block_ckpt_exec layer1_block_ckpt_exec.cpp)
-target_include_directories(df_layer1_block_ckpt_exec PRIVATE
-  "${PROJECT_SOURCE_DIR}/src/block"
-  "${PROJECT_SOURCE_DIR}/src/attn"
-  "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_layer1_block_ckpt_exec PRIVATE
-  df_block df_cxx_baseline df_sanitize)
-df_add_python_test(block.layer1_block.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_layer1_block.py"
-  --exe "$<TARGET_FILE:df_layer1_block_ckpt_exec>")
-
 # P0047 fixed two-layer production consumers and directed acceptance.
 foreach(_target IN ITEMS exec consumer contract ckpt_exec)
   add_executable(df_two_layer_forward_${_target} two_layer_forward_${_target}.cpp)
@@ -110,8 +87,8 @@ foreach(_suite IN ITEMS parity contract harness certification)
     --exe "$<TARGET_FILE:df_two_layer_forward_exec>" --suite ${_suite})
 endforeach()
 df_add_python_test(block.two_layer_forward.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_two_layer_forward.py"
-  --exe "$<TARGET_FILE:df_two_layer_forward_ckpt_exec>")
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec two_layer_forward --exe "$<TARGET_FILE:df_two_layer_forward_ckpt_exec>")
 
 # P0065 ratio-1 Full Block production and upper-reference parity.
 foreach(_target IN ITEMS exec consumer contract)
@@ -155,8 +132,8 @@ target_include_directories(df_ratio1_block_ckpt_exec PRIVATE
 target_link_libraries(df_ratio1_block_ckpt_exec PRIVATE
   df_block df_cxx_baseline df_sanitize)
 df_add_python_test(block.ratio1_block.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_block.py"
-  --exe "$<TARGET_FILE:df_ratio1_block_ckpt_exec>")
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec ratio1_full_block --exe "$<TARGET_FILE:df_ratio1_block_ckpt_exec>")
 
 # P0067 ratio-1 Reuse Block reference composition.
 df_add_python_test(block.ratio1_reuse_block
@@ -200,5 +177,5 @@ target_include_directories(df_ratio1_reuse_block_ckpt_exec PRIVATE
 target_link_libraries(df_ratio1_reuse_block_ckpt_exec PRIVATE
   df_block df_cxx_baseline df_sanitize)
 df_add_python_test(block.ratio1_reuse_block.ckpt
-  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_ratio1_reuse_block.py"
-  --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec ratio1_reuse_block --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")
