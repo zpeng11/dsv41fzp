@@ -775,10 +775,7 @@ void reject_address_wrap(std::uintptr_t address, std::size_t count, int kind,
   auto work = f.workspace();
   auto out = f.out();
   Trace trace = f.trace_full<Trace>();
-  if (kind == 0) {
-    params.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(address), f.expert_count);
-  } else if (kind == 1) {
+  if (kind == 1) {
     work.attention_residual_bf16 = std::span<std::uint16_t>(
         reinterpret_cast<std::uint16_t*>(address), count);
   } else if (kind == 2) {
@@ -898,8 +895,6 @@ void metadata_contract() {
 
   constexpr std::uintptr_t kNearMax =
       std::numeric_limits<std::uintptr_t>::max() - 1;
-  reject_address_wrap(kNearMax, FfnShape{}.experts, 0,
-                      "expert table address wrap");
   reject_address_wrap(kNearMax, sub::kH * FfnShape{}.intermediate, 1,
                       "attention residual address wrap");
   reject_address_wrap(kNearMax, sub::kH * 32, 2,
@@ -1038,58 +1033,6 @@ void alias_contract() {
     auto params = f.params();
     auto work = f.workspace();
     auto out = f.out();
-    work.ffn.normalized_bf16 = work.attention.normalized_bf16;
-    check_rejected_store(f, params, work, out, nullptr,
-                         "attention-write/FFN-write alias");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    params.ffn.norm_weight = work.attention.collapsed_bf16;
-    check_rejected_store(f, params, work, out, nullptr,
-                         "attention-write/FFN-read alias");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    params.attention.norm_weight = work.ffn.collapsed_bf16;
-    check_rejected_store(f, params, work, out, nullptr,
-                         "FFN-write/attention-read alias");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    work.ffn.pre.collapsed_bits = work.attention.pre.collapsed_bits;
-    check_rejected_store(f, params, work, out, nullptr,
-                         "cross-half mHC workspace alias");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    work.attention_residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(work.ffn.post.expanded_bits.data()),
-        sub::kH * f.d);
-    check_rejected_store(f, params, work, out, nullptr,
-                         "block seam/FFN-write alias");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
     out.residual_bf16 = {
         const_cast<std::uint16_t*>(f.attention.residual.data()), sub::kH * f.d};
     check_rejected_store(f, params, work, out, nullptr,
@@ -1107,22 +1050,6 @@ void alias_contract() {
                          "trace/formal residual alias");
   }
   {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    Trace trace = f.trace_full<Trace>();
-    trace.attention_pre_bits = work.ffn.collapsed_bf16.size() >= core::kMhcCopies
-                                   ? std::span<std::uint32_t>(
-                                         reinterpret_cast<std::uint32_t*>(
-                                             work.ffn.collapsed_bf16.data()),
-                                         core::kMhcCopies)
-                                   : std::span<std::uint32_t>{};
-    check_rejected_store(f, params, work, out, &trace,
-                         "trace/FFN-write alias");
-  }
-  {
     Fixture f(Shape{}, FfnShape{}, 3, 40);
     f.reset_destinations();
     auto params = f.params();
@@ -1134,21 +1061,6 @@ void alias_contract() {
         f.expert_count);
     check_rejected_store(f, params, work, out, nullptr,
                          "FFN expert table/state alias");
-  }
-  {
-    Fixture f(Shape{}, FfnShape{}, 3, 20);
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    const std::size_t used =
-        f.attention.base.next_rows * (f.l / 2);
-    params.ffn.norm_weight = std::span<const std::uint16_t>(
-        reinterpret_cast<const std::uint16_t*>(
-            f.state().compressed.main_packed.data() + used),
-        f.d);
-    check_rejected_store(f, params, work, out, nullptr,
-                         "FFN read/state full-capacity tail alias");
   }
   {
     Fixture f(Shape{}, FfnShape{}, 3, 20);

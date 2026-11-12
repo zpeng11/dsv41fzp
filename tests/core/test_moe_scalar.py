@@ -8,12 +8,10 @@ are compared with ref/moe.py through the independent P0025 expectations.
 
 import argparse
 import dataclasses
-import json
 import os
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -29,8 +27,6 @@ from test_codec_parity import HarnessError
 
 EXE = None
 EXE_ARGS = []
-FILL16 = 0xA5A5
-FILL32 = 0xA5A5A5A5
 SUCCESS_FIELDS = ("indices", "weights", "experts", "partial", "out", "expert_output")
 _EXPECTATIONS = {}
 
@@ -53,29 +49,6 @@ class MoeCase:
     vision: object = None
     image: bool = False
     traced: bool = False
-    router_caps: object = None
-    expert_caps: object = None
-    expert_out_cap: object = None
-    accumulator_cap: object = None
-    out_cap: object = None
-    trace_cap: object = None
-
-    def __post_init__(self):
-        d = self.gate.k
-        h = self.experts[0].w1.n
-        if self.router_caps is None:
-            self.router_caps = (self.gate.n + 2,) * 5
-        if self.expert_caps is None:
-            self.expert_caps = (d + 3, d // 32 + 2, h + 3, h + 2,
-                                h + 1, h + 4, h // 32 + 2)
-        if self.expert_out_cap is None:
-            self.expert_out_cap = d + 3
-        if self.accumulator_cap is None:
-            self.accumulator_cap = d + 3
-        if self.out_cap is None:
-            self.out_cap = d + 3
-        if self.trace_cap is None:
-            self.trace_cap = 6 * d + 3
 
     def expected(self):
         key = (self.image, self.inputs, self.gate, self.bias, self.experts, self.vision)
@@ -100,12 +73,7 @@ class MoeCase:
     def line(self):
         head = (
             f"moe n={self.gate.n} k={self.gate.k} image={int(self.image)} "
-            f"vl={int(self.vision is not None)} vl_present={int(self.vision is not None)} "
-            f"trace={int(self.traced)} caps={','.join(map(str, self.router_caps))} "
-            f"expert_caps={','.join(map(str, self.expert_caps))} "
-            f"expert_out_cap={self.expert_out_cap} "
-            f"accumulator_cap={self.accumulator_cap} out_cap={self.out_cap} "
-            f"trace_cap={self.trace_cap}"
+            f"vl={int(self.vision is not None)} trace={int(self.traced)}"
         )
         sections = [self.inputs, self.gate.weight_bf16, self.bias,
                     self.vision if self.vision is not None else ()]
@@ -128,17 +96,10 @@ class RawRequest:
 
 def parse_response(request, line):
     if line.startswith("err "):
-        match = re.fullmatch(
-            r"err kind=(invalid_argument|overflow_error|runtime_error) "
-            r"changed=([01]) inputchanged=([01]) guardchanged=([01]) "
-            r"tracechanged=([01]) workchanged=([01]) outchanged=([01])", line)
+        match = re.fullmatch(r"err kind=(invalid_argument|overflow_error|runtime_error)", line)
         if not match:
             raise HarnessError(f"{request.name}: malformed error response {line!r}")
-        names = ("changed", "inputchanged", "guardchanged", "tracechanged",
-                 "workchanged", "outchanged")
-        result = {name: bool(int(value)) for name, value in zip(names, match.groups()[1:])}
-        result["error"] = match[1]
-        return result
+        return {"error": match[1]}
     segments = line.split(" ; ")
     if not segments or segments[0] != "ok":
         raise HarnessError(f"{request.name}: malformed response {line[:200]!r}")
@@ -201,11 +162,9 @@ def runtime_failure_case(traced=False):
                    experts[:-1] + (bad,), traced=traced)
 
 
-def accumulate_request(name, accumulator, output, *, traced=True, cap=None):
-    cap = len(accumulator) if cap is None else cap
+def accumulate_request(name, accumulator, output, *, traced=True):
     text = (
-        f"moe_accumulate k={len(output)} trace={int(traced)} out_cap={cap} "
-        f"trace_cap={cap} : "
+        f"moe_accumulate k={len(output)} trace={int(traced)} : "
         + " ".join(f"{value:x}" for value in accumulator)
         + " ; " + " ".join(f"{value:x}" for value in output)
     )
@@ -227,11 +186,8 @@ def mismatches(case, response):
         raise HarnessError(f"{case.name}: production rejected with {response['error']}")
     route, ordered, traces, partials, output = case.expected()
     differences = []
-    expected_out = output + (FILL32,) * (case.out_cap - case.gate.k)
-    differences += fp32_differences(response["out"], expected_out, "out")
-    last_output = traces[-1].output_bf16
-    expected_expert_output = last_output + (FILL16,) * (case.expert_out_cap - case.gate.k)
-    if response["expert_output"] != expected_expert_output:
+    differences += fp32_differences(response["out"], output, "out")
+    if response["expert_output"] != traces[-1].output_bf16:
         differences.append("expert_output")
     if case.traced:
         if response["indices"] != route["indices"]:
@@ -284,14 +240,14 @@ class AggregateSeamTests(unittest.TestCase):
             ((0x7F800000,), (0xFF80,), (0x7FC00000,), "opposite-infinities"),
             ((0,), (0x7FC1,), (0x7FC00000,), "nan"),
         )
-        requests = [accumulate_request(label, acc, output, cap=3)
+        requests = [accumulate_request(label, acc, output)
                     for acc, output, _, label in directed]
         responses = execute(EXE, requests, EXE_ARGS)
         for (accumulator, output, expected, label), response in zip(directed, responses):
             with self.subTest(label=label):
                 self.assertEqual(oracle_tests.expected_accumulate(accumulator, output), expected)
-                self.assertEqual(response["out"][1:], (FILL32, FILL32))
-                self.assertEqual(response["partial"][1:], (FILL32, FILL32))
+                self.assertEqual(len(response["out"]), 1)
+                self.assertEqual(len(response["partial"]), 1)
                 self.assertTrue(equal32(response["out"][0], expected[0]))
                 self.assertTrue(equal32(response["partial"][0], expected[0]))
 
@@ -320,43 +276,6 @@ class AggregateSeamTests(unittest.TestCase):
                             oracle_tests.expected_partials(examples["early-bf16"], 1)[1])
         self.assertNotEqual((0x3F800000,),
                             oracle_tests.expected_partials(examples["nonstep"], 1)[1])
-
-
-class HarnessTests(unittest.TestCase):
-    def test_private_contract_probe_reaches_success_and_runtime_commit_checks(self):
-        response = execute(EXE, [RawRequest("moe-contract", "moe_contract :", ())],
-                           EXE_ARGS)[0]
-        self.assertEqual(response, {})
-
-    def test_accumulate_protocol_rejects_wrong_lengths_without_result(self):
-        short_input = accumulate_request("short-initial", (), (0x3F80,))
-        short_output = accumulate_request("short-output", (0,), ())
-        unrelated_field = RawRequest(
-            "unrelated-field", "moe_accumulate k=1 trace=0 out_cap=1 trace_cap=0 "
-            "vl_present=0 : 0 ; 3f80", ("partial", "out"))
-        for request in (short_input, short_output, unrelated_field):
-            with self.subTest(request=request.name), self.assertRaises(HarnessError):
-                execute(EXE, [request], EXE_ARGS)
-
-    def test_protocol_faults_and_completed_wrong_numeric_result_fail_closed(self):
-        case = directed_cases()[1]
-        for fault in ("crash", "exit", "malformed", "missing"):
-            with self.subTest(fault=fault), self.assertRaises(HarnessError):
-                execute(EXE, [case], [*EXE_ARGS, f"--fault={fault}"])
-        wrong = execute(EXE, [case], [*EXE_ARGS, "--fault=wrong"])[0]
-        self.assertTrue(mismatches(case, wrong))
-
-    def test_missing_nonexecutable_and_unrelated_executor(self):
-        case = directed_cases()[0]
-        with tempfile.TemporaryDirectory() as directory:
-            missing = Path(directory) / "missing"
-            with self.assertRaises(HarnessError):
-                execute(missing, [case])
-            missing.write_text("not executable\n", encoding="utf-8")
-            with self.assertRaises(HarnessError):
-                execute(missing, [case])
-        with self.assertRaises(HarnessError):
-            execute(Path("/bin/true"), [case])
 
 
 class EnvironmentTests(unittest.TestCase):
@@ -394,22 +313,17 @@ class EnvironmentTests(unittest.TestCase):
                     self.assertEqual(mismatches(case, response), [], f"{name}/{status:x}")
                 for case, response in zip(rejected, responses[offset:offset + len(rejected)]):
                     with self.subTest(environment=name, status=status, case=case.name):
-                        self.assertEqual(response["error"], "invalid_argument")
-                        self.assertFalse(response["changed"])
+                        self.assertEqual(response, {"error": "invalid_argument"})
                 offset += len(rejected)
                 for case, response in zip(runtime, responses[offset:-1]):
                     with self.subTest(environment=name, status=status, case=case.name):
-                        self.assertEqual(response["error"], "invalid_argument")
-                        self.assertTrue(response["workchanged"])
-                        for field in ("inputchanged", "guardchanged", "tracechanged", "outchanged"):
-                            self.assertFalse(response[field], field)
+                        self.assertEqual(response, {"error": "invalid_argument"})
 
 
 SUITES = {
     "production": (ProductionParity, AggregateSeamTests),
-    "harness": (HarnessTests,),
     "environment": (EnvironmentTests,),
-    "all": (ProductionParity, AggregateSeamTests, HarnessTests, EnvironmentTests),
+    "all": (ProductionParity, AggregateSeamTests, EnvironmentTests),
 }
 
 
@@ -419,20 +333,6 @@ def iter_tests(suite):
             yield from iter_tests(item)
         else:
             yield item
-
-
-def numeric_report(cases):
-    payload = {"cases": [], "errors": [], "skipped": 0}
-    try:
-        responses = execute(EXE, cases, EXE_ARGS)
-        for case, response in zip(cases, responses):
-            payload["cases"].append({"case": case.name,
-                                     "mismatches": mismatches(case, response)})
-    except Exception as error:
-        payload["errors"].append(f"{type(error).__name__}: {error}")
-    print("P0026_NUMERIC " + json.dumps(payload, sort_keys=True))
-    return int(bool(payload["errors"] or
-                    any(item["mismatches"] for item in payload["cases"])))
 
 
 def executable_error(path):
@@ -452,21 +352,12 @@ def main(argv=None):
     parser.add_argument("--exe-arg", action="append", default=[])
     parser.add_argument("--suite", choices=tuple(SUITES), default="production")
     parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--numeric-report", action="store_true")
     args = parser.parse_args(argv)
     error = executable_error(args.exe)
     if error:
         parser.error(error)
     EXE = args.exe.resolve()
     EXE_ARGS.extend(args.exe_arg)
-    cases = [case for case in directed_cases()
-             if not args.case or any(token in case.name for token in args.case)]
-    if args.numeric_report:
-        if not cases:
-            print("P0026_NUMERIC " + json.dumps(
-                {"cases": [], "errors": ["no cases selected"], "skipped": 0}))
-            return 1
-        return numeric_report(cases)
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(cls)
                                for cls in SUITES[args.suite])

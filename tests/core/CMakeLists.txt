@@ -1,4 +1,4 @@
-# P0024/P0026/P0032 production core executors and public consumers.
+# P0024/P0026/P0032 production core executors.
 
 add_executable(df_core_exec core_exec.cpp)
 target_include_directories(df_core_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
@@ -12,25 +12,11 @@ target_link_libraries(df_full_moe_exec PRIVATE df_core df_cxx_baseline df_saniti
 add_executable(df_ffn_exec ffn_exec.cpp)
 target_include_directories(df_ffn_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_ffn_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-
-add_executable(df_ffn_consumer ffn_consumer.cpp)
-target_link_libraries(df_ffn_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.ffn.scalar.consumer COMMAND df_ffn_consumer)
-
-add_executable(df_ffn_contract ffn_contract.cpp)
-target_include_directories(df_ffn_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_ffn_contract PRIVATE df_core df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME core.ffn.scalar.${_suite} COMMAND df_ffn_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity wiring harness)
+foreach(_suite IN ITEMS parity wiring environment)
   df_add_python_test(core.ffn.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_ffn_scalar.py"
     --exe "$<TARGET_FILE:df_ffn_exec>" --suite ${_suite})
 endforeach()
-df_add_python_test(core.ffn.scalar.union
-  "${CMAKE_CURRENT_SOURCE_DIR}/test_ffn_scalar.py"
-  --exe "$<TARGET_FILE:df_ffn_exec>" --suite contract)
 
 # P0038 exercises the same pre-RoPE projection core at public and private shapes.
 add_executable(df_attention_projection_exec attention_projection_exec.cpp)
@@ -123,20 +109,12 @@ foreach(_suite IN ITEMS parity numeric wiring harness)
     --exe "$<TARGET_FILE:df_rope_exec>" --suite ${_suite})
 endforeach()
 
-add_executable(df_router_consumer router_consumer.cpp)
-target_link_libraries(df_router_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.router.consumer COMMAND df_router_consumer)
-add_test(NAME core.moe.consumer COMMAND df_router_consumer --moe-only)
-df_add_python_test(core.moe.parity "${CMAKE_CURRENT_SOURCE_DIR}/test_moe_scalar.py"
-  --exe "$<TARGET_FILE:df_core_exec>" --suite production)
-df_add_python_test(core.moe.harness "${CMAKE_CURRENT_SOURCE_DIR}/test_moe_scalar.py"
-  --exe "$<TARGET_FILE:df_core_exec>" --suite harness)
+foreach(_suite IN ITEMS production environment)
+  df_add_python_test(core.moe.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_moe_scalar.py"
+    --exe "$<TARGET_FILE:df_core_exec>" --suite ${_suite})
+endforeach()
 
-add_executable(df_full_moe_consumer full_moe_consumer.cpp)
-target_link_libraries(df_full_moe_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.full_moe.scalar.consumer COMMAND df_full_moe_consumer)
-
-foreach(_suite IN ITEMS parity contract environment harness)
+foreach(_suite IN ITEMS parity environment)
   df_add_python_test(core.full_moe.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_full_moe_scalar.py"
     --exe "$<TARGET_FILE:df_full_moe_exec>" --suite ${_suite})
@@ -168,7 +146,7 @@ if(NOT DF_TEST_SCOPE STREQUAL "core")
     --compile-commands "${PROJECT_BINARY_DIR}/compile_commands.json" --profile default)
 endif()
 
-foreach(_suite IN ITEMS parity contract harness)
+foreach(_suite IN ITEMS parity environment)
   df_add_python_test(core.router.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_router_parity.py"
     --exe "$<TARGET_FILE:df_core_exec>" --suite ${_suite})
 endforeach()

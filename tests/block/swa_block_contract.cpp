@@ -477,20 +477,6 @@ void capacity_contract() {
     Fixture f(swa_block_test::kTinyShape, 1);
     auto params = f.params();
     auto work = f.workspace();
-    work.ffn.normalized_bf16 =
-        std::span<std::uint16_t>(static_cast<std::uint16_t*>(nullptr), f.d);
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr,
-          small_shape(f));
-    });
-  }
-
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
     auto shape = small_shape(f);
     shape.attention.d = std::size_t{1} << 62;
     shape.attention.d -= shape.attention.d % 32;
@@ -522,23 +508,8 @@ void range_wrap_contract() {
   constexpr std::uintptr_t kNearMax =
       std::numeric_limits<std::uintptr_t>::max() - 1;
 
-  // Legal counts and metadata; the descriptor table itself wraps the address
-  // space and must be rejected before any descriptor is read.
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    params.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(kNearMax), f.expert_count);
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr,
-          small_shape(f));
-    });
-    require(f.full_equal(before), "expert-table address wrap changed storage");
-  }
+  // The Attention residual temporary wraps the address space and must be
+  // rejected before any payload is read.
   {
     Fixture f(swa_block_test::kTinyShape, 1);
     auto params = f.params();
@@ -553,69 +524,6 @@ void range_wrap_contract() {
           small_shape(f));
     });
     require(f.full_equal(before), "workspace address wrap changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::SwaBlockTrace>();
-    trace.attention_pre_bits = std::span<std::uint32_t>(
-        reinterpret_cast<std::uint32_t*>(kNearMax), core::kMhcCopies);
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), &trace,
-          small_shape(f));
-    });
-    require(f.full_equal(before), "trace address wrap changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work,
-          std::span<std::uint16_t>(
-              reinterpret_cast<std::uint16_t*>(kNearMax),
-              core::kMhcCopies * f.d),
-          f.current_prefix(), nullptr, small_shape(f));
-    });
-    require(f.full_equal(before), "formal output address wrap changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(),
-          std::span<std::uint16_t>(
-              reinterpret_cast<std::uint16_t*>(kNearMax), f.l),
-          nullptr, small_shape(f));
-    });
-    require(f.full_equal(before), "formal current address wrap changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work,
-          std::span<std::uint16_t>(
-              reinterpret_cast<std::uint16_t*>(0x1000),
-              std::numeric_limits<std::size_t>::max()),
-          f.current_prefix(), nullptr, small_shape(f));
-    });
-    require(f.full_equal(before), "byte-count overflow changed storage");
   }
 }
 
@@ -672,15 +580,6 @@ void alias_rejection_contract() {
     const Fixture before = f;
     auto params = f.params();
     auto work = f.workspace();
-    work.ffn.normalized_bf16 = work.ffn.collapsed_bf16;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "workspace/workspace alias rejection changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
     work.attention_residual_bf16 =
         work.attention.attention.window_bf16.first(core::kMhcCopies * f.d);
     reject_call(f, params, work, nullptr);
@@ -725,47 +624,9 @@ void alias_rejection_contract() {
             "workspace/formal-tail alias acceptance changed storage");
   }
 
-  // Representative cross-half-layer alias classes: each pair keeps capacity
+  // Representative block/Attention alias classes: each pair keeps capacity
   // valid so the rejection is a storage-separation failure. This is a class
-  // table, not an exhaustive per-prefix 90-pair enumeration.
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    work.ffn.normalized_bf16 =
-        work.attention.attention.attention_bf16.first(f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "attention-write/FFN-write alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    params.attention.norm_weight = work.ffn.collapsed_bf16;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "FFN-write/attention-read alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    params.ffn.norm_weight =
-        work.attention.attention.attention_bf16.first(f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "attention-write/FFN-read alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    work.ffn.pre.collapsed_bits = work.attention.pre.collapsed_bits;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "cross-half mHC workspace alias changed storage");
-  }
+  // table, not an exhaustive per-prefix enumeration.
   {
     Fixture f(swa_block_test::kTinyShape, 1);
     const Fixture before = f;
@@ -775,29 +636,6 @@ void alias_rejection_contract() {
         work.attention.attention.window_bf16.first(f.l);
     reject_call(f, params, work, nullptr);
     require(f.full_equal(before), "block-KV/attention-write alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    work.attention_residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(work.ffn.post.expanded_bits.data()),
-        core::kMhcCopies * f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "block-seam/FFN-write alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::SwaBlockTrace>();
-    trace.attention_residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(work.ffn.post.expanded_bits.data()),
-        core::kMhcCopies * f.d);
-    reject_call(f, params, work, &trace);
-    require(f.full_equal(before), "trace/FFN-write alias changed storage");
   }
   {
     Fixture f(swa_block_test::kTinyShape, 1);

@@ -6,11 +6,11 @@
 #include <optional>
 #include <span>
 
-// Single-token mainline Gate under docs/FFN.md (P0024, D0019). Storage is
-// caller-owned; descriptors are copied by value. Metadata and all supplied input
-// contents are checked before workspace writes. Parameter rejection changes no
-// storage; numeric or certification failure may change workspace prefixes but
-// never returns a partial result. Valid calls do not alter the floating environment.
+// Single-token mainline Gate under docs/FFN.md section 1. Storage is engine-owned;
+// N >= 6, K >= 1, input, gate and bias lengths and workspace capacities of at
+// least N are preconditions. Nonfinite encodings and numeric or certification
+// failures throw; workspace prefixes may change, and no partial result is
+// returned. Valid calls do not alter the floating environment.
 namespace df::core {
 
 inline constexpr std::size_t kRouterTopK = 6;

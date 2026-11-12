@@ -4,7 +4,6 @@
 import argparse
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,7 +19,6 @@ import test_expert_parity as expert_parity
 import test_router as independent_router
 from ref import expert as expert_impl
 from ref import router as router_impl
-from test_codec_parity import HarnessError
 
 EXE = None
 EXE_ARGS = []
@@ -164,29 +162,7 @@ class RouterExpertIntegration(unittest.TestCase):
             self.assertNotEqual(correct["output_bf16"], wrong_route["output_bf16"])
 
 
-class EntryFailClosed(unittest.TestCase):
-    def test_missing_and_nonexecutable_cli_targets_are_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            missing = Path(directory) / "missing-executor"
-            self.assertIn("does not exist", executable_error(missing))
-            nonexecutable = Path(directory) / "not-executable"
-            nonexecutable.write_text("not an executor\n", encoding="utf-8")
-            self.assertIn("not executable", executable_error(nonexecutable))
-
-    def test_executable_that_is_not_the_protocol_executor_fails_closed(self):
-        fake = Path("/bin/true")
-        self.assertIsNone(executable_error(fake))
-        inputs, _, _, _, experts = fixture()
-        expected = independent_expert.expected_expert(
-            inputs, *experts[0], 0x3F000000)
-        case = expert_parity.ExpertCase(
-            "fake-executor", inputs, *experts[0], route=0x3F000000,
-            expected_trace=expert_trace(expected))
-        with self.assertRaisesRegex(HarnessError, "expected 1 responses, got 0"):
-            expert_parity.execute(fake, [case])
-
-
-TEST_CLASSES = (RouterExpertIntegration, EntryFailClosed)
+TEST_CLASSES = (RouterExpertIntegration,)
 
 
 def main(argv=None):

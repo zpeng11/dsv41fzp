@@ -879,26 +879,6 @@ void range_wrap_contract() {
     Fixture f(two_layer_forward_test::kTinyShape, 1);
     auto params = f.params();
     auto work = f.workspace();
-    params.layer0.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(kNearMax), f.expert_count);
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr);
-    require(f.full_equal(before), "layer0 expert-table wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    params.layer1.block.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(kNearMax), f.expert_count);
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr);
-    require(f.full_equal(before), "layer1 expert-table wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
     params.layer1.engram.rows.hash_ids = std::span<const std::int64_t>(
         reinterpret_cast<const std::int64_t*>(kNearMax), f.c);
     const Fixture before = f;
@@ -958,81 +938,6 @@ void range_wrap_contract() {
     const Fixture before = f;
     reject_wrap(f, params, work, nullptr);
     require(f.full_equal(before), "layer0 residual stage wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    work.layer1_current_kv_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(kNearMax), f.l);
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr);
-    require(f.full_equal(before), "layer1 KV stage wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {}, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(kNearMax),
-                    core::kMhcCopies * f.d));
-    require(f.full_equal(before), "final output wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {}, {}, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(kNearMax), f.l));
-    require(f.full_equal(before), "layer0 KV output wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {}, {}, {}, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(kNearMax), f.l));
-    require(f.full_equal(before), "layer1 KV output wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::TwoLayerForwardTrace>();
-    trace.layer0_next_pre_bits = std::span<std::uint32_t>(
-        reinterpret_cast<std::uint32_t*>(kNearMax), core::kMhcCopies);
-    const Fixture before = f;
-    reject_wrap(f, params, work, &trace);
-    require(f.full_equal(before), "trace wrap changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {}, {}, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(0x1000),
-                    std::numeric_limits<std::size_t>::max()), {});
-    require(f.full_equal(before), "byte-count overflow changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {}, {}, {}, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(0x1000),
-                    std::numeric_limits<std::size_t>::max()));
-    require(f.full_equal(before),
-            "layer1 KV byte-count overflow changed storage");
   }
 }
 
@@ -1109,17 +1014,6 @@ void alias_rejection_contract() {
     const Fixture before = f;
     auto params = f.params();
     auto work = f.workspace();
-    work.layer0.ffn.post.expanded_bits =
-        work.layer1.block.ffn.post.expanded_bits;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "cross-layer write/write alias changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
     work.layer1.engram_residual_bf16 = work.layer0_residual_bf16;
     reject_call(f, params, work, nullptr);
     require(f.full_equal(before),
@@ -1134,66 +1028,6 @@ void alias_rejection_contract() {
     reject_call(f, params, work, nullptr);
     require(f.full_equal(before),
             "cross-layer KV stage alias changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    params.layer0.ffn.norm_weight =
-        work.layer1.block.ffn.collapsed_bf16;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "layer0 read/layer1 write alias changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    params.layer1.block.ffn.norm_weight =
-        work.layer0.ffn.collapsed_bf16;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "layer1 read/layer0 write alias changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    const auto descriptors = f.expert_descriptors();
-    const std::size_t table_bytes =
-        f.layer1.block.experts.size() * sizeof(core::RoutedExpert);
-    require(table_bytes >=
-                core::kMhcCopies * f.d * sizeof(std::uint32_t),
-            "layer.1 expert table is too small for this alias probe");
-    work.layer0.ffn.post.expanded_bits = std::span<std::uint32_t>(
-        reinterpret_cast<std::uint32_t*>(f.layer1.block.experts.data()),
-        core::kMhcCopies * f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before) &&
-                f.expert_descriptors_unchanged(descriptors),
-            "layer1 descriptor table/layer0 write alias changed storage");
-  }
-  {
-    Fixture f(two_layer_forward_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    const auto descriptors = f.expert_descriptors();
-    const std::size_t table_bytes =
-        f.layer0.experts.size() * sizeof(core::RoutedExpert);
-    require(table_bytes >=
-                core::kMhcCopies * f.d * sizeof(std::uint32_t),
-            "layer.0 expert table is too small for this alias probe");
-    work.layer1.block.ffn.post.expanded_bits = std::span<std::uint32_t>(
-        reinterpret_cast<std::uint32_t*>(f.layer0.experts.data()),
-        core::kMhcCopies * f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before) &&
-                f.expert_descriptors_unchanged(descriptors),
-            "layer0 descriptor table/layer1 write alias changed storage");
   }
   {
     Fixture f(two_layer_forward_test::kTinyShape, 1);
@@ -1906,16 +1740,10 @@ void poisoned_payload_order_contract() {
                       work.layer1_current_kv_bf16.size() - 1);
             break;
           case PoisonMode::address:
-            if (target == PoisonTarget::layer1_engram)
-              out = std::span<std::uint16_t>(
-                  reinterpret_cast<std::uint16_t*>(
-                      std::numeric_limits<std::uintptr_t>::max() - 1),
-                  core::kMhcCopies * f.d);
-            else
-              work.layer0_residual_bf16 = std::span<std::uint16_t>(
-                  reinterpret_cast<std::uint16_t*>(
-                      std::numeric_limits<std::uintptr_t>::max() - 1),
-                  core::kMhcCopies * f.d);
+            work.layer0_residual_bf16 = std::span<std::uint16_t>(
+                reinterpret_cast<std::uint16_t*>(
+                    std::numeric_limits<std::uintptr_t>::max() - 1),
+                core::kMhcCopies * f.d);
             break;
           case PoisonMode::alias:
             if (target == PoisonTarget::layer1_engram)

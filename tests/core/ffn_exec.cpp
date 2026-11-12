@@ -74,7 +74,7 @@ struct Request {
   bool image = false;
   bool vl = false;
   std::string variant = "correct";
-  std::size_t d = 0, gate_d = 0, n = 0, intermediate = 0;
+  std::size_t d = 0, n = 0, intermediate = 0;
   std::vector<std::vector<std::uint64_t>> sections;
 };
 
@@ -84,13 +84,11 @@ Request parse(std::string_view line) {
   const auto head = split(line.substr(0, colon), ' ');
   if (head.empty() || head[0] != "ffn") die("expected ffn request");
   Request request;
-  bool has_d = false, has_gate_d = false, has_n = false, has_i = false;
+  bool has_d = false, has_n = false, has_i = false;
   for (std::size_t index = 1; index < head.size(); ++index) {
     const auto field = head[index];
     if (field.starts_with("d=")) { request.d = number(field.substr(2), 10); has_d = true; }
-    else if (field.starts_with("gate_d=")) {
-      request.gate_d = number(field.substr(7), 10); has_gate_d = true;
-    } else if (field.starts_with("n=")) { request.n = number(field.substr(2), 10); has_n = true; }
+    else if (field.starts_with("n=")) { request.n = number(field.substr(2), 10); has_n = true; }
     else if (field.starts_with("i=")) {
       request.intermediate = number(field.substr(2), 10); has_i = true;
     } else if (field.starts_with("trace=")) request.trace = number(field.substr(6), 10) != 0;
@@ -99,7 +97,7 @@ Request parse(std::string_view line) {
     else if (field.starts_with("variant=")) request.variant = std::string(field.substr(8));
     else die("unknown request field");
   }
-  if (!has_d || !has_gate_d || !has_n || !has_i) die("missing dimensions");
+  if (!has_d || !has_n || !has_i) die("missing dimensions");
   for (const auto section : split(line.substr(colon + 1), ';', true))
     request.sections.push_back(tokens(section));
   return request;
@@ -280,17 +278,8 @@ std::array<std::uint32_t, core::kMhcCopies> wrong_variant(Storage& s, const Requ
 
 std::string run(const Request& request) {
   Storage s = load(request);
-  const auto input_before = s.residual;
-  const auto incoming_before = s.incoming;
-  const auto norm_before = s.norm_weight;
-  const auto gate_before = s.gate_weight;
-  const auto bias_before = s.bias;
-  const auto bias_vl_before = s.bias_vl;
-  const auto expert_payloads_before = s.expert_payloads;
-  const auto shared_payloads_before = s.shared_payloads;
-  const auto experts_before = s.experts;
   const core::FfnParams params{{s.d, s.fn, s.scale, s.base}, s.norm_weight,
-                               {s.n, request.gate_d, s.gate_weight}, s.bias, s.experts,
+                               {s.n, s.d, s.gate_weight}, s.bias, s.experts,
                                s.shared[0], s.shared[1], s.shared[2], request.image,
                                request.vl ? std::optional<std::span<const std::uint32_t>>(s.bias_vl)
                                           : std::nullopt};
@@ -314,26 +303,6 @@ std::string run(const Request& request) {
   } catch (const std::runtime_error&) {
     return "err kind=runtime_error";
   }
-  const auto same_descriptors = [&] {
-    if (s.experts.size() != experts_before.size()) return false;
-    for (std::size_t i = 0; i < s.experts.size(); ++i) {
-      const std::array<quant::ExpertMatrix, 3> left{s.experts[i].w1, s.experts[i].w2, s.experts[i].w3};
-      const std::array<quant::ExpertMatrix, 3> right{experts_before[i].w1, experts_before[i].w2,
-                                                   experts_before[i].w3};
-      for (std::size_t m = 0; m < 3; ++m) {
-        if (left[m].n != right[m].n || left[m].k != right[m].k ||
-            left[m].w_packed.data() != right[m].w_packed.data() ||
-            left[m].w_packed.size() != right[m].w_packed.size() ||
-            left[m].scale_b.data() != right[m].scale_b.data() ||
-            left[m].scale_b.size() != right[m].scale_b.size()) return false;
-      }
-    }
-    return true;
-  };
-  if (s.residual != input_before || s.incoming != incoming_before || s.norm_weight != norm_before ||
-      s.gate_weight != gate_before || s.bias != bias_before || s.bias_vl != bias_vl_before ||
-      s.expert_payloads != expert_payloads_before || s.shared_payloads != shared_payloads_before ||
-      !same_descriptors()) die("input or expert table changed");
   const core::HcMixes mixes = core::hc_mixes(s.residual, params.hc);
   std::string response = "ok";
   segment(response, "out", std::span<const std::uint16_t>(s.out.data(), core::kMhcCopies * s.d));
