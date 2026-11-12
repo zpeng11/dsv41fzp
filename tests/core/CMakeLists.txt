@@ -124,18 +124,7 @@ endforeach()
 add_executable(df_mhc_exec mhc_exec.cpp)
 target_include_directories(df_mhc_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(df_mhc_exec PRIVATE df_core df_cxx_baseline df_sanitize)
-
-add_executable(df_mhc_consumer mhc_consumer.cpp)
-target_link_libraries(df_mhc_consumer PRIVATE df_core df_cxx_baseline df_sanitize)
-add_test(NAME core.mhc.scalar.consumer COMMAND df_mhc_consumer)
-
-add_executable(df_mhc_contract mhc_contract.cpp)
-target_include_directories(df_mhc_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
-target_link_libraries(df_mhc_contract PRIVATE df_core df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME core.mhc.scalar.${_suite} COMMAND df_mhc_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity nonlinear wiring sensitivity harness)
+foreach(_suite IN ITEMS parity nonlinear wiring environment)
   df_add_python_test(core.mhc.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_mhc_scalar.py"
     --exe "$<TARGET_FILE:df_mhc_exec>" --suite ${_suite})

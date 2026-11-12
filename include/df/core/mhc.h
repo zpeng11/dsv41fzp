@@ -6,9 +6,9 @@
 #include <span>
 
 // Single-token mHC and RMSNorm under docs/BLOCK.md section 1 (P0036, D0028).
-// Descriptors are copied; borrowed payloads must remain stable for the call.
-// Preflight rejection changes no storage. Runtime failure may change workspace
-// prefixes only; formal output is committed after all numerical stages succeed.
+// Shapes and capacities are preconditions checked by the df::block entries; each
+// entry checks the encodings it consumes, so a failure may change workspace
+// prefixes only, while formal output is written after all numerical stages succeed.
 namespace df::core {
 
 inline constexpr std::size_t kMhcCopies = 4;

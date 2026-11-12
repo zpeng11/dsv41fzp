@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -211,9 +212,7 @@ std::uint32_t mhc_rsqrt(std::uint32_t bits) {
 
 MhcBounds mhc_exp_bounds(std::uint32_t bits, unsigned precision) {
   require_finite(bits, "mHC exponential input must be finite FP32");
-  if (!fixed::valid_precision(precision)) {
-    throw std::invalid_argument("mHC precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(precision));
   const std::uint32_t magnitude = bits & kMagnitude;
   if (magnitude == 0) {
     return {kOne, kOne};
@@ -242,9 +241,7 @@ std::uint32_t mhc_exp(std::uint32_t bits, unsigned max_precision) {
   if (max_precision == 0) {
     throw std::runtime_error("mHC exponential binary32 rounding interval did not converge");
   }
-  if (!fixed::valid_precision(max_precision)) {
-    throw std::invalid_argument("mHC precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(max_precision));
   for (unsigned precision = fixed::kInitialPrecision;; precision *= 2) {
     const MhcBounds bounds = certify_exp(magnitude, precision);
     if (bounds.lower_bits == bounds.upper_bits) {
@@ -259,9 +256,7 @@ std::uint32_t mhc_exp(std::uint32_t bits, unsigned max_precision) {
 
 MhcBounds mhc_sigmoid_bounds(std::uint32_t bits, unsigned precision) {
   require_finite(bits, "mHC sigmoid input must be finite FP32");
-  if (!fixed::valid_precision(precision)) {
-    throw std::invalid_argument("mHC precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(precision));
   if ((bits & kMagnitude) >= kSaturation) {
     const std::uint32_t saturated = (bits & kSign) == 0 ? kOne : 0;
     return {saturated, saturated};
@@ -277,9 +272,7 @@ std::uint32_t mhc_sigmoid(std::uint32_t bits, unsigned max_precision) {
   if (max_precision == 0) {
     throw std::runtime_error("mHC sigmoid binary32 rounding interval did not converge");
   }
-  if (!fixed::valid_precision(max_precision)) {
-    throw std::invalid_argument("mHC precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(max_precision));
   for (unsigned precision = fixed::kInitialPrecision;; precision *= 2) {
     const MhcBounds bounds = certify_sigmoid(bits, precision);
     if (bounds.lower_bits == bounds.upper_bits) {

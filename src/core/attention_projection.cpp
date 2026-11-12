@@ -28,8 +28,6 @@ std::size_t checked_product(std::size_t a, std::size_t b) {
 
 template <class T>
 void check_range(std::span<T> values) {
-  detail::check_mhc_range(reinterpret_cast<std::uintptr_t>(values.data()),
-                          values.size(), sizeof(T));
   if (!values.empty() && values.data() == nullptr) {
     throw std::invalid_argument("attention projection nonempty span is null");
   }

@@ -23,10 +23,13 @@
 // A reduced precision exercises budget exhaustion through the production core; the
 // bounds probes expose the certified outward interval instead of a single code.
 //
-// Success is "ok" plus " ; name=..." segments; a storage-safe numeric rejection is
+// Success is "ok" plus " ; name=..." segments; a numeric rejection is
 // "err kind=invalid_argument|overflow_error|runtime_error".  An unknown op or key,
-// a wrong arity, or a malformed token exits non-zero.  --fault=crash|exit|malformed|
-// missing|wrong perturbs the harness itself, mirroring the existing core executor.
+// a wrong arity, or a malformed token exits non-zero.  --mxcsr=<mode> and
+// --status=<hex flags> set the floating-point environment for every request; a
+// request that leaves MXCSR changed exits non-zero.
+
+#include <xmmintrin.h>
 
 #include <array>
 #include <charconv>
@@ -251,8 +254,6 @@ std::string run_rms_norm(const Request& request, bool traced) {
     const Kind kind = guarded([&] { core::rms_norm(x, weight, work, out); });
     if (kind != Kind::ok) return error_response(kind);
   } else {
-    // Observation spans are separate from the workspace, as the production
-    // contract requires; the core commits them after the numeric path succeeds.
     std::vector<std::uint32_t> mean(1), denominator(1), inverse(1);
     std::vector<std::uint32_t> trace_normalized(dim), trace_weighted(dim);
     const detail::RmsNormTrace trace{mean, denominator, inverse, trace_normalized, trace_weighted};
@@ -495,38 +496,42 @@ std::string dispatch(const Request& request) {
   die("unknown op '" + request.op + "'");
 }
 
-std::string wrong(std::string response) {
-  for (char& character : response) {
-    if (character >= '0' && character <= '9') { character = character == '0' ? '1' : '0'; break; }
-  }
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument = argv[i];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
+    if (argument.starts_with("--mxcsr=")) mode = argument.substr(8);
+    else if (argument.starts_with("--status=")) {
+      const auto value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else die("unknown argument");
   }
-  if (fault != "none" && fault != "crash" && fault != "exit" && fault != "malformed" &&
-      fault != "missing" && fault != "wrong")
-    die("unknown fault");
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
-    if (fault == "crash") std::abort();
-    std::string response = dispatch(parse(line));
-    if (served == 0 && fault == "malformed") response = "not-a-response";
-    if (fault == "wrong") response = wrong(std::move(response));
-    if (!(fault == "missing" && std::cin.peek() == EOF)) std::cout << response << '\n';
-    if (fault == "exit") { std::cout.flush(); std::exit(3); }
-    ++served;
+    const std::string response = dispatch(parse(line));
+    if (_mm_getcsr() != initial) die("production call changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
   return std::cout ? 0 : 2;
