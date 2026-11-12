@@ -9,7 +9,7 @@
 #include <span>
 
 // P0057: one pre-RoPE latent supplies both rows. All fallible stages finish
-// before outputs commit; detailed contracts are in docs/RATIO1_KV.md.
+// before outputs commit; detailed contracts are in docs/ATTENTION.md.
 namespace df::attn {
 
 inline constexpr std::size_t kRatio1KvDim = 5120;

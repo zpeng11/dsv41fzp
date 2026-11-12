@@ -1,4 +1,4 @@
-"""P0046: explicit-material layer.1 composition under docs/LAYER1_BLOCK.md.
+"""P0046: explicit-material layer.1 composition under docs/BLOCK.md.
 
 All Engram and Block metadata and payloads are checked before numerical work.
 Only immutable snapshots reach the accepted component cores; observation keeps

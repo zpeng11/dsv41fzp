@@ -1,4 +1,4 @@
-"""P0038: single-token FP8 matrix projection under docs/COMPUTE.md §9.
+"""P0038: single-token FP8 matrix projection under docs/QUANT.md
 
 The reference composes one public activation quantization with the public FP8
 grouped dot for each row. Metadata, immutable snapshots, and all content checks

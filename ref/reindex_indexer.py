@@ -1,4 +1,4 @@
-"""P0056: pooled ratio-1 Reindex retrieval under docs/REINDEX_INDEXER.md.
+"""P0056: pooled ratio-1 Reindex retrieval under docs/ATTENTION.md.
 
 The reference validates the explicit candidate-pool structure and only the
 pooled history rows, snapshots every consumed payload before decoding, then

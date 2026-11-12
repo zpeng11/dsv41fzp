@@ -16,7 +16,7 @@
 #include <span>
 #include <stdexcept>
 
-// P0045 production scalar layer.1 Engram consumption under docs/ENGRAM.md.
+// P0045 production scalar layer.1 Engram consumption under docs/BLOCK.md.
 // The ordinary and observing entries share one core: all external metadata,
 // capacities, counts, address ranges and storage separation are checked first,
 // every external payload is then validated, and caller outputs commit only after

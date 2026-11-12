@@ -11,7 +11,7 @@
 #include <span>
 
 // P0060 single-token ratio-1 Reuse attention over a formal selection and a
-// source layer's shared main rows under docs/RATIO1_REUSE_ATTENTION.md. The
+// source layer's shared main rows under docs/ATTENTION.md. The
 // entry fixes the complete model shape and ratio 1; it never runs a Compressor,
 // index-K projection, Indexer or candidate-pool expansion.
 namespace df::attn {

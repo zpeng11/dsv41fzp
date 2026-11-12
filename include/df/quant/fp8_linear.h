@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <span>
 
-// Single-token FP8 matrix projection under docs/COMPUTE.md §9 (P0038).
+// Single-token FP8 matrix projection under docs/QUANT.md (P0038).
 // A matrix holds row-major E4M3FN weights [N,K] and E8M0 scales [N/32,K/32];
 // N and K are positive multiples of 32. The input is K finite BF16 raw bits.
 // One activation quantization feeds every output row, and each row applies the

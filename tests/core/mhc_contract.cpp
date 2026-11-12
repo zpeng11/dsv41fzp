@@ -1,5 +1,5 @@
 // P0036 contract and environment test for the production single-token mHC/RMSNorm
-// scalar (docs/MHC.md section 6, plan/p0036-mhc-rmsnorm-scalar.md, D0028).
+// scalar (docs/BLOCK.md section 1, plan/p0036-mhc-rmsnorm-scalar.md, D0028).
 //
 // Two suites share test-owned storage built from raw integer bit patterns; no host
 // floating point and no reference oracle is used here (numerical parity against

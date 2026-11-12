@@ -1,4 +1,4 @@
-"""P0012: single-output expert grouped dot under docs/COMPUTE.md.
+"""P0012: single-output expert grouped dot under docs/QUANT.md.
 
 This CPU contract is independent of the official GPU reduction and fusion rules.
 All arithmetic steps round to binary32; BF16 conversion occurs only at the end.

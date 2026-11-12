@@ -8,7 +8,7 @@
 #include <span>
 
 // P0067 single-token ratio-1 Reuse complete block under
-// docs/RATIO1_REUSE_BLOCK.md. Both half-layer descriptor groups are snapshotted
+// docs/BLOCK.md. Both half-layer descriptor groups are snapshotted
 // by value and validated before evaluation. The Attention state advance and
 // current-KV publication happen only after the complete block succeeds; this
 // block produces no selection or candidate output.

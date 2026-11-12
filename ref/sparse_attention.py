@@ -1,4 +1,4 @@
-"""P0041 single-query sparse attention reference under docs/SPARSE_ATTENTION.md.
+"""P0041 single-query sparse attention reference under docs/ATTENTION.md.
 
 Only selected KV rows are snapshotted. The ordinary and observed entries share
 one ordered numerical core; private shapes exist for directed verification.

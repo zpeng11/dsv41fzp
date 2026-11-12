@@ -1,4 +1,4 @@
-"""P0020: single-token FP4 expert oracle under docs/EXPERT.md.
+"""P0020: single-token FP4 expert oracle under docs/FFN.md.
 
 Composes the existing activation quantizer and grouped-dot oracle. Nonlinear
 arithmetic uses bit patterns and certified Decimal exp intervals. Hardware

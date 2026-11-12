@@ -8,7 +8,7 @@
 #include <optional>
 #include <span>
 
-// Single-token FFN composition under docs/FFN.md section 4 (P0037). Descriptors are
+// Single-token FFN composition under docs/FFN.md section 5 (P0037). Descriptors are
 // copied by value and borrowed payloads stay stable for the call. The union preflight
 // validates every external parameter before numerical evaluation; runtime failure may
 // change effective workspace prefixes only, while output is committed by hc_post after

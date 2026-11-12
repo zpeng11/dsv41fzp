@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-// Single-token, single-selected-expert FP4 MLP under docs/EXPERT.md (P0022, D0017).
+// Single-token, single-selected-expert FP4 MLP under docs/FFN.md (P0022, D0017).
 // W1/W3 are H-by-D and W2 is D-by-H; every dimension is a positive multiple of 32.
 // Matrix payloads have exact row-major packed-weight and scale lengths. Caller-owned
 // workspace capacities cover both activation-quantization boundaries and all H-element

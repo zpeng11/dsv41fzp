@@ -8,7 +8,7 @@
 #include <span>
 
 // P0055 ratio-1 explicit-history candidate indexer under
-// docs/CANDIDATE_INDEXER.md. The entry scores every visible history row once
+// docs/ATTENTION.md. The entry scores every visible history row once
 // (N=position+1) and publishes two independent exits: the M slot selection and
 // the P block-id candidate pool. Callers supply every payload, the complete
 // workspace and both formal outputs. Metadata, capacities and storage

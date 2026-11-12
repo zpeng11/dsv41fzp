@@ -1,5 +1,5 @@
 """P0066: single-sequence ratio-1 Reuse residual sublayer under
-docs/RATIO1_REUSE_ATTENTION_SUBLAYER.md.
+docs/BLOCK.md.
 
 All external metadata is checked before any payload snapshot. Every material is
 then snapshotted and validated before the ordinary mHC, RMSNorm, and ratio-1

@@ -1,4 +1,4 @@
-"""P0051: explicit-history single-query Full indexer reference under docs/INDEXER.md.
+"""P0051: explicit-history single-query Full indexer reference under docs/ATTENTION.md.
 
 The reference composes the existing FP8 projection, BF16 grouped linear, fixed
 RoPE and index quantization/dequantization cores. Every payload is snapshotted

@@ -1,4 +1,4 @@
-"""P0038: single-token pre-RoPE Q and shared-KV projection under docs/ATTENTION_PROJECTION.md.
+"""P0038: single-token pre-RoPE Q and shared-KV projection under docs/ATTENTION.md.
 
 All external metadata and payloads are validated and snapshotted before numerical
 work. The ordinary and observing entries share the same component boundaries;

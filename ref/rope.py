@@ -1,4 +1,4 @@
-"""P0040: fixed-model position-to-RoPE reference under docs/ROPE.md.
+"""P0040: fixed-model position-to-RoPE reference under docs/ATTENTION.md.
 
 Public entries snapshot complete BF16 inputs before numerical work. Private
 shapes reduce the number of rows for directed verification, not the frequency

@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-// Single-token full MoE under docs/MOE.md section 7 (P0032): the production routed
+// Single-token full MoE under docs/FFN.md section 4 (P0032): the production routed
 // FP4 branch, one production FP8 shared expert and the integer join of both into D
 // BF16 bits. Both branches consume the same stable read-only input and keep separate
 // workspaces; FullMoEWorkspace adds the D-element routed FP32 bits, the shared BF16

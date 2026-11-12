@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """P0057 layer.20 ratio-1 main-KV / index-K checkpoint fixture.
 
-Only the four BF16 weights owned by [RATIO1_KV §1] are written: the Compressor
+Only the four BF16 weights owned by [docs/ATTENTION.md section 7.2] are written: the Compressor
 ``wkv``/``norm`` and the Indexer ``wk``/``k_norm``.  The synthetic safetensors
 shards, config pair, raw offsets and the accepted artificial BF16 token recipe
 are reused from ``ckpt_reindex_fixture``; no query, history, wgate or main

@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-// Single-token FP8 shared-expert MLP under docs/EXPERT.md §7 (P0030).
+// Single-token FP8 shared-expert MLP under docs/FFN.md (P0030).
 // W1/W3 are H-by-D and W2 is D-by-H; every dimension is a positive multiple of 32.
 // E4M3FN weights hold N*K row-major bytes; E8M0 scales hold (N/32)*(K/32) bytes,
 // with each scale row shared by 32 output rows. Caller-owned workspace capacities

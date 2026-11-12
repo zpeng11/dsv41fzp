@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-// Single-token routed branch under docs/MOE.md section 5 (P0026), combining
+// Single-token routed branch under docs/FFN.md section 4 (P0026), combining
 // the production router and FP4 experts. All caller-owned parameters are validated
 // before numeric writes. Workspace prefixes may change after a runtime numeric
 // failure, but out is committed only after every selected expert succeeds. The

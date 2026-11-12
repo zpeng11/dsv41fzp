@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0046 fixed layer.1 single-token composition under docs/LAYER1_BLOCK.md.
+// P0046 fixed layer.1 single-token composition under docs/BLOCK.md.
 // Engram consumes the external residual and writes only the caller-owned staging
 // prefix; the pure SWA Block consumes that actual BF16 handoff. Every external
 // material is validated before Engram evaluation, and the formal outputs commit

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <span>
 
-// Single-token SwiGLU bridge under docs/EXPERT.md (P0021, D0016). Gate and up
+// Single-token SwiGLU bridge under docs/FFN.md (P0021, D0016). Gate and up
 // contain equal-length BF16 raw bits; empty inputs are accepted. Each element is
 // widened exactly, clamped, passed through correctly rounded FP32 SiLU, multiplied
 // by up and optionally by a finite FP32 route weight, then rounded to BF16. The

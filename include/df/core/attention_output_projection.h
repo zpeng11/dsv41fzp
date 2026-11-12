@@ -7,7 +7,7 @@
 #include <span>
 
 // P0039 fixed-model single-token output projection under
-// docs/ATTENTION_PROJECTION.md sections 6 through 9.
+// docs/ATTENTION.md section 2.2.
 namespace df::core {
 
 struct AttentionOutputProjectionParams {

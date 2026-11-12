@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-// P0055 passive block-id candidate pool under docs/CANDIDATE_INDEXER.md.
+// P0055 passive block-id candidate pool under docs/ATTENTION.md.
 // Blocks are int32 ids into the fixed 8-row block grid; the descriptor borrows
 // caller-owned storage and carries no runtime or workspace dependency.
 namespace df::attn {

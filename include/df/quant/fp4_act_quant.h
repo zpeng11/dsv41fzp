@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <span>
 
-// P0048 fixed-profile single-row FP4 quantization under docs/FP4_ACTQUANT.md.
+// P0048 fixed-profile single-row FP4 quantization under docs/QUANT.md.
 // Input is finite BF16 raw bits; main KV additionally requires magnitude <= 2688.
 // Metadata and complete content preflight precede all writes. Actual read/write
 // ranges must be disjoint; unused output tails are untouched. Invalid arguments

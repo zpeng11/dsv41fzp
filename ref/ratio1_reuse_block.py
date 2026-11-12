@@ -1,5 +1,5 @@
 """P0067: single-sequence ratio-1 Reuse block composition under
-docs/RATIO1_REUSE_BLOCK.md.
+docs/BLOCK.md.
 
 Both sublayer parameter groups are checked as metadata and cross-shape facts
 before any payload is read. Every external material is then snapshotted and

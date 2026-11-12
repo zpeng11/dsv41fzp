@@ -11,7 +11,7 @@
 
 // P0042 checkpoint executor storage owner. It borrows every real-weight payload
 // from the caller's mapped files and allocates only the production workspaces,
-// so weights are never copied. Capacities follow docs/SWA_ATTENTION.md §5.1.
+// so weights are never copied. Capacities follow docs/ATTENTION.md
 namespace df::test::swa_ckpt {
 
 struct Shape {

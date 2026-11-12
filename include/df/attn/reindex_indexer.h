@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <span>
 
-// P0056 pooled ratio-1 Reindex retrieval under docs/REINDEX_INDEXER.md.
+// P0056 pooled ratio-1 Reindex retrieval under docs/ATTENTION.md.
 // The entry reuses the Full Q/mixing-weight and row-score stages while scoring
 // only the globally ascending slots expanded from the source-layer candidate
 // pool. Metadata, capacities and storage separation are checked before content;

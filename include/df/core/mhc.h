@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <span>
 
-// Single-token mHC and RMSNorm under docs/MHC.md section 6 (P0036, D0028).
+// Single-token mHC and RMSNorm under docs/BLOCK.md section 1 (P0036, D0028).
 // Descriptors are copied; borrowed payloads must remain stable for the call.
 // Preflight rejection changes no storage. Runtime failure may change workspace
 // prefixes only; formal output is committed after all numerical stages succeed.

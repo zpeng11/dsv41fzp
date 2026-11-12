@@ -1,4 +1,4 @@
-"""P0027: single-output FP8 block-scaled dot under docs/COMPUTE.md §8.
+"""P0027: single-output FP8 block-scaled dot under docs/QUANT.md
 
 This is a CPU specification, not a claim about official GPU reduction or fusion.
 All stages use integer bit patterns; only the final FP32 result needs a carrier.

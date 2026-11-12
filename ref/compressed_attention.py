@@ -2,7 +2,7 @@
 
 The reference composes the existing projection, normalization, fixed YaRN,
 quantization/dequantization, Full indexer, sparse attention and output projection
-cores under docs/COMPRESSED_ATTENTION.md.  Every external material is validated
+cores under docs/ATTENTION.md.  Every external material is validated
 and snapshotted before numerical work.  Ordinary and trace entries share one
 core and differ only in which actual seams that execution returns.
 """

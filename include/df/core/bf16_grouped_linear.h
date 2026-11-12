@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <span>
 
-// P0039 grouped single-vector BF16 projection under docs/ATTENTION_PROJECTION.md.
+// P0039 grouped single-vector BF16 projection under docs/ATTENTION.md.
 namespace df::core {
 
 struct Bf16GroupedMatrix {

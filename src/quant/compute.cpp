@@ -32,8 +32,9 @@ Unpacked unpack(std::uint32_t bits) noexcept {
   return {mantissa | 0x800000u, static_cast<int>(field) - 150};
 }
 
-// Scale multiplication with the special-value split of COMPUTE §3: scales are finite
-// and strictly positive, so Inf keeps its sign and NaN propagates unchanged.
+// Scale multiplication with the special-value split of docs/QUANT.md section 5:
+// scales are finite and strictly positive, so Inf keeps its sign and NaN
+// propagates unchanged.
 std::uint32_t scale_by(std::uint32_t value, std::uint32_t scale) noexcept {
   if ((value & kInf) == kInf) {
     return value;

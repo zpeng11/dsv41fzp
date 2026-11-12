@@ -6,7 +6,7 @@
 #include <optional>
 #include <span>
 
-// Single-token mainline Gate under docs/ROUTER.md (P0024, D0019). Storage is
+// Single-token mainline Gate under docs/FFN.md (P0024, D0019). Storage is
 // caller-owned; descriptors are copied by value. Metadata and all supplied input
 // contents are checked before workspace writes. Parameter rejection changes no
 // storage; numeric or certification failure may change workspace prefixes but

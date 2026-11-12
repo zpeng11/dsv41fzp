@@ -1,4 +1,4 @@
-"""P0065: single-sequence ratio-1 Full block composition under docs/RATIO1_BLOCK.md.
+"""P0065: single-sequence ratio-1 Full block composition under docs/BLOCK.md.
 
 Both sublayer parameter groups are checked as metadata and cross-shape facts
 before any payload is read. Every external material is then snapshotted and
