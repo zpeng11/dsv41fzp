@@ -97,7 +97,7 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 | `cpu-asan` | Debug + ASan/UBSan | `quant` | quant 子树的生产测试与 `quant.compile_flags` |
 | `cpu-asan-core` | Debug + ASan/UBSan | `core` | core/attn/block 子树的生产测试、合成 checkpoint 测试与 `core.compile_flags` |
 
-- 三种配置即 Debug、Release 与 ASan+UBSan，后者按 scope 拆成两个 preset。Python 参照只注册在 `all` scope（例外：`block.ratio1_reuse_block` 也注册在 `cpu-asan-core`）；正常 scope 的 `tools.ckpt_<组件>` 在 `cpu-asan-core` 中名为 `core.<组件>.ckpt`。[代码]
+- 三种配置即 Debug、Release 与 ASan+UBSan，后者按 scope 拆成两个 preset。Python 参照只注册在 `all` scope（例外：`block.ratio1_reuse_block` 也注册在 `cpu-asan-core`）。[代码]
 - Python 测试经 configure 时确定的解释器绝对路径运行并设 `PYTHONDONTWRITEBYTECODE=1`，不在源码树留缓存；脚本也可从任意目录以绝对路径直接运行。全部 CTest 不需要 GPU、Torch/TileLang、网络或真实权重。[代码][实测]
 - 驱动约定：`--suite <名>` 选子集，`--case <片段>` 可重复；error、skip、无匹配均非零退出。`tests/attn/test_ratio1_reuse_attention.py` 为原生 unittest（`-v`），零命中与 skip 不改变退出码，须核输出。[代码]
 
@@ -112,8 +112,8 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 
 - `cpu-asan*` 的 `df_sanitize` 选项见 §4；测试 preset 设 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，任何 sanitizer 报告使测试失败。[代码]
 - ENV-A 的系统预载库（`/etc/ld.so.preload`）排在 libasan 之前。直接运行 sanitizer 构建的 `ctest` 或 C++ 二进制时设 `LD_PRELOAD=$(g++ -print-file-name=libasan.so)`；未预载导致的 loader 顺序失败不计 sanitizer 发现。[实测]
-- Python 驱动不整体预载：`--asan-exe <exe> --asan-preload <libasan.so>` 只对标记的 C++ 子进程设置预载与上述选项，父 Python、CTest 与编译器不预载。`--asan-exe` 在部分驱动中标记已列入 `--exe` 的路径、在另一些中追加执行器，以 `--help` 为准。真实权重工具的 Python API 以 `run(..., executor_env={<执行器绝对路径>: <环境>})` 做同样的定向传递。[代码]
-- 执行器位于 `build/<preset>/tests/<子树>/`：`df_<组件>_exec`（生产）、`df_<组件>_ckpt_exec`（checkpoint 绑定）、`df_<组件>_consumer`（只用公共头）、`df_<组件>_contract --suite <suite>`（合同与环境）。quant 早期入口共用 `df_quant_exec`，router 与 routed 分支共用 `df_core_exec`。执行器以测试专用文本协议承载 shape 与原始编码，不是生产加载器、序列化或 pack 格式；非共享缓冲按精确长度分配，使越界对 ASan 可见。[代码]
+- Python 驱动不整体预载：`--asan-exe <exe> --asan-preload <libasan.so>` 只对标记的 C++ 子进程设置预载与上述选项，父 Python、CTest 与编译器不预载。`--asan-exe` 在部分驱动中标记已列入 `--exe` 的路径、在另一些中追加执行器，以 `--help` 为准。[代码]
+- 执行器位于 `build/<preset>/tests/<子树>/`：`df_<组件>_exec`（生产）、`df_<组件>_ckpt_exec`（真实权重对照，只保留 §7.7 的 5 个里程碑）、`df_<组件>_consumer`（只用公共头）、`df_<组件>_contract --suite <suite>`（合同与环境）。quant 早期入口共用 `df_quant_exec`，router 与 routed 分支共用 `df_core_exec`。执行器以测试专用文本协议承载 shape 与原始编码，不是生产加载器、序列化或 pack 格式；非共享缓冲按精确长度分配，使越界对 ASan 可见。[代码]
 - 支持重复 `--exe` 的驱动对同一输入只求一次上一级参照，供 Debug、Release、ASan 各执行器与普通 / trace 入口共享；跨配置验证宜一次驱动汇集三份执行器。[代码]
 - 编译选项检查 `bb.compile_flags` 与 `core.compile_flags`（`all` scope）、`quant.compile_flags`（`cpu-asan`）、`core.compile_flags`（`cpu-asan-core`）读取 `compile_commands.json`，核对严格浮点选项只出现在应有的 target、全部 target 无 fast-math 与 `-march`、正常配置无 `-fsanitize`，量化与数值库及捕获其异常的执行器不带 `-fno-exceptions`。检查器按显式 target 表核对，表外的新增目标须另核实际编译命令。[代码]
 
@@ -123,7 +123,7 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 | --- | --- | --- |
 | `<组件>` | Python 参照对照独立期望（`Fraction` / Decimal 精确运算、格点搜索），不需要 C++ 构建 | `tests/<子树>/test_<组件>.py` |
 | `<组件>.scalar.<suite>`，早期为 `<组件>.<suite>` | 生产 C++ 对照上一级 `ref/`、公共头消费者、合同 / 环境 / 认证、执行器协议负控 | `test_<组件>_scalar.py` 或 `test_<组件>_parity.py --exe <exec> --suite <suite>`；`df_<组件>_{consumer,contract}` |
-| `<组件>.ckpt`、`tools.ckpt_<组件>` | 合成 safetensors 上的真实权重工具：读取区间、绑定、转换、协议与故障负控，不读真实权重 | `tests/tools/test_ckpt_<组件>.py --exe <ckpt exec>` |
+| `<组件>.ckpt` | 由 spec 布局生成的合成 checkpoint 上，以缩小形状驱动真实执行器并与参照逐位对照，不读真实权重 | `tests/tools/test_ckpt_spec.py --spec <spec> --exe <ckpt exec>` |
 | 源码变体敏感性 | 在临时源码副本编译注错变体，正确基线与变体都完成求值、且定向字段产生差异才计检出；编译失败、崩溃或拒绝不算检出，不改工作树 | `tests/<子树>/<组件>_sensitivity.py`；参数因脚本而异（常见 `--exe <Release exec> --build <Release build> --report <new json>`），以 `--help` 为准 |
 
 敏感性脚本除 `quant.shared_expert.sensitivity` 与 `core.full_moe.sensitivity`（参照侧）外不进 CTest。[代码]
@@ -133,10 +133,10 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 各领域的正则互不重叠，合起来覆盖三种 scope 的全部注册测试。[代码]
 
 - **构建基线与仓库**：`-R '^(bb\.|tools\.(check_repo|ckpt_inventory)$|(quant|core)\.compile_flags$)'`。`bb.*` 只在 `tests/cpu/build_baseline/`，是构建基线测试件，不是引擎模块：`bb.smoke` 跨 TU 链接，`bb.version` 核对 §6 版本元数据，`bb.fp_env` 核对 §5 运行时前提及其反例，`bb.contract.strict` / `bb.contract.fast_control` 为收缩探针的正负对照。`tools.check_repo` 测试 `tools/check_repo.py`，后者仍按 AGENTS.md 工作流独立执行，不由 CTest 替代。
-- **QUANT**（[QUANT](QUANT.md)）：`-R '^(quant\.(formats|codec|dequant|compute|fp8_compute|fp8_dot|act_quant|fp4_act_quant|linear|fp8_linear)|tools\.ckpt_(expert|linear))(\.|$)'`。参照 `tests/quant/test_{formats,compute,fp8_compute,act_quant,fp4_act_quant,fp8_linear}.py`；生产驱动 `tests/quant/test_<组件>_parity.py --exe <build>/tests/quant/df_quant_exec --suite <suite>`，FP4 激活量化与 FP8 线性层为 `test_<组件>_scalar.py` 配各自 `df_<组件>_exec`。生产测试进入 `cpu-asan`。真实权重：`tools/ckpt_expert.py`（`layers.0.ffn.experts.0` 的 w1/w3/w2 首、中、末行及对应 scale）、`tools/ckpt_linear.py`（同专家完整 w1）。
-- **FFN**（[FFN](FFN.md)）：`-R '^(quant\.(swiglu|expert|shared_expert)|core\.(router|moe|full_moe|ffn)|tools\.ckpt_(expert_mlp|shared_expert|full_moe|ffn))(\.|$)'`。参照 `tests/quant/test_{expert,shared_expert}.py`、`tests/core/test_{router,moe,full_moe,ffn}.py`，`test_router_expert.py --exe <df_quant_exec>` 把合成路由接入专家执行器。生产驱动：SwiGLU / 专家 / 共享专家用 `df_quant_exec`（进入 `cpu-asan`），`test_router_parity.py` 与 `test_moe_scalar.py` 用 `df_core_exec`（`--suite combination` 另需 `--expert-exe <df_quant_exec>`），完整 MoE 与 FFN 子层用 `df_full_moe_exec`、`df_ffn_exec`（进入 `cpu-asan-core`）。`quant.swiglu.parity` 默认环境穷举全部 BF16 gate 编码。真实权重：`tools/ckpt_{expert_mlp,shared_expert,full_moe,ffn}.py`，均为 layer.0；完整 MoE 与 FFN 参照须整体物化全部 routed 专家，内存不能按所选专家估算。
-- **ATTENTION**（[ATTENTION](ATTENTION.md)）：`-R '^(attn\.|core\.(attention|bf16_grouped|rope)|tools\.ckpt_attention)' -E 'engram|sublayer'`。参照 `tests/core/test_{attention_projection,attention_output_projection,bf16_grouped_linear,rope}.py` 与 `tests/attn/test_<组件>.py`；生产驱动 `test_<组件>_scalar.py --suite all --exe <debug> --exe <release> --exe <asan> --asan-exe <asan> --asan-preload <libasan.so> [--json] [--artifacts <new dir>]`（`--suite` 常见 `all|parity|contract|harness`），生产与合成 checkpoint 测试进入 `cpu-asan-core`。真实权重：`tools/ckpt_attention_projection.py`、`tools/ckpt_attention_output_projection.py` 与 `tools/ckpt_<组件>.py`（组件名同 `tests/attn/test_<组件>.py`）。
-- **BLOCK**（[BLOCK](BLOCK.md)）：`-R '^(block\.|core\.mhc|attn\.(engram|[a-z0-9_]*sublayer))'`。参照 `tests/core/test_mhc{,_wiring}.py`、`tests/attn/test_{engram,swa_sublayer,ratio1_attention_sublayer,ratio1_reuse_attention_sublayer}.py` 与 `tests/block/test_<组件>.py`；生产驱动形式同 ATTENTION（`test_mhc_scalar.py` 用 `df_mhc_exec`），进入 `cpu-asan-core`。真实权重：`tools/ckpt_{engram,swa_sublayer,ratio1_attention_sublayer,ratio1_reuse_attention_sublayer,swa_block,layer1_block,two_layer_forward,ratio1_block,ratio1_reuse_block}.py`；含 Engram 的工具可用 `--hash-ids '<有序十进制列表或 JSON>'` 指定表行，只读所选行与同行 scale。
+- **QUANT**（[QUANT](QUANT.md)）：`-R '^(quant\.(formats|codec|dequant|compute|fp8_compute|fp8_dot|act_quant|fp4_act_quant|linear|fp8_linear)(\.|$)'`。参照 `tests/quant/test_{formats,compute,fp8_compute,act_quant,fp4_act_quant,fp8_linear}.py`；生产驱动 `tests/quant/test_<组件>_parity.py --exe <build>/tests/quant/df_quant_exec --suite <suite>`，FP4 激活量化与 FP8 线性层为 `test_<组件>_scalar.py` 配各自 `df_<组件>_exec`。生产测试进入 `cpu-asan`。真实权重由 §7.7 的各 spec 经 FFN 间接覆盖。
+- **FFN**（[FFN](FFN.md)）：`-R '^(quant\.(swiglu|expert|shared_expert)|core\.(router|moe|full_moe|ffn))(\.|$)'`。参照 `tests/quant/test_{expert,shared_expert}.py`、`tests/core/test_{router,moe,full_moe,ffn}.py`，`test_router_expert.py --exe <df_quant_exec>` 把合成路由接入专家执行器。生产驱动：SwiGLU / 专家 / 共享专家用 `df_quant_exec`（进入 `cpu-asan`），`test_router_parity.py` 与 `test_moe_scalar.py` 用 `df_core_exec`（`--suite combination` 另需 `--expert-exe <df_quant_exec>`），完整 MoE 与 FFN 子层用 `df_full_moe_exec`、`df_ffn_exec`（进入 `cpu-asan-core`）。`quant.swiglu.parity` 默认环境穷举全部 BF16 gate 编码。真实权重由 §7.7 的 `two_layer_forward`、`ratio1_full_block` 与 `ratio1_reuse_block` 覆盖。
+- **ATTENTION**（[ATTENTION](ATTENTION.md)）：`-R '^(attn\.|core\.(attention|bf16_grouped|rope))' -E 'engram|sublayer'`。参照 `tests/core/test_{attention_projection,attention_output_projection,bf16_grouped_linear,rope}.py` 与 `tests/attn/test_<组件>.py`；生产驱动 `test_<组件>_scalar.py --suite all --exe <debug> --exe <release> --exe <asan> --asan-exe <asan> --asan-preload <libasan.so> [--json] [--artifacts <new dir>]`（`--suite` 常见 `all|parity|contract|harness`），生产与合成 checkpoint 测试进入 `cpu-asan-core`。真实权重由 §7.7 的 `two_layer_forward`（SWA）、`ratio2_full_reuse` 与 `ratio1_runtime_chain` 覆盖。
+- **BLOCK**（[BLOCK](BLOCK.md)）：`-R '^(block\.|core\.mhc|attn\.(engram|[a-z0-9_]*sublayer))'`。参照 `tests/core/test_mhc{,_wiring}.py`、`tests/attn/test_{engram,swa_sublayer,ratio1_attention_sublayer,ratio1_reuse_attention_sublayer}.py` 与 `tests/block/test_<组件>.py`；生产驱动形式同 ATTENTION（`test_mhc_scalar.py` 用 `df_mhc_exec`），进入 `cpu-asan-core`。真实权重由 §7.7 的 `two_layer_forward`、`ratio1_full_block` 与 `ratio1_reuse_block` 覆盖。
 
 ### 7.6 构建期生成物
 
@@ -156,17 +156,20 @@ python3 tools/ckpt_inventory.py <snapshot> --scan --jobs 96 --progress --json bu
 
 第一条核对配置文件与镜像逐字节相同、shard 结构、index 与独立预期；第二条另做全量编码扫描，读完全部载荷，`--jobs` 按可用核心设置。结构规则 pin 于 `huggingface/safetensors@e246a256`；预期只由 `third_party/reference/inference/config.json` 与官方构造代码生成，每条规则的源码行号随 TSV 输出。工具仅依赖标准库，要求小端主机，码点分类经 `ref/formats`。结果归档于 [MODEL §2](MODEL.md#2-结构与格式)。[代码][实测]
 
-**数值对照**：`tools/ckpt_<组件>.py` 与 `tests/tools/test_ckpt_<组件>.py` 一一对应，有三种调用形式：
+**数值对照**：`tools/ckpt_check.py` 按 spec 运行，spec 在 `tools/ckpt_specs/`，共享库为 `tools/ckpt_lib.py`：
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 tools/ckpt_<组件>.py <snapshot> --exe <ckpt exec> [--exe <ckpt exec>] --json <new report> [--steps 5] [--stage formal]
-PYTHONDONTWRITEBYTECODE=1 python3 -I tools/ckpt_<组件>.py --checkpoint <snapshot> --exe <exe> [--exe <exe>] [--asan-exe <exe> --asan-preload <libasan.so>] --steps 5 --stage formal --report <new json> --artifacts <new dir>
-PYTHONDONTWRITEBYTECODE=1 python3 -I tools/ckpt_ratio1_reuse_block.py --checkpoint <snapshot> --executable <exe> --source-evidence <report> --steps 1 --stage formal --workdir <new dir> --report <new json> [--budget-seconds <s>]
+python3 tools/ckpt_check.py <spec> --checkpoint <snapshot> --exe <ckpt exec> [--exe <ckpt exec>] [--steps N] [--report <json>] [--workdir <dir>]
 ```
 
-第二种用于 `ckpt_ratio1_*` 与 `ckpt_reindex_attention*`（`ckpt_ratio1_reuse_block` 用第三种），其余用第一种；`ckpt_ratio1_reuse_attention_sublayer` 另需 `--source-evidence <report> --source-evidence-sha256 <sha>`。[代码]
+| spec | 层 | 执行器 | 默认步数 |
+| --- | --- | --- | --- |
+| `two_layer_forward` | layer.0 SWA Block → layer.1 Engram Block | `df_two_layer_forward_ckpt_exec` | 1（固定 position 65） |
+| `ratio2_full_reuse` | layer.2 ratio-2 Full runtime 发布 → layer.3 Reuse | `df_reuse_compressed_attention_ckpt_exec` | 5（执行器要求奇数且 5～63） |
+| `ratio1_full_block` | layer.20 ratio-1 Full Block | `df_ratio1_block_ckpt_exec` | 1 |
+| `ratio1_reuse_block` | layer.20 Full runtime → layer.21 Reuse Block | `df_ratio1_reuse_block_ckpt_exec` | 1 |
+| `ratio1_runtime_chain` | layer.20 Full → layer.24 Reindex → layer.25 Reuse runtime | `df_ratio1_reuse_attention_runtime_ckpt_exec` | 1 |
 
-- `--stage formal` 要求已提交干净检出与完整模型形状，`worktree` 明确为非正式证据；各工具默认值不同，须显式传入。`--steps` 的合法范围见 `--help`。`--reference` 默认 `third_party/reference`，只指定结构核对与官方配置来源，不替换 `ref/` 数值参照。
-- 工具先核对 index 与 shard 头部，再只按张量 descriptor 区间读取所需载荷，不修改 checkpoint；同一输入只计算一次参照，供重复 `--exe` 与普通 / trace 入口共享。缺材料、短读、绑定、协议、执行器或身份故障均失败，不 skip。
-- 报告与工件独占新建且位于 checkpoint 外，复跑须指定新路径；报告属生成物，不入库。退出码 0 为通过，1 为验证失败，2 为参数、I/O 等前置错误。
-- 成本：昂贵离线验收，不计入日常增量，不作性能结论。ENV-A 实测：layer.0 完整 MoE（`tools/ckpt_full_moe.py`）双执行器单次墙钟约 8,000 s，进程内存观察约 115 GiB（非精确峰值）。[实测]
+- spec 先按 index 与 shard 头部绑定张量（名称、dtype、shape 须与布局一致），只读所需区间，不修改 checkpoint；wo_a 由执行器转换为 BF16 后以 `ref/dequant` 分带复算。同一输入只计算一次参照，供多个 `--exe` 与普通 / trace 模式共享，逐字段位级比较（hidden 等字段按 spec 用 NaN 类比较）。
+- 报告记录 `version`、`git_sha`、`dirty`（仅已跟踪文件）、步数、形状与比较元素数；属生成物，不入库。退出码 0 为通过，1 为失败。参照含完整专家表的 spec 以 bytes 承载 FP4 权重，避免整数展开耗尽内存。
+- 成本：昂贵离线验收，不计入日常增量，不作性能结论。ENV-A 实测（引擎 0.1.69，5 个 spec 并行、各一个 Release 执行器）：`ratio1_runtime_chain` 1 步 1,748 s、峰值 RSS 8.1 GiB；`ratio1_full_block` 1 步 2,524 s、12.7 GiB；`ratio1_reuse_block` 1 步 3,090 s、15.2 GiB；`ratio2_full_reuse` 5 步 4,811 s、6.3 GiB；`two_layer_forward` 1 步 5,599 s、26.7 GiB。耗时主要在 Python 参照。[实测]

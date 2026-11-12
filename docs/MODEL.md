@@ -230,45 +230,45 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 真实 checkpoint 对照是集成验证，不新增数值参照：工具从同一快照按名称、shape、dtype 与字节区间绑定选定层的原始张量（`wo_a` 转换为 BF16 后全量核验），以人工输入从规范空状态逐步驱动 `ref/` 与 C++ 生产入口，逐位比较正式结果、跨步状态与必要接缝。它验证张量绑定与布局解释正确、两侧走同一计算路径；运行方法见 [BUILD §7](BUILD.md#7-测试清单)。
 
-**覆盖矩阵**：契约所在页为 [QUANT](QUANT.md)（格式、激活量化、点积与线性层）、[FFN](FFN.md)（路由至 FFN 子层）、[ATTENTION](ATTENTION.md)（投影、RoPE 与各注意力组件）、[BLOCK](BLOCK.md)（mHC、残差子层、Block 与多层）。Python 列省略 `ref/` 与 `.py`，C++ 列省略命名空间 `df::quant` / `df::core` / `df::attn` / `df::block`；「N 步」指从空状态连续推进 N 个 token。
+**覆盖矩阵**：「真实权重对照」列给出当前可复现的 spec（[BUILD §7.7](BUILD.md#77-真实-checkpoint-离线验证)）；P0071 之前的逐组件真实权重工具已删除，更细粒度的历史记录只保留在对应工作项中。契约所在页为 [QUANT](QUANT.md)（格式、激活量化、点积与线性层）、[FFN](FFN.md)（路由至 FFN 子层）、[ATTENTION](ATTENTION.md)（投影、RoPE 与各注意力组件）、[BLOCK](BLOCK.md)（mHC、残差子层、Block 与多层）。Python 列省略 `ref/` 与 `.py`，C++ 列省略命名空间 `df::quant` / `df::core` / `df::attn` / `df::block`；「N 步」指从空状态连续推进 N 个 token。
 
 | 组件 | Python 参照 | C++ scalar | 真实权重对照 | 主要限制 |
 | --- | --- | --- | --- | --- |
 | 格式与给定 scale 反量化 | `formats`、`dequant` | `codec.h`、`dequant.h` 各入口 | 全部 shard 码点扫描（§2.1），非数值对照 | 不含有损编码与 scale 生成 |
-| FP8×FP4 分组点积与 FP4 专家线性层 | `compute`；线性层为 `act_quant` + `compute` 组合 | `expert_grouped_dot`、`expert_linear` | layer.0 专家 0：w1/w3/w2 首中末行点积，完整 w1 线性层 | 块内与跨块顺序 R32 为 CPU 选择 |
-| FP8 块缩放点积与 FP8 矩阵线性层 | `fp8_compute`、`fp8_linear` | `fp8_grouped_dot`、`fp8_linear` | 经 layer.0 共享专家与注意力投影 | N、K 须为 32 的倍数，无尾块 |
-| FP8 动态激活量化 | `act_quant` | `act_quant` | 经专家、共享专家与投影间接消费 | 只覆盖单行有限 BF16 输入 |
-| FP4 激活量化（主 KV、索引 Q/K） | `fp4_act_quant` | `fp4_act_quant` | 经 layer.2、layer.20 压缩行与索引行 | 混合组非穷举；重建只验代表行与定向边界 |
-| 路由 | `router` | `route` | layer.0 Gate 与 bias（经完整 MoE） | 同分规则与顺序归约不推定 `torch.topk` 或 GPU 行为 |
-| FP4 routed 专家与 SwiGLU | `expert`（含 `swiglu`） | `swiglu`、`expert` | layer.0 专家 0 完整 w1/w3/w2 | 单专家 |
-| FP8 共享专家 | `shared_expert` | `shared_expert` | layer.0 共享专家完整 w1/w3/w2 | — |
-| routed 聚合与完整 MoE | `moe`、`full_moe` | `routed`、`full_moe` | layer.0 完整专家表绑定，按真实 Gate 选择 | 只求值当步路由选中的专家；单进程，不含多卡归约 |
-| mHC 与 RMSNorm | `mhc` | `mhc.h` 各入口 | 经 layer.0 FFN 与 SWA 子层的 hc/norm | 有限域 CPU 选择，不推定官方异常传播 |
-| FFN 残差子层 | `ffn` | `ffn` | layer.0，1 步 | — |
-| 注意力投影（RoPE 前 Q/共享 KV、BF16 分组、输出投影） | `attention_projection`、`bf16_grouped_linear`、`attention_output_projection` | 同名入口 | layer.0 前投影 8 张量、输出投影 4 张量 | — |
+| FP8×FP4 分组点积与 FP4 专家线性层 | `compute`；线性层为 `act_quant` + `compute` 组合 | `expert_grouped_dot`、`expert_linear` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 块内与跨块顺序 R32 为 CPU 选择 |
+| FP8 块缩放点积与 FP8 矩阵线性层 | `fp8_compute`、`fp8_linear` | `fp8_grouped_dot`、`fp8_linear` | 经各 spec 的注意力投影与共享专家 | N、K 须为 32 的倍数，无尾块 |
+| FP8 动态激活量化 | `act_quant` | `act_quant` | 经各 spec 的线性层间接消费 | 只覆盖单行有限 BF16 输入 |
+| FP4 激活量化（主 KV、索引 Q/K） | `fp4_act_quant` | `fp4_act_quant` | 经 `ratio2_full_reuse`（layer.2）与 ratio-1 各 spec（layer.20） | 混合组非穷举；重建只验代表行与定向边界 |
+| 路由 | `router` | `route` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 同分规则与顺序归约不推定 `torch.topk` 或 GPU 行为 |
+| FP4 routed 专家与 SwiGLU | `expert`（含 `swiglu`） | `swiglu`、`expert` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 单专家 |
+| FP8 共享专家 | `shared_expert` | `shared_expert` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | — |
+| routed 聚合与完整 MoE | `moe`、`full_moe` | `routed`、`full_moe` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 只求值当步路由选中的专家；单进程，不含多卡归约 |
+| mHC 与 RMSNorm | `mhc` | `mhc.h` 各入口 | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 有限域 CPU 选择，不推定官方异常传播 |
+| FFN 残差子层 | `ffn` | `ffn` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | — |
+| 注意力投影（RoPE 前 Q/共享 KV、BF16 分组、输出投影） | `attention_projection`、`bf16_grouped_linear`、`attention_output_projection` | 同名入口 | 经 `two_layer_forward` 与各注意力 spec | — |
 | RoPE | `rope` | `rope_qkv`、`rope_attention_inverse` | 经 SWA 与压缩注意力间接消费 | 位置为样本，非全位置穷举 |
-| 稀疏注意力（给定索引，含 sink） | `sparse_attention` | `sparse_attention` | layer.0 `attn_sink`，Q/KV 为人工 | 不含量化内联解码与索引生成 |
-| SWA 注意力 | `swa_attention` | `swa_attention` | layer.0 十三张量，1 步，人工窗口历史 | 入口不拥有长期缓存 |
-| SWA 残差子层 | `swa_sublayer` | `swa_sublayer` | layer.0，1 步 | — |
-| layer.0 SWA Block | `swa_block` | `swa_block` | layer.0 Attention + FFN 联合绑定，1 步 | — |
-| Engram 消费 | `engram` | `engram_consume` | layer.1，显式行号 | 不含 token→hash 与行选择；layer.14 未对照 |
-| layer.1 Block | `layer1_block` | `layer1_block` | layer.1 文本路径，1 步 | 未绑定视觉 bias；Engram 行号显式给定 |
-| 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | layer.0 + layer.1，p=65 单步，文本路径 | 唯一的跨层连续接线；未绑定视觉 bias |
-| ratio-2 Compressor | `compressor` | `compressor_step` | layer.2，5 步（两个完成组与 pending 尾部） | — |
-| ratio-2 双路压缩 KV | `compressed_kv` | `compressed_kv` | layer.2，5 步 | — |
-| ratio-2 Full Indexer | `full_indexer` | `full_indexer` | layer.2，5 步历史，只在末步 p=4 检索 | 不足 top-k 时全选，截断只有合成证据 |
-| ratio-2 Full 压缩注意力与跨步 runtime | `compressed_attention`、`compressed_attention_runtime` | `compressed_attention`、`compressed_attention_step` | layer.2，5 步 | — |
-| ratio-2 Full 正式发布与 Reuse | `compressed_attention_publish`、`reuse_compressed_attention` | `compressed_attention_step_publish`、`reuse_compressed_attention` | layer.2 Full → layer.3 Reuse，5 步 | — |
-| ratio-1 双路 KV 行 | `ratio1_kv` | `ratio1_kv` | layer.20，5 步 | — |
-| ratio-1 索引行与候选池 Indexer | `ratio1_index_k`、`candidate_indexer` | 同名入口 | layer.20，5 步，池为单块 | 2048 块与 512 槽截断只用合成分数，非完整 Q→N 打分 |
-| Reindex Indexer | `reindex_indexer` | `reindex_indexer` | layer.20 源池 → layer.24，5 步 | 大池裁剪只用合成分数或虚拟历史 |
-| ratio-1 Full 主注意力与 runtime | `ratio1_attention`、`ratio1_attention_runtime` | `ratio1_attention`、`ratio1_attention_step` | layer.20，5 步 | — |
-| Reindex 主注意力与 runtime | `reindex_attention`、`reindex_attention_runtime` | `reindex_attention`、`reindex_attention_step` | layer.20 → layer.24，5 步 | 实际执行的大池裁剪只用零 Q、单头材料 |
-| Reuse 主注意力与 runtime | `ratio1_reuse_attention`、`ratio1_reuse_attention_runtime` | `ratio1_reuse_attention`、`make_ratio1_reuse_selection`、`ratio1_reuse_attention_step` | layer.20 → 24 → 25，5 步 | — |
-| ratio-1 Full Attention 子层 | `ratio1_attention_sublayer` | `ratio1_attention_sublayer_step` | layer.20，5 步 | — |
-| ratio-1 Full Block | `ratio1_block` | `ratio1_block_step` | layer.20 Attention + 完整 FFN，5 步 | 真实对照为开发工作树证据，未在干净候选上正式运行 |
-| ratio-1 Reuse Attention 子层 | `ratio1_reuse_attention_sublayer` | `ratio1_reuse_attention_sublayer_step` | layer.20 Full → layer.21，5 步 | 真实对照只在 Release 构建 |
-| ratio-1 Reuse Block | `ratio1_reuse_block` | `ratio1_reuse_block_step` | layer.20 Full → layer.21 Block，1 步 | 只验证 1 步且只在 Release 构建；FFN norm 与材料在私有夹具中被动态激活量化吸收、不可数值分离，只由真实对照与 FFN 参照覆盖 |
+| 稀疏注意力（给定索引，含 sink） | `sparse_attention` | `sparse_attention` | 经各注意力 spec | 不含量化内联解码与索引生成 |
+| SWA 注意力 | `swa_attention` | `swa_attention` | `two_layer_forward`（layer.0→1，p=65 单步） | 入口不拥有长期缓存 |
+| SWA 残差子层 | `swa_sublayer` | `swa_sublayer` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
+| layer.0 SWA Block | `swa_block` | `swa_block` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
+| Engram 消费 | `engram` | `engram_consume` | `two_layer_forward`（layer.0→1，p=65 单步） | 不含 token→hash 与行选择；layer.14 未对照 |
+| layer.1 Block | `layer1_block` | `layer1_block` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias；Engram 行号显式给定 |
+| 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 唯一的跨层连续接线；未绑定视觉 bias |
+| ratio-2 Compressor | `compressor` | `compressor_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
+| ratio-2 双路压缩 KV | `compressed_kv` | `compressed_kv` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
+| ratio-2 Full Indexer | `full_indexer` | `full_indexer` | `ratio2_full_reuse`（layer.2→3，5 步） | 不足 top-k 时全选，截断只有合成证据 |
+| ratio-2 Full 压缩注意力与跨步 runtime | `compressed_attention`、`compressed_attention_runtime` | `compressed_attention`、`compressed_attention_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
+| ratio-2 Full 正式发布与 Reuse | `compressed_attention_publish`、`reuse_compressed_attention` | `compressed_attention_step_publish`、`reuse_compressed_attention` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
+| ratio-1 双路 KV 行 | `ratio1_kv` | `ratio1_kv` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | — |
+| ratio-1 索引行与候选池 Indexer | `ratio1_index_k`、`candidate_indexer` | 同名入口 | `ratio1_runtime_chain`（layer.20→24→25，1 步） | 2048 块与 512 槽截断只用合成分数，非完整 Q→N 打分 |
+| Reindex Indexer | `reindex_indexer` | `reindex_indexer` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | 大池裁剪只用合成分数或虚拟历史 |
+| ratio-1 Full 主注意力与 runtime | `ratio1_attention`、`ratio1_attention_runtime` | `ratio1_attention`、`ratio1_attention_step` | `ratio1_runtime_chain`（layer.20→24→25，1 步）、`ratio1_full_block` | — |
+| Reindex 主注意力与 runtime | `reindex_attention`、`reindex_attention_runtime` | `reindex_attention`、`reindex_attention_step` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | 实际执行的大池裁剪只用零 Q、单头材料 |
+| Reuse 主注意力与 runtime | `ratio1_reuse_attention`、`ratio1_reuse_attention_runtime` | `ratio1_reuse_attention`、`make_ratio1_reuse_selection`、`ratio1_reuse_attention_step` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | — |
+| ratio-1 Full Attention 子层 | `ratio1_attention_sublayer` | `ratio1_attention_sublayer_step` | `ratio1_full_block`（layer.20，1 步） | — |
+| ratio-1 Full Block | `ratio1_block` | `ratio1_block_step` | `ratio1_full_block`（layer.20，1 步） | — |
+| ratio-1 Reuse Attention 子层 | `ratio1_reuse_attention_sublayer` | `ratio1_reuse_attention_sublayer_step` | `ratio1_reuse_block`（layer.20→21，1 步） | 真实对照只在 Release 构建 |
+| ratio-1 Reuse Block | `ratio1_reuse_block` | `ratio1_reuse_block_step` | `ratio1_reuse_block`（layer.20→21，1 步） | 只验证 1 步且只在 Release 构建；FFN norm 与材料在私有夹具中被动态激活量化吸收、不可数值分离，只由真实对照与 FFN 参照覆盖 |
 
 适用于全部行的限制：
 
