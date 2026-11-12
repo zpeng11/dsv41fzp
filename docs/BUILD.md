@@ -106,7 +106,7 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 **八模式 MXCSR**（各领域页以此名引用）：默认、向上、向下、向零舍入、FTZ、DAZ、FTZ+DAZ 与解除溢出掩码。执行器或探针回报设置，并在每次被测调用前后核对完整 MXCSR，包含拒绝与异常路径，stdio 在核对窗口外；声明「状态位预置」的套件另在每种模式下分别预置状态位清空与置满。[D][代码][实测]
 
 - 生产 C++ 的 parity / environment 定向集合使用八模式；`quant.codec.parity` 只用默认、向上舍入、FTZ、DAZ 四种。全域穷举（如 SwiGLU 的全部 BF16 gate 编码）只在默认模式执行一次，MXCSR 定向集合不重复全域。[代码]
-- Python 参照的环境探针用标准库 `ctypes` 调 glibc `fegetenv` / `fesetenv`，按 Linux x86_64 的 `fenv_t` 布局设置并核对 MXCSR，不编译辅助库；要求 ENV-A 与硬件异常屏蔽，非支持环境失败（`quant.expert` 在非 glibc x86_64 上 skip，不构成验收）。含 Decimal 认证的参照（如共享专家）允许新增 sticky 位，环境用例为四种舍入 × 四种 FTZ/DAZ 组合与两种 sticky 初值，不用解除溢出掩码模式。[代码]
+- Python 参照的环境探针用标准库 `ctypes` 调 glibc `fegetenv` / `fesetenv`，按 Linux x86_64 的 `fenv_t` 布局设置并核对 MXCSR，不编译辅助库；要求 ENV-A 与硬件异常屏蔽，非支持环境失败（`quant.expert` 在非 glibc x86_64 上 skip，不构成验收）。含 Decimal 认证的参照允许新增 sticky 位；共享专家参照的环境用例为四种舍入 × 四种 FTZ/DAZ 组合与两种 sticky 初值，不用解除溢出掩码模式。[代码]
 
 ### 7.3 Sanitizer、执行器与编译选项
 
