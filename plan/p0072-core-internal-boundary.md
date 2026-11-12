@@ -15,10 +15,15 @@ followups: []
 ## 验收
 
 - [x] 启动关口：用户 2026-11-12 确认保留数值域检查、对外边界只在 `df::block` 5 个入口、先试点 `src/core`、内部入口的 contract / consumer / sensitivity 测试全删且 parity 驱动只留对 `ref/` 的对照。
-- [ ] `src/core` 不再包含结构性防御；调用 core 的 attn / block 代码不再依赖已删的 core 预检接口，`df::block` 入口仍在求值前校验调用方输入、失败不提交。
-- [ ] core 组件的 contract / consumer / sensitivity 测试删除，parity 驱动去掉拒绝类 suite。
-- [ ] 黄金回归：core 组件对 `ref/` 的 parity、Block 级 parity 与 contract、5 个合成冒烟、Release ctest 全过；`ratio1_full_block` 真实权重 1 步逐位一致。
+- [x] `src/core` 不再包含结构性防御；调用 core 的 attn / block 代码不再依赖已删的 core 预检接口，`df::block` 入口仍在求值前校验调用方输入、失败不提交。
+- [x] core 组件的 contract / consumer / sensitivity 测试删除，parity 驱动去掉拒绝类 suite。
+- [x] 黄金回归：core 组件对 `ref/` 的 parity、Block 级 parity 与 contract、5 个合成冒烟、Release ctest 全过；`ratio1_full_block` 真实权重 1 步逐位一致。
 
 ## 证据
+
+- 2026-11-12 · `a374aba` `6c71a71` `a63d711` · FFN 链、mHC/RMSNorm、投影/BF16 分组/RoPE 三组提交；分支相对 main +1,364 / −16,654 行，其中 `src/core` −2,311 / +351（5,374 → 约 3,400 行），`src/block` −347 / +114，`src/attn` −39 / +5，`tests` −13,923 / +854。
+- 2026-11-12 · 同上 · Debug（assert 生效）`ctest -R 'core\.|attn\.|block\.'` 240/240；Release 全量 `ctest -j 32` 303/304，唯一失败 `bb.version` 为运行中改 docs 致工作树 dirty，提交后重建通过。
+- 2026-11-12 · `a63d711` 干净 worktree · `tools/ckpt_check.py ratio1_full_block --steps 1` · 64,216 项逐位一致（与 P0071 同数），2,600 s，峰值 RSS 12.7 GiB，`dirty=false`。
+- Block 入口的调用方输入校验：FFN 部分改为 `validate_ffn_shapes` 与 `validate_ffn_parameter_contents`，Attention / Engram 部分仍走 attn 预检（含 attn 自身的重叠检测），留待 attn / block 工作项。
 
 ## 收尾
