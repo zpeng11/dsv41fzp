@@ -23,8 +23,9 @@ def main():
     args = parser.parse_args()
     spec = ckpt_lib.load_spec(args.spec)
     with tempfile.TemporaryDirectory(prefix=f"ckpt-synth-{spec.NAME}-") as scratch:
+        overrides = spec.synthetic(spec.TEST_SHAPE) if hasattr(spec, "synthetic") else None
         checkpoint = ckpt_synth.write_checkpoint(Path(scratch) / "ckpt",
-                                                 spec.layout(spec.TEST_SHAPE))
+                                                 spec.layout(spec.TEST_SHAPE), overrides)
         report = ckpt_lib.check(spec, checkpoint, args.exe, getattr(spec, "TEST_STEPS", None),
                                 test_shape=True, workdir=Path(scratch) / "work")
     print(f"{spec.NAME}: PASS {report['comparisons']} comparisons in {report['seconds']} s")
