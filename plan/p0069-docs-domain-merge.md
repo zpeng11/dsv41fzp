@@ -1,0 +1,37 @@
+---
+id: P0069
+title: docs 按领域合并为七页，删除中间组合契约与逐入口登记
+status: active
+created: 2026-11-12
+updated: 2026-11-12
+decisions: [D0060]
+followups: []
+---
+
+## 意图
+
+按 D0060 结论 3、7 把 41 页 docs 收敛为 7 个领域页。保留模型语义、数值契约、官方依据、对外入口契约与带环境的测量；删除中间组合的 C++ 接口/存储/提交契约、「沿 X §n」差异链、审议状态与范围外清单。完成后读者按领域找到当前设计，而不是按 P 编号追溯。
+
+## 页面映射
+
+| 目标页 | 来源页 |
+| --- | --- |
+| QUANT | QUANT、COMPUTE、ACTQUANT、FP4_ACTQUANT |
+| FFN | ROUTER、EXPERT、MOE、FFN |
+| ATTENTION（新建） | ATTENTION_PROJECTION、ROPE、SPARSE_ATTENTION、SWA_ATTENTION；ratio-2：COMPRESSOR、COMPRESSED_KV、INDEXER、COMPRESSED_ATTENTION、COMPRESSED_ATTENTION_RUNTIME、REUSE_COMPRESSED_ATTENTION；ratio-1：RATIO1_KV、CANDIDATE_INDEXER、REINDEX_INDEXER、RATIO1_ATTENTION、REINDEX_ATTENTION、RATIO1_REUSE_ATTENTION、RATIO1_ATTENTION_RUNTIME、REINDEX_ATTENTION_RUNTIME、RATIO1_REUSE_ATTENTION_RUNTIME |
+| BLOCK（新建） | MHC、ENGRAM、SWA_SUBLAYER、SWA_BLOCK、LAYER1_BLOCK、TWO_LAYER_FORWARD、RATIO1_ATTENTION_SUBLAYER、RATIO1_BLOCK、RATIO1_REUSE_ATTENTION_SUBLAYER、RATIO1_REUSE_BLOCK |
+| MODEL | §4 精确性链条（约 7.9 万字符）改为按领域的覆盖矩阵 |
+| BUILD | §7 测试清单（约 9.6 万字符）改为按领域一行的 ctest 标签与真实权重对照入口 |
+| HARDWARE | 不变 |
+
+## 验收
+
+- [x] 启动关口：用户 2026-11-12 确认页面映射与两个新建页（ATTENTION 单页，SWA / ratio-2 / ratio-1 为章节）。
+- [ ] docs 只剩 7 页，合计不超过 150,000 字符（当前约 490,000）。
+- [ ] 每个被删来源页的数值契约、官方行号依据与带环境测量在目标页有落点；删除清单在合入关口供审。
+- [ ] `src` / `include` / `tests` / `tools` / `ref` / README 中对 docs 的引用（98 个文件、119 处）改指新页，无悬空。
+- [ ] 黄金回归：一次性链接脚本核对 docs 与非 plan 文件内部链接 broken=0；`check_repo --strict` E=0 W=0；构建与 ctest 不受影响。
+
+## 证据
+
+## 收尾
