@@ -10,6 +10,10 @@ P 条目知识处置（knowledge/followups 枚举、引用真实、路径存在�
 规则↔条文映射、设计决议与演进规范见 plan/p0001-check-repo.md；
 P 生命周期与知识处置扩展见 P0002 与 D0003；ref/ 提醒范围修订见 P0007；
 审计中提交级 W 的计数范围修订见 P0008。
+
+D0060 / P0068：front matter 不含 knowledge 的 P 为新 schema，受 P_CHAR_LIMIT 约束且不得带
+旧字段；STATUS 受 STATUS_CHAR_LIMIT 约束；终态旧 schema P 冻结，其 docs 引用不再要求在
+当前树存在；docs 新建页与合入提交的 docs + plan 净增字符以 I 提示。
 治理起点（epoch）= 首个 plan/decisions/d<NNNN>-*.md 的入库 commit，之前的
 提交一律豁免；epoch 未建立时仅执行树级检查并提示。纯标准库 + git。
 """
@@ -52,6 +56,10 @@ KNOWLEDGE = ("pending", "updated", "covered", "none", "deferred")
 CLOSING_FIELDS = ("- 验收或停止依据：", "- 知识处置：", "- 剩余义务：")
 P_FM_KEYS = ("id", "title", "status", "created", "updated", "docs", "bench", "decisions",
              "knowledge", "followups")
+P_FM_KEYS_V2 = ("id", "title", "status", "created", "updated", "decisions", "followups")
+P_V1_ONLY_KEYS = ("knowledge", "docs", "bench")
+P_CHAR_LIMIT = 4000
+STATUS_CHAR_LIMIT = 3000
 D_FM_KEYS = ("id", "title", "status", "created", "updated", "replaces", "superseded-by")
 
 ENTRY_RE = re.compile(r"^(p|d)(\d{4})-([a-z0-9][a-z0-9-]*)\.md$")
@@ -154,6 +162,11 @@ def aslist(v):
     return v if isinstance(v, list) else ([] if v in (None, "") else [v])
 
 
+def is_v2(fm):
+    """D0060 新 schema：P 的 front matter 不含 knowledge。"""
+    return "knowledge" not in fm
+
+
 class Ctx:
     """一次运行的共享状态：area 白名单与当前树条目索引。"""
 
@@ -187,7 +200,15 @@ def scan_entry_file(ctx, out, rel, kind, num):
     if fm is None:
         out(V("E", "AGENTS:plan条目", rel, "front matter 缺失或破损"))
         return
-    want_keys = P_FM_KEYS if kind == "p" else D_FM_KEYS
+    if kind == "p" and is_v2(fm):
+        want_keys = P_FM_KEYS_V2
+        for k in P_V1_ONLY_KEYS:
+            if k in fm:
+                out(V("E", "D0060", rel, f"新 schema 不含旧字段：{k}"))
+        if len(text) > P_CHAR_LIMIT:
+            out(V("E", "D0060", rel, f"P 超出字符上限：{len(text)} > {P_CHAR_LIMIT}"))
+    else:
+        want_keys = P_FM_KEYS if kind == "p" else D_FM_KEYS
     for k in want_keys:
         if k not in fm:
             out(V("E", "AGENTS:plan条目", rel, f"front matter 缺字段：{k}"))
@@ -254,6 +275,13 @@ def scan_tree(ctx, out):
         else:
             check_p_disposition(ctx, out, rel, num, fm)
 
+    status = os.path.join(ctx.repo, STATUS_PAGE)
+    if os.path.isfile(status):
+        with open(status, encoding="utf-8") as f:
+            size = len(f.read())
+        if size > STATUS_CHAR_LIMIT:
+            out(V("E", "D0060", STATUS_PAGE, f"STATUS 超出字符上限：{size} > {STATUS_CHAR_LIMIT}"))
+
 
 def check_p_disposition(ctx, out, rel, num, fm):
     """P 条目的知识处置：引用真实、路径存在、枚举合法与状态互锁。"""
@@ -266,11 +294,12 @@ def check_p_disposition(ctx, out, rel, num, fm):
     if knowledge is not None and knowledge not in KNOWLEDGE:
         out(V("E", "AGENTS:plan条目", rel,
               f"knowledge 非法：{knowledge!r}（合法：{'/'.join(KNOWLEDGE)}）"))
+    frozen = status in P_TERMINAL and not is_v2(fm)
     for d in docs:
         rp = rel_under(ctx.repo, str(d).split("#", 1)[0], "docs/")
         if rp is None:
             out(V("E", "AGENTS:plan条目", rel, f"docs 须为 docs/ 下相对路径（禁绝对/逃逸）：{d}"))
-        elif not os.path.isfile(os.path.join(ctx.repo, rp)):
+        elif not frozen and not os.path.isfile(os.path.join(ctx.repo, rp)):
             out(V("E", "AGENTS:plan条目", rel, f"docs 指向的文件不存在：{d}"))
     for b in bench:
         rp = rel_under(ctx.repo, str(b), "bench/results/")
@@ -360,6 +389,19 @@ def changed_files(repo, sha, parents):
             return [l.strip() for l in out.splitlines() if l.strip()]
     out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha) or ""
     return [l.strip() for l in out.splitlines() if l.strip()]
+
+
+def added_files(repo, sha, parents):
+    """相对第一父新增的文件。"""
+    args = (f"{sha}^1", sha) if parents else ("--root", sha)
+    out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
+                  "--diff-filter=A", *args) or ""
+    return [l.strip() for l in out.splitlines() if l.strip()]
+
+
+def blob_chars(repo, ref):
+    text = git_try(repo, "show", ref)
+    return len(text) if text is not None else 0
 
 
 def fm_from_blob(repo, ref):
@@ -469,6 +511,15 @@ def check_commit(repo, sha, ctx, out):
                   f"ref/（oracle）既有文件被修改或删除：须确认 oracle 自身有误并写明依据：{oracle_existing[:3]}"))
     if any(f.startswith(FROZEN_PREFIXES) for f in files):
         out(V("W", "AGENTS:禁区", tag, "冻结区被触碰：视为新工件，须重算 manifest 并说明"))
+
+    for f in added_files(repo, sha, parents):
+        if f.startswith("docs/") and f.endswith(".md"):
+            out(V("I", "D0060", tag, f"docs 新建页须在合入关口经用户确认：{f}"))
+    written = [f for f in files if f.startswith(("docs/", "plan/"))]
+    if is_merge and written:
+        growth = sum(blob_chars(repo, f"{sha}:{f}") - blob_chars(repo, f"{sha}^1:{f}")
+                     for f in written)
+        out(V("I", "D0060", tag, f"docs + plan 净增字符：{growth:+d}"))
 
     flipped = False
     for f in files:
