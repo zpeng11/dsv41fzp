@@ -1,11 +1,11 @@
 ---
 id: D0011
 title: docs 与 plan 按单一来源写作，P 记录只留最终证据与指针，已结项 P 记录允许压缩
-status: accepted
+status: superseded
 created: 2026-10-13
-updated: 2026-10-13
+updated: 2026-11-12
 replaces: []
-superseded-by: []
+superseded-by: [D0060]
 ---
 
 ## 背景与问题

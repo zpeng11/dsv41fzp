@@ -1,11 +1,11 @@
 ---
 id: D0003
 title: 工作项以交付验收结项，知识去向独立处置
-status: accepted
+status: superseded
 created: 2026-10-08
-updated: 2026-10-08
+updated: 2026-11-12
 replaces: []
-superseded-by: []
+superseded-by: [D0060]
 ---
 
 ## 背景与问题
