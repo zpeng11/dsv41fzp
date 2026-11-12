@@ -16,5 +16,6 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0071 — 真实权重对照收敛](p0071-ckpt-tool-convergence.md) | active | 分支 `p0071-ckpt-tool-convergence` 上设计共享库 |
 | [P0070 — 编译选项检查器覆盖与 ASan 预载子测试](p0070-build-check-gaps.md) | draft | 待用户确认范围后启动 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
