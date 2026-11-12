@@ -576,10 +576,10 @@ class ClosureTests(unittest.TestCase):
         })
 
     def test_required_fields(self):
-        for field in ("knowledge: pending\n", "followups: []\n"):
-            with self.subTest(field=field):
-                self.fx.write("plan/p0001-checker.md", p_entry().replace(field, ""))
-                self.check_error(f"缺字段：{field.split(':')[0]}")
+        self.fx.write("plan/p0001-checker.md", p_entry().replace("followups: []\n", ""))
+        self.check_error("缺字段：followups")
+        self.fx.write("plan/p0001-checker.md", p_entry().replace("knowledge: pending\n", ""))
+        self.check_error("新 schema 不含旧字段：docs")
 
     def test_knowledge_enum(self):
         self.write_entry(knowledge="unknown")
@@ -850,6 +850,93 @@ class ClosureTests(unittest.TestCase):
 
 def p_entry_status_only(num, status):
     return p_entry(status).replace("id: P0001", f"id: {num}")
+
+
+def p_entry_v2(status="draft", body="正文\n"):
+    text = f"""---
+id: P0001
+title: 工作项
+status: {status}
+created: 2026-10-07
+updated: 2026-10-07
+decisions: []
+followups: []
+---
+
+{body}"""
+    return text + CLOSING if status in ("completed", "abandoned") else text
+
+
+class GovernanceResetTests(unittest.TestCase):
+    """D0060 / P0068：新 schema、字符上限、旧 P 冻结与 I 级提示。"""
+
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(shutil.rmtree, self.fx.dir)
+        baseline(self.fx)
+
+    def check_ok(self, *args):
+        rc, out = self.fx.check("--strict", *args)
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def check_error(self, message, *args):
+        rc, out = self.fx.check(*args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(message, out)
+        return out
+
+    def test_v2_entry_lifecycle(self):
+        for status in ("draft", "active", "completed", "abandoned"):
+            with self.subTest(status=status):
+                self.fx.write("plan/p0001-checker.md", p_entry_v2(status))
+                self.check_ok()
+
+    def test_v2_closing_still_required(self):
+        self.fx.write("plan/p0001-checker.md", p_entry_v2("active").replace("active", "completed"))
+        self.check_error("终态条目须含 `## 收尾` 章节")
+
+    def test_v2_rejects_legacy_fields(self):
+        for field in ("docs: []", "bench: []"):
+            with self.subTest(field=field):
+                self.fx.write("plan/p0001-checker.md",
+                              p_entry_v2().replace("decisions: []", f"decisions: []\n{field}"))
+                self.check_error(f"新 schema 不含旧字段：{field.split(':')[0]}")
+
+    def test_v2_char_limit(self):
+        self.fx.write("plan/p0001-checker.md", p_entry_v2(body="字" * 4000))
+        self.check_error("P 超出字符上限")
+
+    def test_legacy_entry_exempt_from_char_limit(self):
+        self.fx.write("plan/p0001-checker.md", p_entry().replace("正文", "字" * 5000))
+        self.check_ok()
+
+    def test_status_char_limit(self):
+        self.fx.write("plan/STATUS.md", "# STATUS\n" + "字" * 3000)
+        self.check_error("STATUS 超出字符上限")
+
+    def test_frozen_legacy_docs_may_disappear(self):
+        self.fx.write("plan/p0001-checker.md",
+                      p_entry("completed", knowledge="updated", docs="[docs/gone.md#一]"))
+        self.check_ok()
+        self.fx.write("plan/p0001-checker.md",
+                      p_entry("active", docs="[docs/gone.md]"))
+        self.check_error("docs 指向的文件不存在")
+        self.fx.write("plan/p0001-checker.md",
+                      p_entry("completed", knowledge="updated", docs="[../docs/gone.md]"))
+        self.check_error("docs 须为 docs/ 下相对路径")
+
+    def test_new_docs_page_is_info(self):
+        self.fx.commit("P0001 docs: add domain page", {"docs/ATTENTION.md": "# A\n"})
+        out = self.check_ok("--audit")
+        self.assertIn("[I] D0060", out)
+        self.assertIn("docs/ATTENTION.md", out)
+
+    def test_merge_reports_net_growth(self):
+        self.fx.merge("p0001-x", "Merge P0001: grow docs",
+                      {"VERSION": "0.1.1\n", "docs/MODEL.md": "一二三\n"})
+        out = self.check_ok("--audit")
+        self.assertIn("docs + plan 净增字符：+4", out)
 
 
 if __name__ == "__main__":

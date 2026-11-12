@@ -16,5 +16,5 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [D0060 — 治理重置](decisions/d0060-governance-reset.md) | accepted | 落地工作项待建：模板、STATUS 上限与 `check_repo` 新规则 |
+| [P0068 — 按 D0060 落地治理](p0068-governance-landing.md) | active | 模板与 `check_repo` 新规则已在分支 `p0068-governance-landing` 完成，待合入审阅 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
