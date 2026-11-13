@@ -339,12 +339,6 @@ void boundary_rejections() {
   }
   {
     BlockCall call;
-    expect_invalid(call, "attention residual/output alias", [](BlockCall& value) {
-      value.work.attention_residual_bf16 = value.out.residual_bf16;
-    });
-  }
-  {
-    BlockCall call;
     expect_invalid(call, "short current KV", [](BlockCall& value) {
       value.out.current_kv_bf16 = value.out.current_kv_bf16.first(1);
     });

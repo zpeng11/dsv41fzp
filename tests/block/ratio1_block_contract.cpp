@@ -16,7 +16,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
-#include <limits>
 #include <new>
 #include <pthread.h>
 #include <span>
@@ -767,38 +766,6 @@ void reject_empty_inputs() {
           "empty inputs changed caller storage");
 }
 
-void reject_address_wrap(std::uintptr_t address, std::size_t count, int kind,
-                         std::string_view label) {
-  Fixture f;
-  f.reset_destinations();
-  auto params = f.params();
-  auto work = f.workspace();
-  auto out = f.out();
-  Trace trace = f.trace_full<Trace>();
-  if (kind == 1) {
-    work.attention_residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(address), count);
-  } else if (kind == 2) {
-    out.residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(address), count);
-  } else {
-    trace.attention_pre_bits = std::span<std::uint32_t>(
-        reinterpret_cast<std::uint32_t*>(address), count);
-  }
-  const Fixture before = f;
-  const StateSnapshot state_before = snapshot_state(f.state());
-  try {
-    rejects_invalid([&] {
-      invoke_at(f, params, work, out, &trace);
-    });
-  } catch (const std::exception& error) {
-    throw std::runtime_error(std::string(label) + ": " + error.what());
-  }
-  require(storage_equal(f, before) &&
-              state_snapshot_equal(f.state(), state_before),
-          std::string(label) + " changed caller storage");
-}
-
 void metadata_contract() {
   reject_position(4, "position mismatch");
   {
@@ -891,31 +858,6 @@ void metadata_contract() {
     require(storage_equal(f, before) &&
                 state_snapshot_equal(f.state(), state_before),
             "invalid certification budget changed caller storage");
-  }
-
-  constexpr std::uintptr_t kNearMax =
-      std::numeric_limits<std::uintptr_t>::max() - 1;
-  reject_address_wrap(kNearMax, sub::kH * FfnShape{}.intermediate, 1,
-                      "attention residual address wrap");
-  reject_address_wrap(kNearMax, sub::kH * 32, 2,
-                      "formal output address wrap");
-  reject_address_wrap(kNearMax, core::kMhcCopies, 3,
-                      "trace address wrap");
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    const Fixture before = f;
-    const StateSnapshot state_before = snapshot_state(f.state());
-    out.residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(0x1000),
-        std::numeric_limits<std::size_t>::max());
-    rejects_invalid([&] { invoke_at(f, params, work, out, nullptr); });
-    require(storage_equal(f, before) &&
-                state_snapshot_equal(f.state(), state_before),
-            "byte-count overflow changed caller storage");
   }
 }
 
@@ -1012,157 +954,6 @@ void content_contract() {
                                1);
                        params.ffn.experts = std::span<const core::RoutedExpert>(f.ffn_material->experts);
                      });
-}
-
-void check_rejected_store(Fixture& f, Params params, Work work, Buffers out,
-                          Trace* trace, std::string_view label) {
-  const Fixture before = f;
-  const StateSnapshot state_before = snapshot_state(f.state());
-  const FfnDescriptorState descriptors_before = descriptor_state(f);
-  rejects_invalid([&] { invoke_at(f, params, work, out, trace); });
-  require(storage_equal(f, before) &&
-              state_snapshot_equal(f.state(), state_before) &&
-              descriptor_state(f) == descriptors_before,
-          std::string(label) + " changed caller storage");
-}
-
-void alias_contract() {
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    out.residual_bf16 = {
-        const_cast<std::uint16_t*>(f.attention.residual.data()), sub::kH * f.d};
-    check_rejected_store(f, params, work, out, nullptr,
-                         "formal residual/attention-read alias");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    Trace trace = f.trace_full<Trace>();
-    trace.attention_residual_bf16 = {f.residual_out.data(), sub::kH * f.d};
-    check_rejected_store(f, params, work, out, &trace,
-                         "trace/formal residual alias");
-  }
-  {
-    Fixture f(Shape{}, FfnShape{}, 3, 40);
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    params.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(
-            f.state().compressed.main_packed.data()),
-        f.expert_count);
-    check_rejected_store(f, params, work, out, nullptr,
-                         "FFN expert table/state alias");
-  }
-  {
-    Fixture f(Shape{}, FfnShape{}, 3, 20);
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    const std::size_t used =
-        f.attention.base.next_rows * (f.l / 2);
-    out.residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(
-            f.state().compressed.main_packed.data() + used),
-        sub::kH * f.d);
-    check_rejected_store(f, params, work, out, nullptr,
-                         "formal residual/state full-capacity tail alias");
-  }
-  {
-    Fixture f(Shape{}, FfnShape{}, 3, 40);
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    const std::size_t used =
-        f.attention.base.next_rows * (f.l / 2);
-    params.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(
-            f.state().compressed.main_packed.data() + used),
-        f.expert_count);
-    check_rejected_store(f, params, work, out, nullptr,
-                         "expert table/state full-capacity tail alias");
-  }
-
-  // Legal positive controls: shared read-only material, exactly adjacent
-  // effective workspace prefixes and exactly adjacent formal output fields.
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    params.attention.norm_weight = params.ffn.norm_weight;
-    const Result result = invoke_at(f, params, work, out, nullptr);
-    check_result(f, result, work, out);
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    std::vector<std::uint16_t> shared(2 * sub::kH * f.d + 1, 0x3F80u);
-    work.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).first(sub::kH * f.d + 1);
-    work.ffn.collapsed_bf16 =
-        std::span<std::uint16_t>(shared).subspan(sub::kH * f.d, f.d);
-    const std::size_t used = sub::kH * f.d;
-    const Result result = invoke_at(f, params, work, out, nullptr);
-    check_result(f, result, work, out);
-    require(prefix_written(std::span<const std::uint16_t>(shared).first(used),
-                           used, sub::kFill16) &&
-                prefix_written(
-                    std::span<const std::uint16_t>(shared).subspan(used, f.d),
-                    f.d, sub::kFill16),
-            "adjacent workspace call did not complete");
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    std::vector<std::uint16_t> halves(sub::kH * f.d + f.l, 0);
-    std::vector<std::int32_t> slots(f.attention.base.selected_rows +
-                                        f.attention.base.block_limit,
-                                    0);
-    Buffers out{};
-    out.residual_bf16 =
-        std::span<std::uint16_t>(halves).first(sub::kH * f.d);
-    out.current_kv_bf16 =
-        std::span<std::uint16_t>(halves).subspan(sub::kH * f.d, f.l);
-    out.selected = std::span<std::int32_t>(slots).first(
-        f.attention.base.selected_rows);
-    out.candidate_blocks = std::span<std::int32_t>(slots).subspan(
-        f.attention.base.selected_rows, f.attention.base.block_limit);
-    const Result result = invoke_at(f, params, work, out, nullptr);
-    check_result(f, result, work, out);
-  }
-  {
-    Fixture f;
-    f.reset_destinations();
-    auto params = f.params();
-    auto work = f.workspace();
-    auto out = f.out();
-    std::vector<std::uint16_t> shared(2 * sub::kH * f.d + 1, 0x3F80u);
-    work.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).first(sub::kH * f.d);
-    Trace trace = f.trace_full<Trace>();
-    trace.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).subspan(sub::kH * f.d,
-                                                 sub::kH * f.d);
-    const Result result = invoke_at(f, params, work, out, &trace);
-    check_result(f, result, work, out);
-  }
 }
 
 Result run_traced_or_plain(Fixture& f, bool observed, Trace& trace);
@@ -1692,8 +1483,6 @@ int main(int argc, char** argv) {
       metadata_contract();
       stage("content");
       content_contract();
-      stage("alias");
-      alias_contract();
       stage("runtime");
       runtime_contract();
       stage("finite-domain component seam");

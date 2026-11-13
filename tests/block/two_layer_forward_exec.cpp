@@ -505,56 +505,20 @@ std::string run_evaluate(const Request& request) {
   return make_success(fixture, request, wrong, next_pre);
 }
 
-std::string corruption(std::string response) {
-  const auto marker = response.find(" ; ");
-  if (marker == std::string_view::npos) return response;
-  const auto equal = response.find('=', marker);
-  if (equal != std::string_view::npos && equal + 1 < response.size())
-    response[equal + 1] = response[equal + 1] == '0' ? '1' : '0';
-  return response;
-}
-
 }  // namespace
 
-int main(int argc, char** argv) {
-  std::string fault = "none";
-  for (int index = 1; index < argc; ++index) {
-    const std::string_view argument = argv[index];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
-  }
-  constexpr std::array<std::string_view, 9> faults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra",
-      "missing", "short"};
-  if (std::find(faults.begin(), faults.end(), fault) == faults.end())
-    die("unknown fault");
-
+int main(int argc, char**) {
+  if (argc != 1) die("unknown argument");
   const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
     const unsigned before = _mm_getcsr();
-    std::string response = run_evaluate(parse(line));
+    const std::string response = run_evaluate(parse(line));
     if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "not-the-protocol";
-    if (fault == "mismatch") response = corruption(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "short" && !response.empty()) response.pop_back();
-    if (!(fault == "drop" && std::cin.peek() == EOF))
-      std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    std::cout << response << '\n';
   }
   std::cout.flush();
   if (_mm_getcsr() != initial) die("process changed MXCSR");

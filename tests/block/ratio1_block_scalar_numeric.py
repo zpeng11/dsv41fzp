@@ -6,7 +6,7 @@ Numeric truth comes only from the reviewed upper reference
 supplies the deterministic attention material and the wire encoding already
 shared with ``ratio1-sublayer-v1``; the accepted FFN fixture supplies the FFN
 half.  One observed Block evaluation is cached per material and shared by the
-ordinary response, the trace response and every configured executable.
+ordinary and trace responses.
 
 The C++ executor owns ``ratio1-block-v1``.  This module is the single Python
 place that knows the Block wire: one fixed header, `` ; `` separated payloads,
@@ -71,29 +71,8 @@ OK_RE = re.compile(
     rf"^{re.escape(VERSION)} ok n=(0|[1-9][0-9]*) "
     rf"blocks=(0|[1-9][0-9]*) " + _FLAG_RE + r"$")
 
-SUMMARY_FIELDS = frozenset((
-    "marker", "suite", "cases", "passed", "success", "failures", "errors",
-    "failure_details", "error_details", "skipped", "tests", "executables",
-    "asan_executables", "asan_preload", "artifacts", "protocol", "sources",
-    "executable_identities", "duration",
-))
-
 # Reuse the accepted wire helpers instead of defining a second encoding.
 hexline = attention_numeric.hexline
-strict_json_loads = attention_numeric.strict_json_loads
-
-
-def validate_summary(summary):
-    """Reject an unknown or missing Block summary field before using it."""
-    if not isinstance(summary, dict):
-        raise ValueError("summary must be an object")
-    unknown = set(summary) - SUMMARY_FIELDS
-    if unknown:
-        raise ValueError("unknown summary fields: " + ", ".join(sorted(unknown)))
-    missing = SUMMARY_FIELDS - set(summary)
-    if missing:
-        raise ValueError("missing summary fields: " + ", ".join(sorted(missing)))
-    return summary
 
 
 @functools.lru_cache(maxsize=None)
@@ -480,20 +459,12 @@ def parse(case, line):
     return result
 
 
-def field_equal(name, actual, expected):
-    """Successful values match bitwise; no NaN exception is admitted."""
-    if isinstance(expected, int) or isinstance(actual, int):
-        return actual == expected
-    return tuple(actual) == tuple(expected)
-
-
 __all__ = (
     "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "FFN_SHAPE", "FLAGS",
     "MHC_COPIES", "MHC_MIX_COUNT", "MODEL_SHAPE", "OUTPUT_FIELDS",
-    "SCALAR_FIELDS", "SHAPE", "STATE_FIELDS", "SUMMARY_FIELDS", "TOPK",
-    "TOPK_BLOCKS", "TRACE_FIELDS", "VERSION", "WINDOW", "WRONG_VARIANTS",
-    "empty_state", "expected_case", "expected_counts", "ffn_params",
-    "field_equal", "hexline", "material", "material_from_state", "parse",
-    "replace", "state_from_response", "strict_json_loads",
-    "trace_reference", "validate_summary", "wrong_reference",
+    "SCALAR_FIELDS", "SHAPE", "STATE_FIELDS", "TOPK", "TOPK_BLOCKS",
+    "TRACE_FIELDS", "VERSION", "WINDOW", "WRONG_VARIANTS", "empty_state",
+    "expected_case", "expected_counts", "ffn_params", "hexline", "material",
+    "material_from_state", "parse", "replace", "state_from_response",
+    "trace_reference", "wrong_reference",
 )
