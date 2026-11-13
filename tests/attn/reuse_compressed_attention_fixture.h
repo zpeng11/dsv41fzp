@@ -157,14 +157,12 @@ class Fixture {
     result.rotated_kv_bf16 = nested.rotated_kv_bf16;
     result.kv_codes = nested.kv_codes;
     result.kv_scales = nested.kv_scales;
-    result.current_kv_bf16 = nested.current_kv_bf16;
     result.candidates_bf16 = nested.candidates_bf16;
     result.indices = nested.indices;
     result.attention = nested.attention;
     result.attention_bf16 = nested.attention_bf16;
     result.inverse_bf16 = nested.inverse_bf16;
     result.output_projection = nested.output_projection;
-    result.hidden_bf16 = nested.hidden_bf16;
     return result;
   }
 
@@ -180,14 +178,12 @@ class Fixture {
     result.rotated_kv_bf16 = nested.rotated_kv_bf16;
     result.kv_codes = nested.kv_codes;
     result.kv_scales = nested.kv_scales;
-    result.current_kv_bf16 = nested.current_kv_bf16;
     result.candidates_bf16 = nested.candidates_bf16;
     result.indices = nested.indices;
     result.attention = nested.attention;
     result.attention_bf16 = nested.attention_bf16;
     result.inverse_bf16 = nested.inverse_bf16;
     result.output_projection = nested.output_projection;
-    result.hidden_bf16 = nested.hidden_bf16;
     return result;
   }
 

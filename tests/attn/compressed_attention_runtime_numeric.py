@@ -52,8 +52,7 @@ COMPRESSED_KV_ANCHORS = (
 ERROR_KINDS = ("invalid_argument", "runtime_error", "overflow_error")
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) "
-    r"state=([01]) workspace=([01]) formal=([01]) trace=([01]) tail=([01])$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
 OK_PREFIX = f"{VERSION} ok"
 
 OUTPUT_FIELDS = ("hidden", "current_kv")
@@ -311,7 +310,6 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
     position_override: object = None
 
     def line(self):
@@ -473,14 +471,7 @@ def empty_state(shape=SHAPE):
 def expected_case(case):
     """Project the cached trace onto one ordinary or observing expectation."""
     if case.expected_error is not None:
-        return {
-            "error": case.expected_error,
-            "state": 0,
-            "workspace": 0 if case.external else None,
-            "formal": 0,
-            "trace": 0,
-            "tail": 1,
-        }
+        return {"error": case.expected_error}
     reference = trace_reference(case.material)
     if "error" in reference:
         raise AssertionError(
@@ -529,14 +520,7 @@ def expected_counts(material_value, trace):
 def parse(case, line):
     match = ERROR_RE.fullmatch(line)
     if match is not None:
-        return {
-            "error": match.group(1),
-            "state": int(match.group(2)),
-            "workspace": int(match.group(3)),
-            "formal": int(match.group(4)),
-            "trace": int(match.group(5)),
-            "tail": int(match.group(6)),
-        }
+        return {"error": match.group(1)}
     if line.endswith(" ; tail=1"):
         tail = 1
         body = line[:-len(" ; tail=1")]

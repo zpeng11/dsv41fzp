@@ -14,7 +14,11 @@
 // P0054 single-token Reuse attention over a source layer's explicit shared
 // main rows and published selection under docs/ATTENTION.md.
 // The entry fixes the complete model shape and ratio 2; it never runs a
-// Compressor, index-K projection or Indexer.
+// Compressor, index-K projection or Indexer. History lengths, a selection
+// published for this position with strictly ascending visible slots and
+// workspace capacities are preconditions. Each stage checks the encodings it
+// consumes; shared main-history scales must be strictly positive E4M3FN.
+// current_kv_out and hidden_out are written by the shared core.
 namespace df::attn {
 
 inline constexpr std::size_t kReuseCompressedAttentionDim =
@@ -47,12 +51,11 @@ struct ReuseCompressedAttentionWorkspace {
   df::core::RopeWorkspace forward_rope, inverse_rope;
   std::span<std::uint16_t> rotated_q_bf16, rotated_kv_bf16;
   std::span<std::uint8_t> kv_codes, kv_scales;
-  std::span<std::uint16_t> current_kv_bf16, candidates_bf16;
+  std::span<std::uint16_t> candidates_bf16;
   std::span<std::int32_t> indices;
   SparseAttentionWorkspace attention;
   std::span<std::uint16_t> attention_bf16, inverse_bf16;
   df::core::AttentionOutputProjectionWorkspace output_projection;
-  std::span<std::uint16_t> hidden_bf16;
 };
 
 void reuse_compressed_attention(

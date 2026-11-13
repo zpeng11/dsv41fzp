@@ -52,12 +52,8 @@ class Fixture {
   std::vector<std::uint8_t> index_packed, index_scales;
   std::vector<std::uint16_t> swa;
 
-  // Runtime staging/workspace, one padded buffer per field.
-  std::vector<std::uint32_t> next_pending_kv, next_pending_score;
+  // Runtime workspace: the completed group's latent.
   std::vector<std::uint16_t> latent;
-  std::vector<std::uint8_t> new_main_packed, new_main_scales;
-  std::vector<std::uint8_t> new_index_packed, new_index_scales;
-  std::vector<std::uint16_t> work_hidden, work_current;
 
   // Formal outputs.
   std::vector<std::uint16_t> hidden_out, current_kv_out;
@@ -166,15 +162,7 @@ class Fixture {
         index_packed(other.index_packed),
         index_scales(other.index_scales),
         swa(other.swa),
-        next_pending_kv(other.next_pending_kv),
-        next_pending_score(other.next_pending_score),
         latent(other.latent),
-        new_main_packed(other.new_main_packed),
-        new_main_scales(other.new_main_scales),
-        new_index_packed(other.new_index_packed),
-        new_index_scales(other.new_index_scales),
-        work_hidden(other.work_hidden),
-        work_current(other.work_current),
         hidden_out(other.hidden_out),
         current_kv_out(other.current_kv_out),
         t_latent(other.t_latent),
@@ -205,15 +193,7 @@ class Fixture {
     index_packed = other.index_packed;
     index_scales = other.index_scales;
     swa = other.swa;
-    next_pending_kv = other.next_pending_kv;
-    next_pending_score = other.next_pending_score;
     latent = other.latent;
-    new_main_packed = other.new_main_packed;
-    new_main_scales = other.new_main_scales;
-    new_index_packed = other.new_index_packed;
-    new_index_scales = other.new_index_scales;
-    work_hidden = other.work_hidden;
-    work_current = other.work_current;
     hidden_out = other.hidden_out;
     current_kv_out = other.current_kv_out;
     t_latent = other.t_latent;
@@ -245,12 +225,7 @@ class Fixture {
     result.compressor = compressor_work.workspace();
     result.compressed_kv = compressed_kv_work.workspace();
     result.attention = attention.workspace();
-    result.next_pending_kv_bits = {next_pending_kv.data(), shape.head_dim};
-    result.next_pending_score_bits = {next_pending_score.data(), shape.head_dim};
     result.latent_bf16 = {latent.data(), shape.head_dim};
-    result.new_rows = new_rows_exact();
-    result.hidden_bf16 = {work_hidden.data(), shape.dim};
-    result.current_kv_bf16 = {work_current.data(), shape.head_dim};
     return result;
   }
 
@@ -259,29 +234,8 @@ class Fixture {
     result.compressor = compressor_work.workspace_full();
     result.compressed_kv = compressed_kv_work.workspace();
     result.attention = attention.workspace_full();
-    result.next_pending_kv_bits = {next_pending_kv.data(),
-                                   shape.head_dim + kPad};
-    result.next_pending_score_bits = {next_pending_score.data(),
-                                      shape.head_dim + kPad};
     result.latent_bf16 = {latent.data(), shape.head_dim + kPad};
-    result.new_rows = new_rows_full();
-    result.hidden_bf16 = {work_hidden.data(), shape.dim + kPad};
-    result.current_kv_bf16 = {work_current.data(), shape.head_dim + kPad};
     return result;
-  }
-
-  attn::CompressedKvRows new_rows_exact() {
-    return {std::span<std::uint8_t>(new_main_packed).first(shape.head_dim / 2),
-            std::span<std::uint8_t>(new_main_scales).first(shape.head_dim / 16),
-            std::span<std::uint8_t>(new_index_packed)
-                .first(shape.index_head_dim / 2),
-            std::span<std::uint8_t>(new_index_scales)
-                .first(shape.index_head_dim / 32)};
-  }
-
-  attn::CompressedKvRows new_rows_full() {
-    return {new_main_packed, new_main_scales, new_index_packed,
-            new_index_scales};
   }
 
   template <class Trace>
@@ -326,21 +280,7 @@ class Fixture {
     const auto fill16 = [](std::vector<std::uint16_t>& values) {
       std::fill(values.begin(), values.end(), kFill16);
     };
-    const auto fill32 = [](std::vector<std::uint32_t>& values) {
-      std::fill(values.begin(), values.end(), kFill32);
-    };
-    const auto fill8 = [](std::vector<std::uint8_t>& values) {
-      std::fill(values.begin(), values.end(), kFill8);
-    };
-    fill32(next_pending_kv);
-    fill32(next_pending_score);
     fill16(latent);
-    fill8(new_main_packed);
-    fill8(new_main_scales);
-    fill8(new_index_packed);
-    fill8(new_index_scales);
-    fill16(work_hidden);
-    fill16(work_current);
     fill16(hidden_out);
     fill16(current_kv_out);
     fill16(t_latent);
@@ -412,15 +352,7 @@ class Fixture {
     return attention.workspace_equal(other.attention) &&
            compressor_work.workspace_equal(other.compressor_work) &&
            compressed_kv_work.workspace_equal(other.compressed_kv_work) &&
-           next_pending_kv == other.next_pending_kv &&
-           next_pending_score == other.next_pending_score &&
-           latent == other.latent &&
-           new_main_packed == other.new_main_packed &&
-           new_main_scales == other.new_main_scales &&
-           new_index_packed == other.new_index_packed &&
-           new_index_scales == other.new_index_scales &&
-           work_hidden == other.work_hidden &&
-           work_current == other.work_current;
+           latent == other.latent;
   }
 
   bool output_equal(const Fixture& other) const {
@@ -461,15 +393,7 @@ class Fixture {
   bool work_tails_intact() const {
     return attention.tails_intact() && compressor_work.tails_intact() &&
            compressed_kv_work.tails_intact() &&
-           tail_is(next_pending_kv, shape.head_dim, kFill32) &&
-           tail_is(next_pending_score, shape.head_dim, kFill32) &&
            tail_is(latent, shape.head_dim, kFill16) &&
-           tail_is(new_main_packed, shape.head_dim / 2, kFill8) &&
-           tail_is(new_main_scales, shape.head_dim / 16, kFill8) &&
-           tail_is(new_index_packed, shape.index_head_dim / 2, kFill8) &&
-           tail_is(new_index_scales, shape.index_head_dim / 32, kFill8) &&
-           tail_is(work_hidden, shape.dim, kFill16) &&
-           tail_is(work_current, shape.head_dim, kFill16) &&
            tail_is(hidden_out, shape.dim, kFill16) &&
            tail_is(current_kv_out, shape.head_dim, kFill16) &&
            tail_is(t_latent, shape.head_dim, kFill16) &&
@@ -484,15 +408,7 @@ class Fixture {
 
  private:
   void allocate_workspace() {
-    next_pending_kv.assign(shape.head_dim + kPad, kFill32);
-    next_pending_score.assign(shape.head_dim + kPad, kFill32);
     latent.assign(shape.head_dim + kPad, kFill16);
-    new_main_packed.assign(shape.head_dim / 2 + kPad, kFill8);
-    new_main_scales.assign(shape.head_dim / 16 + kPad, kFill8);
-    new_index_packed.assign(shape.index_head_dim / 2 + kPad, kFill8);
-    new_index_scales.assign(shape.index_head_dim / 32 + kPad, kFill8);
-    work_hidden.assign(shape.dim + kPad, kFill16);
-    work_current.assign(shape.head_dim + kPad, kFill16);
     hidden_out.assign(shape.dim + kPad, kFill16);
     current_kv_out.assign(shape.head_dim + kPad, kFill16);
     t_latent.assign(shape.head_dim + kPad, kFill16);

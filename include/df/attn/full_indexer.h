@@ -11,14 +11,12 @@
 // P0051 explicit-history single-query Full indexer under docs/ATTENTION.md.
 // The public entry uses the fixed model shape, ratio 2 and top-k 512. Callers
 // supply every payload and the complete workspace; only the returned prefix of
-// out is written. Metadata, capacities and storage separation are checked before
-// content, and all external content before the first caller write. External
-// rejection throws std::invalid_argument and leaves caller storage unchanged;
-// runtime numerical-domain failure throws std::invalid_argument after only
-// effective workspace prefixes may have changed; certification exhaustion throws
-// std::runtime_error and internal fixed-capacity exhaustion throws
-// std::overflow_error. The successful integer path allocates no storage, uses no
-// recursion and never reads or changes the floating-point environment.
+// out is written. Payload lengths, history rows and capacities are
+// preconditions. Nonfinite or NaN-coded inputs, weights and history rows and
+// nonfinite generated values throw std::invalid_argument; certification
+// exhaustion throws std::runtime_error. The successful integer path allocates
+// no storage, uses no recursion and never reads or changes the floating-point
+// environment.
 namespace df::attn {
 
 inline constexpr std::size_t kFullIndexerDim = 5120;

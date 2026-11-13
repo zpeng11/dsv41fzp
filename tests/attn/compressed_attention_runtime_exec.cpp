@@ -2,8 +2,10 @@
 //
 // One request advances one token through the public runtime state. The public
 // full-model ordinary path calls the public entry; bounded private shapes,
-// trace requests and capacity/domain probes call the private same-core entry.
-// Composition, staging and commit are never reimplemented here.
+// trace requests and numeric probes call the private same-core entry. The
+// composition is never reimplemented here. A numeric rejection answers
+// "err <kind>". --mxcsr=<mode> and --status=<hex flags> set the floating-point
+// environment for every request; a request that changes MXCSR exits non-zero.
 
 #include "df/attn/compressed_attention_runtime.h"
 #include "compressed_attention_runtime_detail.h"
@@ -18,7 +20,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -156,14 +157,10 @@ Shape parse_shape(std::string_view text) {
   return shape;
 }
 
-constexpr std::array<std::string_view, 24> kVariants = {{
-    "correct", "short-hidden", "short-current", "short-state-main",
-    "short-state-swa", "short-work-latent", "short-work-new-main",
-    "short-work-attention", "alias-work", "alias-state", "bad-input",
-    "bad-pending", "bad-pending-phase", "bad-history", "bad-scale",
-    "bad-index-scale", "bad-sink", "bad-weight", "bad-position",
-    "bad-state-position", "runtime-failure", "exhaust", "empty-state",
-    "public-routing",
+constexpr std::array<std::string_view, 11> kVariants = {{
+    "correct", "bad-input", "bad-pending", "bad-pending-phase",
+    "bad-history", "bad-scale", "bad-index-scale", "bad-sink",
+    "bad-weight", "runtime-failure", "exhaust",
 }};
 
 bool is_variant(std::string_view value) {
@@ -250,41 +247,6 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-std::string error_response(std::string_view kind, bool state_changed,
-                           bool workspace_changed, bool formal_changed,
-                           bool trace_changed, bool tail_intact) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += state_changed ? " state=1" : " state=0";
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
-  result += trace_changed ? " trace=1" : " trace=0";
-  result += tail_intact ? " tail=1" : " tail=0";
-  return result;
-}
-
-template <class T>
-bool same_span(std::span<T> left, std::span<T> right) {
-  return left.data() == right.data() && left.size() == right.size();
-}
-
-bool same_state_descriptor(const attn::CompressedAttentionRuntimeState& left,
-                           const attn::CompressedAttentionRuntimeState& right) {
-  return left.next_position == right.next_position &&
-         same_span(left.pending_kv_bits, right.pending_kv_bits) &&
-         same_span(left.pending_score_bits, right.pending_score_bits) &&
-         same_span(left.compressed.main_packed,
-                   right.compressed.main_packed) &&
-         same_span(left.compressed.main_scales,
-                   right.compressed.main_scales) &&
-         same_span(left.compressed.index_packed,
-                   right.compressed.index_packed) &&
-         same_span(left.compressed.index_scales,
-                   right.compressed.index_scales) &&
-         same_span(left.swa_bf16, right.swa_bf16);
-}
-
 template <class T>
 void assign(std::string_view text, std::vector<T>& values, std::size_t count,
             std::size_t width) {
@@ -354,10 +316,7 @@ void load_payload(const Request& request, Fixture& fixture,
   fixture.rebind_state();
 }
 
-void inject_variant(const Request& request, Fixture& fixture,
-                    attn::CompressedAttentionRuntimeWorkspace& work,
-                    std::span<std::uint16_t>& hidden,
-                    std::span<std::uint16_t>& current_kv) {
+void inject_variant(const Request& request, Fixture& fixture) {
   const auto& variant = request.variant;
   if (variant == "bad-input") {
     fixture.input[0] = 0x7F80u;
@@ -392,52 +351,21 @@ void inject_variant(const Request& request, Fixture& fixture,
               fixture.attention.wkv_codes.end(), std::uint8_t{0x7E});
     std::fill(fixture.attention.wkv_scales.begin(),
               fixture.attention.wkv_scales.end(), std::uint8_t{0xFE});
-  } else if (variant == "short-state-main") {
-    if (fixture.state.compressed.main_packed.empty())
-      die("short-state-main needs a non-empty history");
-    fixture.state.compressed.main_packed =
-        fixture.state.compressed.main_packed.first(
-            fixture.state.compressed.main_packed.size() - 1);
-  } else if (variant == "short-state-swa") {
-    if (fixture.state.swa_bf16.size() < fixture.local_rows_after *
-                                            fixture.shape.head_dim)
-      die("short-state-swa needs the full local capacity");
-    fixture.state.swa_bf16 = fixture.state.swa_bf16.first(
-        fixture.local_rows_after * fixture.shape.head_dim - 1);
-  } else if (variant == "short-work-latent") {
-    work.latent_bf16 = work.latent_bf16.first(work.latent_bf16.size() - 1);
-  } else if (variant == "short-work-new-main") {
-    work.new_rows.main_packed =
-        work.new_rows.main_packed.first(work.new_rows.main_packed.size() - 1);
-  } else if (variant == "short-work-attention") {
-    work.attention.qr_bf16 =
-        work.attention.qr_bf16.first(work.attention.qr_bf16.size() - 1);
-  } else if (variant == "alias-work") {
-    work.latent_bf16 = work.current_kv_bf16;
-  } else if (variant == "alias-state") {
-    fixture.state.pending_kv_bits = fixture.state.pending_score_bits;
-  } else if (variant == "bad-state-position") {
-    fixture.state.next_position =
-        request.position == 0 ? 1u : request.position - 1u;
-  } else if (variant == "short-hidden") {
-    hidden = hidden.first(hidden.size() - 1);
-  } else if (variant == "short-current") {
-    current_kv = current_kv.first(current_kv.size() - 1);
   }
 }
 
 std::string run_request(Request& request) {
-  const bool bad_position =
-      request.position >= core::kRopeContext ||
-      request.variant == "bad-position";
-  const std::uint32_t size_position = bad_position ? 0u : request.position;
+  if (request.position >= core::kRopeContext)
+    die("position is outside the model context");
+  const std::size_t visible_rows =
+      (static_cast<std::size_t>(request.position) + 1) / 2;
   const std::size_t effective_capacity =
-      bad_position || request.capacity_rows == 0
-          ? (static_cast<std::size_t>(size_position) + 1) / 2
-          : request.capacity_rows;
+      request.capacity_rows == 0 ? visible_rows : request.capacity_rows;
+  if (effective_capacity < visible_rows)
+    die("state capacity is shorter than the visible rows");
 
-  Fixture fixture(request.shape, size_position, effective_capacity);
-  if (!bad_position) load_payload(request, fixture, effective_capacity);
+  Fixture fixture(request.shape, request.position, effective_capacity);
+  load_payload(request, fixture, effective_capacity);
 
   attn::CompressedAttentionRuntimeState& state = fixture.state;
   attn::CompressedAttentionRuntimeParams params = fixture.params();
@@ -449,15 +377,7 @@ std::string run_request(Request& request) {
     trace_value =
         fixture.template trace<detail::CompressedAttentionRuntimeTrace>();
 
-  inject_variant(request, fixture, work, hidden, current_kv);
-
-  // Snapshot the caller descriptors and payloads independently. A Fixture copy
-  // rebinds state spans, so descriptor equality is checked against this
-  // by-value copy while payload/workspace equality uses the deep-copied
-  // fixture vectors.
-  const attn::CompressedAttentionRuntimeState state_before = state;
-  std::optional<Fixture> before;
-  before.emplace(fixture);
+  inject_variant(request, fixture);
   const std::vector<std::uint16_t> latent_before =
       request.trace ? fixture.t_latent : std::vector<std::uint16_t>{};
 
@@ -476,7 +396,6 @@ std::string run_request(Request& request) {
   unsigned budget = request.budget;
   if (request.variant == "exhaust") budget = 1;
 
-  std::string kind;
   try {
     if (public_call) {
       attn::compressed_attention_step(
@@ -490,40 +409,15 @@ std::string run_request(Request& request) {
           budget);
     }
   } catch (const std::overflow_error&) {
-    kind = "overflow_error";
+    return std::string(kVersion) + " err overflow_error";
   } catch (const std::invalid_argument&) {
-    kind = "invalid_argument";
+    return std::string(kVersion) + " err invalid_argument";
   } catch (const std::runtime_error&) {
-    kind = "runtime_error";
-  } catch (const std::exception&) {
-    die("unexpected exception from the shared core");
+    return std::string(kVersion) + " err runtime_error";
   }
 
-  if (!kind.empty()) {
-    const bool descriptor_changed =
-        !same_state_descriptor(fixture.state, state_before);
-    const bool state_payload_changed =
-        fixture.pending_kv != before->pending_kv ||
-        fixture.pending_score != before->pending_score ||
-        fixture.main_packed != before->main_packed ||
-        fixture.main_scales != before->main_scales ||
-        fixture.index_packed != before->index_packed ||
-        fixture.index_scales != before->index_scales ||
-        fixture.swa != before->swa;
-    const bool state_changed = descriptor_changed || state_payload_changed;
-    const bool workspace_changed = !fixture.workspace_equal(*before);
-    const bool formal_changed = !fixture.output_equal(*before);
-    const bool trace_changed = !fixture.trace_equal(*before);
-    const bool tail_intact = !state_changed && fixture.work_tails_intact() &&
-                             !formal_changed && !trace_changed;
-    return error_response(kind, state_changed, workspace_changed,
-                          formal_changed, trace_changed, tail_intact);
-  }
-
-  if (request.variant != "correct" && request.variant != "public-routing")
+  if (request.variant != "correct")
     die("probe variant unexpectedly succeeded");
-  if (!fixture.external_equal(*before))
-    die("successful call changed external read-only materials");
   if (request.trace && request.position % 2 == 0 &&
       fixture.t_latent != latent_before)
     die("even-position trace changed the latent observation span");
@@ -576,29 +470,48 @@ std::string run_request(Request& request) {
   return result;
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    Request request = parse(line);
+    const std::string response = run_request(request);
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

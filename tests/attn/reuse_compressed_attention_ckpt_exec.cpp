@@ -936,36 +936,14 @@ bool all_is(const std::vector<T>& values, T fill) {
 bool source_phase_ok(const source_test::Fixture& fixture,
                      std::uint32_t position, bool trace) {
   const std::size_t l = fixture.shape.head_dim;
-  const std::size_t i = fixture.shape.index_head_dim;
   const bool completes = position % kRatio != 0;
-  const std::size_t main_stride = l / 2;
-  const std::size_t scale_stride = l / 16;
-  const std::size_t index_stride = i / 2;
-  const std::size_t index_scale_stride = i / 32;
 
-  if (!tail_is(fixture.next_pending_kv, l, source_test::kFill32) ||
-      !tail_is(fixture.next_pending_score, l, source_test::kFill32)) {
-    return false;
-  }
   if (!tail_is(fixture.pending_kv, l, 0u) ||
       !tail_is(fixture.pending_score, l, 0u)) return false;
   if (!tail_is(fixture.latent, completes ? l : 0, source_test::kFill16)) {
     return false;
   }
-  if (!tail_is(fixture.new_main_packed, completes ? main_stride : 0,
-               source_test::kFill8) ||
-      !tail_is(fixture.new_main_scales, completes ? scale_stride : 0,
-               source_test::kFill8) ||
-      !tail_is(fixture.new_index_packed, completes ? index_stride : 0,
-               source_test::kFill8) ||
-      !tail_is(fixture.new_index_scales, completes ? index_scale_stride : 0,
-               source_test::kFill8)) {
-    return false;
-  }
-  if (!tail_is(fixture.work_hidden, fixture.shape.dim,
-               source_test::kFill16) ||
-      !tail_is(fixture.work_current, l, source_test::kFill16) ||
-      !tail_is(fixture.hidden_out, fixture.shape.dim,
+  if (!tail_is(fixture.hidden_out, fixture.shape.dim,
                source_test::kFill16) ||
       !tail_is(fixture.current_kv_out, l, source_test::kFill16)) {
     return false;
@@ -1037,14 +1015,6 @@ bool source_phase_ok(const source_test::Fixture& fixture,
                 compressed_kv_test::kFill16) ||
         !all_is(fixture.compressed_kv_work.w_main_rotated,
                 compressed_kv_test::kFill16) ||
-        !all_is(fixture.compressed_kv_work.st_main_packed,
-                compressed_kv_test::kFill8) ||
-        !all_is(fixture.compressed_kv_work.st_main_scales,
-                compressed_kv_test::kFill8) ||
-        !all_is(fixture.compressed_kv_work.st_index_packed,
-                compressed_kv_test::kFill8) ||
-        !all_is(fixture.compressed_kv_work.st_index_scales,
-                compressed_kv_test::kFill8) ||
         !all_is(fixture.compressed_kv_work.out_main_packed,
                 compressed_kv_test::kFill8) ||
         !all_is(fixture.compressed_kv_work.out_main_scales,

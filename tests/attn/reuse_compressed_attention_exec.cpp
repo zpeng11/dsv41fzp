@@ -4,7 +4,10 @@
 // one Full runtime step through the published-selection entry. The public
 // full-model Reuse entry is exercised by the separate consumer; this executor
 // calls the private same-core entries so bounded shapes and observations keep
-// one numerical core. Composition and commit order are never reimplemented.
+// one numerical core. The composition is never reimplemented. A numeric
+// rejection answers "err <kind>". --mxcsr=<mode> and --status=<hex flags> set
+// the floating-point environment for every request; a request that changes
+// MXCSR exits non-zero.
 
 #include "df/attn/compressed_attention_runtime.h"
 #include "df/attn/reuse_compressed_attention.h"
@@ -23,7 +26,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -148,19 +150,10 @@ struct Request {
   std::size_t payload_count = 0;
 };
 
-constexpr std::array<std::string_view, 40> kVariants = {{
-    "correct", "short-history", "short-swa", "short-hidden", "short-current",
-    "short-work-candidates", "short-work-indices", "short-work-attention",
-    "short-work-inverse", "short-work-hidden", "alias-work",
-    "alias-selection", "bad-input", "bad-history", "bad-scale", "bad-sink",
-    "bad-weight", "bad-position", "bad-selection-position",
-    "bad-selection-visible", "bad-selection-short", "bad-selection-long",
-    "bad-slot", "bad-order", "runtime-failure", "exhaust",
-    "short-state-main", "short-state-swa", "short-work-latent",
-    "short-work-new-main", "short-work-runtime-attention", "alias-state",
-    "short-selected", "alias-selected-out", "bad-pending",
-    "bad-pending-phase", "bad-index-scale", "bad-state-position",
-    "public-routing",
+constexpr std::array<std::string_view, 11> kVariants = {{
+    "correct", "bad-input", "bad-history", "bad-scale", "bad-sink",
+    "bad-weight", "runtime-failure", "exhaust", "bad-pending",
+    "bad-pending-phase", "bad-index-scale",
 }};
 
 bool is_variant(std::string_view value) {
@@ -333,20 +326,6 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-std::string error_response(std::string_view kind, bool state_changed,
-                           bool workspace_changed, bool formal_changed,
-                           bool trace_changed, bool tail_intact) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += state_changed ? " state=1" : " state=0";
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
-  result += trace_changed ? " trace=1" : " trace=0";
-  result += tail_intact ? " tail=1" : " tail=0";
-  return result;
-}
-
 struct SelectionPayload {
   std::uint32_t position = 0;
   std::size_t visible_rows = 0;
@@ -374,32 +353,6 @@ SelectionPayload parse_selection(std::string_view text) {
         std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(value));
   }
   return result;
-}
-
-template <class T>
-bool same_span(std::span<T> left, std::span<T> right) {
-  return left.data() == right.data() && left.size() == right.size();
-}
-
-bool same_state_spans(const attn::CompressedAttentionRuntimeState& left,
-                      const attn::CompressedAttentionRuntimeState& right) {
-  return same_span(left.pending_kv_bits, right.pending_kv_bits) &&
-         same_span(left.pending_score_bits, right.pending_score_bits) &&
-         same_span(left.compressed.main_packed,
-                   right.compressed.main_packed) &&
-         same_span(left.compressed.main_scales,
-                   right.compressed.main_scales) &&
-         same_span(left.compressed.index_packed,
-                   right.compressed.index_packed) &&
-         same_span(left.compressed.index_scales,
-                   right.compressed.index_scales) &&
-         same_span(left.swa_bf16, right.swa_bf16);
-}
-
-bool same_state_descriptor(const attn::CompressedAttentionRuntimeState& left,
-                           const attn::CompressedAttentionRuntimeState& right) {
-  return left.next_position == right.next_position &&
-         same_state_spans(left, right);
 }
 
 // ---------------------------------------------------------------- Reuse side
@@ -481,11 +434,11 @@ void inject_reuse_environment(const Request& request,
 }
 
 std::string run_reuse(Request& request) {
-  const bool bad_position = request.position >= core::kRopeContext ||
-                            request.variant == "bad-position";
-  const std::uint32_t fixture_position = bad_position ? 0u : request.position;
+  if (request.position >= core::kRopeContext)
+    die("position is outside the model context");
+  const std::uint32_t fixture_position = request.position;
   const std::size_t effective_capacity =
-      bad_position || request.capacity_rows == 0
+      request.capacity_rows == 0
           ? (static_cast<std::size_t>(fixture_position) + 1) / 2
           : request.capacity_rows;
 
@@ -505,69 +458,12 @@ std::string run_reuse(Request& request) {
   if (request.trace)
     trace_value = fixture.template trace<detail::ReuseCompressedAttentionTrace>();
 
-  const std::uint32_t call_position =
-      request.variant == "bad-position" ? core::kRopeContext : request.position;
-
-  if (request.variant == "short-history") {
-    if (history.main_packed.empty() || history.main_scales.empty())
-      die("short-history needs a non-empty history");
-    history.main_packed = history.main_packed.first(
-        history.main_packed.size() - 1);
-  } else if (request.variant == "short-swa") {
-    if (history.swa_bf16.empty()) die("short-swa needs a local row");
-    history.swa_bf16 = history.swa_bf16.first(history.swa_bf16.size() - 1);
-  } else if (request.variant == "short-hidden") {
-    hidden = hidden.first(hidden.size() - 1);
-  } else if (request.variant == "short-current") {
-    current = current.first(current.size() - 1);
-  } else if (request.variant == "short-work-candidates") {
-    work.candidates_bf16 = work.candidates_bf16.first(
-        work.candidates_bf16.size() - 1);
-  } else if (request.variant == "short-work-indices") {
-    work.indices = work.indices.first(work.indices.size() - 1);
-  } else if (request.variant == "short-work-attention") {
-    work.attention_bf16 = work.attention_bf16.first(
-        work.attention_bf16.size() - 1);
-  } else if (request.variant == "short-work-inverse") {
-    work.inverse_bf16 = work.inverse_bf16.first(work.inverse_bf16.size() - 1);
-  } else if (request.variant == "short-work-hidden") {
-    work.hidden_bf16 = work.hidden_bf16.first(work.hidden_bf16.size() - 1);
-  } else if (request.variant == "alias-work") {
-    work.hidden_bf16 = work.current_kv_bf16;
-  } else if (request.variant == "alias-selection") {
-    selection.selected = std::span<const std::int32_t>(
-        fixture.attention.indices.data(), selection.selected.size());
-  } else if (request.variant == "bad-selection-position") {
-    selection.position = call_position + 1;
-  } else if (request.variant == "bad-selection-visible") {
-    selection.visible_rows += 1;
-  } else if (request.variant == "bad-selection-short") {
-    if (fixture.selection_count == 0)
-      die("bad-selection-short needs at least one slot");
-    fixture.selection_count -= 1;
-    selection.selected = std::span<const std::int32_t>(
-        fixture.selected.data(), fixture.selection_count);
-  } else if (request.variant == "bad-selection-long") {
-    if (fixture.selection_count >= fixture.selected.size())
-      die("bad-selection-long exceeds the protocol buffer");
-    fixture.selection_count += 1;
-    selection.selected = std::span<const std::int32_t>(
-        fixture.selected.data(), fixture.selection_count);
-  } else if (request.variant == "bad-slot") {
-    if (selection.selected.empty()) die("bad-slot needs at least one slot");
-    fixture.selected[0] =
-        static_cast<std::int32_t>(selection.visible_rows);
-  } else if (request.variant == "bad-order") {
-    if (selection.selected.size() < 2) die("bad-order needs two slots");
-    fixture.selected[1] = fixture.selected[0];
-  }
-
+  const std::uint32_t call_position = request.position;
   const reuse_test::Fixture before = fixture;
   const auto shape_value =
       fixture.template shape_value<detail::ReuseCompressedAttentionShape>();
   unsigned budget = request.variant == "exhaust" ? 1 : request.budget;
 
-  std::string kind;
   try {
     if (request.trace) {
       detail::trace_reuse_compressed_attention(
@@ -581,24 +477,11 @@ std::string run_reuse(Request& request) {
           budget);
     }
   } catch (const std::overflow_error&) {
-    kind = "overflow_error";
+    return std::string(kVersion) + " err overflow_error";
   } catch (const std::invalid_argument&) {
-    kind = "invalid_argument";
+    return std::string(kVersion) + " err invalid_argument";
   } catch (const std::runtime_error&) {
-    kind = "runtime_error";
-  } catch (const std::exception&) {
-    die("unexpected exception from the Reuse core");
-  }
-
-  if (!kind.empty()) {
-    const bool workspace_changed = !fixture.workspace_equal(before);
-    const bool formal_changed = !fixture.output_equal(before);
-    const bool trace_changed = !fixture.trace_equal(before);
-    const bool tail_intact = fixture.external_equal(before) &&
-                             fixture.work_tails_intact() &&
-                             !formal_changed && !trace_changed;
-    return error_response(kind, false, workspace_changed, formal_changed,
-                          trace_changed, tail_intact);
+    return std::string(kVersion) + " err runtime_error";
   }
 
   if (request.variant != "correct") die("probe variant unexpectedly succeeded");
@@ -687,10 +570,7 @@ void load_publish_payload(const Request& request, runtime_test::Fixture& fixture
 }
 
 void inject_publish_environment(const Request& request,
-                                runtime_test::Fixture& fixture,
-                                attn::CompressedAttentionRuntimeWorkspace& work,
-                                std::span<std::uint16_t>& hidden,
-                                std::span<std::uint16_t>& current) {
+                                runtime_test::Fixture& fixture) {
   const auto& variant = request.variant;
   if (variant == "bad-input") {
     fixture.input[0] = 0x7F80u;
@@ -723,48 +603,19 @@ void inject_publish_environment(const Request& request,
               fixture.attention.wkv_codes.end(), std::uint8_t{0x7E});
     std::fill(fixture.attention.wkv_scales.begin(),
               fixture.attention.wkv_scales.end(), std::uint8_t{0xFE});
-  } else if (variant == "short-state-main") {
-    if (fixture.state.compressed.main_packed.empty())
-      die("short-state-main needs a non-empty history");
-    fixture.state.compressed.main_packed =
-        fixture.state.compressed.main_packed.first(
-            fixture.state.compressed.main_packed.size() - 1);
-  } else if (variant == "short-state-swa") {
-    if (fixture.state.swa_bf16.size() <
-        fixture.local_rows_after * fixture.shape.head_dim)
-      die("short-state-swa needs the full local capacity");
-    fixture.state.swa_bf16 = fixture.state.swa_bf16.first(
-        fixture.local_rows_after * fixture.shape.head_dim - 1);
-  } else if (variant == "short-work-latent") {
-    work.latent_bf16 = work.latent_bf16.first(work.latent_bf16.size() - 1);
-  } else if (variant == "short-work-new-main") {
-    work.new_rows.main_packed =
-        work.new_rows.main_packed.first(work.new_rows.main_packed.size() - 1);
-  } else if (variant == "short-work-runtime-attention") {
-    work.attention.qr_bf16 =
-        work.attention.qr_bf16.first(work.attention.qr_bf16.size() - 1);
-  } else if (variant == "alias-work") {
-    work.latent_bf16 = work.current_kv_bf16;
-  } else if (variant == "alias-state") {
-    fixture.state.pending_kv_bits = fixture.state.pending_score_bits;
-  } else if (variant == "bad-state-position") {
-    fixture.state.next_position =
-        request.position == 0 ? 1u : request.position - 1u;
-  } else if (variant == "short-hidden") {
-    hidden = hidden.first(hidden.size() - 1);
-  } else if (variant == "short-current") {
-    current = current.first(current.size() - 1);
   }
 }
 
 std::string run_publish(Request& request) {
-  const bool bad_position = request.position >= core::kRopeContext ||
-                            request.variant == "bad-position";
-  const std::uint32_t fixture_position = bad_position ? 0u : request.position;
+  if (request.position >= core::kRopeContext)
+    die("position is outside the model context");
+  const std::uint32_t fixture_position = request.position;
+  const std::size_t visible_capacity =
+      (static_cast<std::size_t>(fixture_position) + 1) / 2;
   const std::size_t effective_capacity =
-      bad_position || request.capacity_rows == 0
-          ? (static_cast<std::size_t>(fixture_position) + 1) / 2
-          : request.capacity_rows;
+      request.capacity_rows == 0 ? visible_capacity : request.capacity_rows;
+  if (effective_capacity < visible_capacity)
+    die("state capacity is shorter than the visible rows");
 
   runtime_test::Fixture fixture(
       runtime_test::Shape{request.shape[0], request.shape[1], request.shape[2],
@@ -772,8 +623,9 @@ std::string run_publish(Request& request) {
                           request.shape[6], request.shape[7]},
       fixture_position, effective_capacity);
   load_publish_payload(request, fixture, effective_capacity, fixture_position);
-  const std::uint32_t call_position =
-      request.variant == "bad-position" ? core::kRopeContext : request.position;
+  if (fixture.state.next_position != request.position)
+    die("state_position differs from the request position");
+  const std::uint32_t call_position = request.position;
 
   attn::CompressedAttentionRuntimeState& state = fixture.state;
   attn::CompressedAttentionRuntimeParams params = fixture.params();
@@ -792,26 +644,16 @@ std::string run_publish(Request& request) {
     trace_value = {.latent_bf16 = {fixture.t_latent.data(),
                                    fixture.shape.head_dim}};
 
-  inject_publish_environment(request, fixture, work, hidden, current);
-  if (request.variant == "alias-selected-out") {
-    selected_out = work.attention.indices;
-  } else if (request.variant == "short-selected") {
-    if (selected_rows == 0) die("short-selected needs one slot");
-    selected_out = std::span<std::int32_t>(selected_storage.data(),
-                                           selected_rows - 1);
-  }
+  inject_publish_environment(request, fixture);
 
   const attn::CompressedAttentionRuntimeState state_before = state;
   const runtime_test::Fixture before = fixture;
-  const std::vector<std::int32_t> selected_out_before(
-      selected_out.begin(), selected_out.end());
   const std::vector<std::uint16_t> latent_before = fixture.t_latent;
   const auto shape_value =
       fixture.template shape_value<detail::CompressedAttentionShape>();
   unsigned budget = request.variant == "exhaust" ? 1 : request.budget;
 
   attn::CompressedAttentionSelection published{};
-  std::string kind;
   try {
     if (request.trace) {
       published = detail::trace_compressed_attention_step_publish(
@@ -823,48 +665,21 @@ std::string run_publish(Request& request) {
           current, selected_out, nullptr, shape_value, budget);
     }
   } catch (const std::overflow_error&) {
-    kind = "overflow_error";
+    return std::string(kVersion) + " err overflow_error";
   } catch (const std::invalid_argument&) {
-    kind = "invalid_argument";
+    return std::string(kVersion) + " err invalid_argument";
   } catch (const std::runtime_error&) {
-    kind = "runtime_error";
-  } catch (const std::exception&) {
-    die("unexpected exception from the published core");
+    return std::string(kVersion) + " err runtime_error";
   }
 
-  if (!kind.empty()) {
-    const bool descriptor_changed =
-        !same_state_descriptor(fixture.state, state_before);
-    const bool state_payload_changed =
-        fixture.pending_kv != before.pending_kv ||
-        fixture.pending_score != before.pending_score ||
-        fixture.main_packed != before.main_packed ||
-        fixture.main_scales != before.main_scales ||
-        fixture.index_packed != before.index_packed ||
-        fixture.index_scales != before.index_scales ||
-        fixture.swa != before.swa;
-    const bool state_changed = descriptor_changed || state_payload_changed;
-    const bool workspace_changed = !fixture.workspace_equal(before);
-    const bool selected_changed =
-        selected_out.size() != selected_out_before.size() ||
-        !std::equal(selected_out.begin(), selected_out.end(),
-                    selected_out_before.begin(), selected_out_before.end());
-    const bool formal_changed = !fixture.output_equal(before) ||
-                                selected_changed;
-    const bool trace_changed = !fixture.trace_equal(before);
-    const bool external_intact = fixture.external_equal(before);
-    const bool tail_intact = external_intact && !state_changed &&
-                             fixture.work_tails_intact() &&
-                             !formal_changed && !trace_changed;
-    return error_response(kind, state_changed, workspace_changed,
-                          formal_changed, trace_changed, tail_intact);
-  }
-
-  if (request.variant != "correct" && request.variant != "public-routing")
+  if (request.variant != "correct")
     die("probe variant unexpectedly succeeded");
   if (!fixture.external_equal(before))
     die("successful published call changed external read-only materials");
-  if (!same_state_spans(fixture.state, state_before))
+  if (fixture.state.pending_kv_bits.data() != state_before.pending_kv_bits.data() ||
+      fixture.state.compressed.main_packed.data() !=
+          state_before.compressed.main_packed.data() ||
+      fixture.state.swa_bf16.data() != state_before.swa_bf16.data())
     die("successful published call changed state span descriptors");
   const std::size_t visible_rows =
       (static_cast<std::size_t>(request.position) + 1) / 2;
@@ -942,29 +757,49 @@ std::string run_request(Request& request) {
                                  : run_publish(request);
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    Request request = parse(line);
+    const std::string response = run_request(request);
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

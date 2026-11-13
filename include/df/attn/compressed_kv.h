@@ -8,7 +8,11 @@
 #include <cstdint>
 #include <span>
 
-// P0050 fixed-model compressed rows under docs/ATTENTION.md.
+// P0050 fixed-model compressed rows under docs/ATTENTION.md. An odd position
+// below kCompressedKvContext, the model payload lengths and workspace and row
+// capacities are preconditions. Each stage checks the encodings it consumes and
+// throws std::invalid_argument on nonfinite inputs or generated values; the row
+// prefixes are written as they are quantized.
 namespace df::attn {
 
 inline constexpr std::size_t kCompressedKvHeadDim = 512;
@@ -30,7 +34,6 @@ struct CompressedKvWorkspace {
   df::core::RopeWorkspace index_rope, main_rope;
   std::span<std::uint16_t> index_projected_bf16, index_normalized_bf16;
   std::span<std::uint16_t> index_rotated_bf16, main_rotated_bf16;
-  CompressedKvRows staged;
 };
 
 CompressedKvLocation compressed_kv(

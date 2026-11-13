@@ -13,7 +13,11 @@
 // P0052 single-token Full compressed attention over an explicit two-way history
 // under docs/ATTENTION.md. The public entry fixes the complete model
 // shape, ratio 2 and top-k; every payload, history and workspace is caller-owned.
-// Both formal outputs commit only after all numerical stages succeed.
+// Payload and history lengths and capacities are preconditions. Each stage
+// checks the encodings it consumes and throws std::invalid_argument; external
+// main-history scales must be strictly positive E4M3FN; certification
+// exhaustion throws std::runtime_error. current_kv_out is written by the
+// projection stage and hidden_out by the output projection.
 namespace df::attn {
 
 inline constexpr std::size_t kCompressedAttentionDim = 5120;

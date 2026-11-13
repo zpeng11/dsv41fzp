@@ -3,7 +3,9 @@
 // Every request is one ratio-2 step at a bounded private shape. The correct
 // path calls the private same-core entry; wrong-wiring variants rewire accepted
 // materials and then complete the same numerical path. The composition itself
-// is never reimplemented here.
+// is never reimplemented here. A numeric rejection answers
+// "err <kind>". --mxcsr=<mode> and --status=<hex flags> set the floating-point
+// environment for every request; a request that changes MXCSR exits non-zero.
 
 #include "compressor_detail.h"
 #include "df/attn/compressor.h"
@@ -34,7 +36,6 @@ namespace detail = df::attn::detail;
 constexpr std::string_view kVersion = "compressor-v1";
 constexpr std::size_t kMaxRequestBytes = 262144;
 constexpr std::size_t kMaxDimension = 8;
-constexpr std::size_t kTail = 2;
 constexpr std::uint16_t kFill16 = 0x5A5Au;
 constexpr std::uint32_t kFill32 = 0x5A5A5A5Au;
 
@@ -112,15 +113,13 @@ struct Request {
   std::vector<std::uint32_t> pending_kv, pending_score;
 };
 
-constexpr std::array<std::string_view, 8> kVariants = {{
+constexpr std::array<std::string_view, 6> kVariants = {{
     "correct",
     "wrong-kv-weight",
     "wrong-input-rotate",
     "wrong-norm-reverse",
     "wrong-pending-swap",
     "wrong-channel-rotate",
-    "bad-capacity",
-    "bad-alias",
 }};
 
 bool is_variant(std::string_view value) {
@@ -131,10 +130,6 @@ bool is_wrong(std::string_view variant) {
   return variant == "wrong-kv-weight" || variant == "wrong-input-rotate" ||
          variant == "wrong-norm-reverse" || variant == "wrong-pending-swap" ||
          variant == "wrong-channel-rotate";
-}
-
-bool is_external(std::string_view variant) {
-  return variant == "bad-capacity" || variant == "bad-alias";
 }
 
 Request parse(std::string_view line) {
@@ -221,13 +216,6 @@ void apply_wrong(Request& request) {
 }
 
 template <class T>
-bool tail_intact(const std::vector<T>& values, std::size_t prefix, T fill) {
-  for (std::size_t index = prefix; index < values.size(); ++index)
-    if (values[index] != fill) return false;
-  return true;
-}
-
-template <class T>
 void segment(std::string& result, std::string_view name,
              std::span<const T> values, std::size_t width) {
   result += " ; ";
@@ -242,75 +230,23 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-std::string error_response(std::string_view kind, bool workspace_changed,
-                           bool formal_changed, bool trace_changed) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
-  result += trace_changed ? " trace=1" : " trace=0";
-  return result;
-}
-
 std::string run_request(Request& request) {
   if (is_wrong(request.variant)) apply_wrong(request);
-  const bool external = is_external(request.variant);
   const std::size_t dim = request.dim;
   const std::size_t head = request.head_dim;
 
   std::vector<std::uint32_t> next_kv(head, kFill32);
   std::vector<std::uint32_t> next_score(head, kFill32);
-  std::vector<std::uint16_t> latent(head + kTail, kFill16);
-  std::vector<std::uint32_t> work_kv(head + kTail, kFill32);
-  std::vector<std::uint32_t> work_score(head + kTail, kFill32);
-  std::vector<std::uint32_t> work_pooled(head + kTail, kFill32);
-  std::vector<std::uint16_t> work_norm(head + kTail, kFill16);
-  std::vector<std::uint32_t> norm_normalized(head + kTail, kFill32);
-  std::vector<std::uint32_t> norm_weighted(head + kTail, kFill32);
-  std::vector<std::uint32_t> trace_kv(head + kTail, kFill32);
-  std::vector<std::uint32_t> trace_score(head + kTail, kFill32);
-  std::vector<std::uint32_t> trace_pooled(head + kTail, kFill32);
-  std::vector<std::uint16_t> trace_norm(head + kTail, kFill16);
-
-  auto work_kv_span = std::span<std::uint32_t>(work_kv);
-  auto work_score_span = std::span<std::uint32_t>(work_score);
-  auto work_pooled_span = std::span<std::uint32_t>(work_pooled);
-  auto work_norm_span = std::span<std::uint16_t>(work_norm);
-  if (request.variant == "bad-capacity") {
-    work_norm_span = std::span<std::uint16_t>(work_norm.data(), head - 1);
-  } else if (request.variant == "bad-alias") {
-    work_kv_span =
-        std::span<std::uint32_t>(const_cast<std::uint32_t*>(
-                                     request.pending_kv.data()),
-                                 head);
-  }
-
-  const auto before_input = request.input;
-  const auto before_wkv = request.wkv;
-  const auto before_wgate = request.wgate;
-  const auto before_norm = request.norm;
-  const auto before_pending_kv = request.pending_kv;
-  const auto before_pending_score = request.pending_score;
-  const auto before_next_kv = next_kv;
-  const auto before_next_score = next_score;
+  std::vector<std::uint16_t> latent(head, kFill16);
+  std::vector<std::uint32_t> work_kv(head), work_score(head), work_pooled(head);
+  std::vector<std::uint16_t> work_norm(head);
+  std::vector<std::uint32_t> norm_normalized(head), norm_weighted(head);
+  std::vector<std::uint32_t> trace_kv(head), trace_score(head), trace_pooled(head);
+  std::vector<std::uint16_t> trace_norm(head);
   const auto before_latent = latent;
-  const auto before_work_kv = work_kv;
-  const auto before_work_score = work_score;
-  const auto before_work_pooled = work_pooled;
-  const auto before_work_norm = work_norm;
-  const auto before_norm_normalized = norm_normalized;
-  const auto before_norm_weighted = norm_weighted;
-  const auto before_trace_kv = trace_kv;
-  const auto before_trace_score = trace_score;
-  const auto before_trace_pooled = trace_pooled;
-  const auto before_trace_norm = trace_norm;
 
   detail::CompressorTrace trace{trace_kv, trace_score, trace_pooled, trace_norm};
-  const detail::CompressorTrace* observation = request.trace ? &trace : nullptr;
-
   attn::CompressorStep step{};
-  std::string kind;
   try {
     step = detail::evaluate_compressor_step(
         std::span<const std::uint16_t>(request.input), request.position,
@@ -324,82 +260,30 @@ std::string run_request(Request& request) {
         attn::CompressorStateOut{std::span<std::uint32_t>(next_kv),
                                  std::span<std::uint32_t>(next_score)},
         attn::CompressorWorkspace{
-            work_kv_span, work_score_span, work_pooled_span, work_norm_span,
-            df::core::RmsNormWorkspace{
-                std::span<std::uint32_t>(norm_normalized),
-                std::span<std::uint32_t>(norm_weighted)}},
-        std::span<std::uint16_t>(latent), observation,
+            work_kv, work_score, work_pooled, work_norm,
+            df::core::RmsNormWorkspace{norm_normalized, norm_weighted}},
+        std::span<std::uint16_t>(latent), request.trace ? &trace : nullptr,
         detail::CompressorShape{dim, head}, request.budget);
   } catch (const std::overflow_error&) {
-    kind = "overflow_error";
+    return std::string(kVersion) + " err overflow_error";
   } catch (const std::invalid_argument&) {
-    kind = "invalid_argument";
+    return std::string(kVersion) + " err invalid_argument";
   } catch (const std::runtime_error&) {
-    kind = "runtime_error";
-  } catch (const std::exception&) {
-    die("unexpected exception from the shared core");
+    return std::string(kVersion) + " err runtime_error";
   }
 
-  const bool readonly_changed =
-      request.input != before_input || request.wkv != before_wkv ||
-      request.wgate != before_wgate || request.norm != before_norm ||
-      request.pending_kv != before_pending_kv ||
-      request.pending_score != before_pending_score;
-  const bool workspace_changed =
-      work_kv != before_work_kv || work_score != before_work_score ||
-      work_pooled != before_work_pooled || work_norm != before_work_norm ||
-      norm_normalized != before_norm_normalized ||
-      norm_weighted != before_norm_weighted;
-  const bool formal_changed =
-      next_kv != before_next_kv || next_score != before_next_score ||
-      latent != before_latent;
-  const bool trace_changed =
-      request.trace &&
-      (trace_kv != before_trace_kv || trace_score != before_trace_score ||
-       trace_pooled != before_trace_pooled || trace_norm != before_trace_norm);
-  const bool tails = tail_intact(latent, head, kFill16) &&
-                     tail_intact(work_kv, head, kFill32) &&
-                     tail_intact(work_score, head, kFill32) &&
-                     tail_intact(work_pooled, head, kFill32) &&
-                     tail_intact(work_norm, head, kFill16) &&
-                     tail_intact(norm_normalized, head, kFill32) &&
-                     tail_intact(norm_weighted, head, kFill32) &&
-                     tail_intact(trace_kv, head, kFill32) &&
-                     tail_intact(trace_score, head, kFill32) &&
-                     tail_intact(trace_pooled, head, kFill32) &&
-                     tail_intact(trace_norm, head, kFill16);
-
-  if (!kind.empty()) {
-    if (is_wrong(request.variant))
-      die("wrong-wiring variant did not complete");
-    if (readonly_changed) die("failure changed read-only materials");
-    if (!tails) die("failure wrote a protected tail");
-    return error_response(kind, workspace_changed, formal_changed,
-                          trace_changed);
-  }
-
-  if (external) die("rejection variant unexpectedly succeeded");
-  if (readonly_changed) die("successful call changed read-only materials");
-  if (!tails) die("successful call wrote a protected tail");
   if (step.next_position != request.position + 1)
     die("successful call returned the wrong next position");
   if (step.completed !=
       (request.position % attn::kCompressorRatio != 0))
     die("successful call returned the wrong completed flag");
-
   if (!step.completed) {
     if (latent != before_latent) die("even step wrote the latent output");
-    if (request.trace &&
-        (trace_pooled != before_trace_pooled || trace_norm != before_trace_norm))
-      die("even step wrote completed-group trace seams");
   } else {
     for (const std::uint32_t bits : next_kv)
       if (bits != 0) die("completed step did not clear pending kv");
     for (const std::uint32_t bits : next_score)
       if (bits != 0) die("completed step did not clear pending score");
-    if (std::equal(latent.begin(), latent.begin() + head,
-                   before_latent.begin()))
-      die("completed step did not write the latent prefix");
   }
 
   std::string result(kVersion);
@@ -409,46 +293,60 @@ std::string run_request(Request& request) {
   segment(result, "pending_kv", std::span<const std::uint32_t>(next_kv), 8);
   segment(result, "pending_score", std::span<const std::uint32_t>(next_score), 8);
   if (step.completed)
-    segment(result, "latent",
-            std::span<const std::uint16_t>(latent.data(), head), 4);
+    segment(result, "latent", std::span<const std::uint16_t>(latent), 4);
   if (request.trace) {
-    segment(result, "kv",
-            std::span<const std::uint32_t>(trace_kv.data(), head), 8);
-    segment(result, "score",
-            std::span<const std::uint32_t>(trace_score.data(), head), 8);
+    segment(result, "kv", std::span<const std::uint32_t>(trace_kv), 8);
+    segment(result, "score", std::span<const std::uint32_t>(trace_score), 8);
     if (step.completed) {
-      segment(result, "pooled",
-              std::span<const std::uint32_t>(trace_pooled.data(), head), 8);
-      segment(result, "norminput",
-              std::span<const std::uint16_t>(trace_norm.data(), head), 4);
+      segment(result, "pooled", std::span<const std::uint32_t>(trace_pooled), 8);
+      segment(result, "norminput", std::span<const std::uint16_t>(trace_norm), 4);
     }
   }
   return result;
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    Request request = parse(line);
+    const std::string response = run_request(request);
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

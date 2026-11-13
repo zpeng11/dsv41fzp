@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -48,6 +49,25 @@ std::size_t checked_product(std::size_t left, std::size_t right) {
   return left * right;
 }
 
+Counts make_counts(Dims shape, std::size_t rows) {
+  Counts size{};
+  size.dim = shape.dim;
+  size.q_rank = shape.q_rank;
+  size.heads = shape.heads;
+  size.index_head_dim = shape.index_head_dim;
+  size.q_count = shape.heads * shape.index_head_dim;
+  size.weight_count = shape.heads * shape.dim;
+  size.rows = rows;
+  size.emitted = std::min(size.rows, kTopk);
+  size.packed_stride = shape.index_head_dim / kRatio;
+  size.scale_stride = shape.index_head_dim / kGroup;
+  size.q_packed_count = shape.heads * size.packed_stride;
+  size.q_scale_count = shape.heads * size.scale_stride;
+  size.history_packed = size.rows * size.packed_stride;
+  size.history_scales = size.rows * size.scale_stride;
+  return size;
+}
+
 Counts counts_rows(Dims shape, std::uint32_t position, std::size_t rows) {
   if (shape.dim == 0 || shape.q_rank == 0 || shape.heads == 0 ||
       shape.index_head_dim == 0) {
@@ -71,30 +91,13 @@ Counts counts_rows(Dims shape, std::uint32_t position, std::size_t rows) {
         "full indexer position is outside the model context");
   }
 
-  Counts size{};
-  size.dim = shape.dim;
-  size.q_rank = shape.q_rank;
-  size.heads = shape.heads;
-  size.index_head_dim = shape.index_head_dim;
-  size.q_count = checked_product(shape.heads, shape.index_head_dim);
-  size.weight_count = checked_product(shape.heads, shape.dim);
-  size.rows = rows;
-  size.emitted = std::min(size.rows, kTopk);
-  size.packed_stride = shape.index_head_dim / kRatio;
-  size.scale_stride = shape.index_head_dim / kGroup;
-  size.q_packed_count = checked_product(shape.heads, size.packed_stride);
-  size.q_scale_count = checked_product(shape.heads, size.scale_stride);
-  size.history_packed = checked_product(size.rows, size.packed_stride);
-  size.history_scales = checked_product(size.rows, size.scale_stride);
-  (void)checked_product(size.q_count, sizeof(std::uint16_t));
-  (void)checked_product(size.rows, sizeof(std::uint16_t));
-  (void)checked_product(size.rows, sizeof(std::int32_t));
-  return size;
-}
-
-Counts counts(Dims shape, std::uint32_t position) {
-  return counts_rows(shape, position,
-                     (static_cast<std::size_t>(position) + 1) / kRatio);
+  const std::size_t q_count = checked_product(shape.heads, shape.index_head_dim);
+  (void)checked_product(shape.heads, shape.dim);
+  (void)checked_product(rows, shape.index_head_dim / kRatio);
+  (void)checked_product(q_count, sizeof(std::uint16_t));
+  (void)checked_product(rows, sizeof(std::uint16_t));
+  (void)checked_product(rows, sizeof(std::int32_t));
+  return make_counts(shape, rows);
 }
 
 bool finite_bf16(std::uint16_t bits) noexcept {
@@ -370,7 +373,8 @@ std::size_t run_full_core(std::span<const std::uint16_t> x,
                           FullIndexerHistoryView history,
                           FullIndexerParams params,
                           FullIndexerWorkspace work,
-                          unsigned max_precision, const Counts& size) {
+                          unsigned max_precision, const Counts& size,
+                          std::span<std::int32_t> selected) {
   if (size.rows == 0) {
     return 0;
   }
@@ -399,19 +403,13 @@ std::size_t run_full_core(std::span<const std::uint16_t> x,
                             size.heads, size.index_head_dim);
   }
 
-  const auto selected = work.selected.first(size.emitted);
-  select(scores, selected);
+  select(scores, selected.first(size.emitted));
   return size.emitted;
 }
 
-void commit_full(FullIndexerWorkspace work, std::span<std::int32_t> out,
-                 const Trace* observation, const Counts& size) {
-  if (size.rows == 0) {
-    return;
-  }
-  const auto selected = work.selected.first(size.emitted);
-  std::copy(selected.begin(), selected.end(), out.begin());
-  if (observation != nullptr) {
+void copy_trace(FullIndexerWorkspace work, const Trace* observation,
+                const Counts& size) {
+  if (size.rows != 0 && observation != nullptr) {
     const auto projected = work.q_projected_bf16.first(size.q_count);
     const auto rotated = work.q_rotated_bf16.first(size.q_count);
     const auto packed = work.q_packed.first(size.q_packed_count);
@@ -438,22 +436,14 @@ void commit_full(FullIndexerWorkspace work, std::span<std::int32_t> out,
   }
 }
 
-std::size_t run_full_indexer(std::span<const std::uint16_t> x,
-                             std::span<const std::uint16_t> qr,
-                             std::uint32_t position,
-                             FullIndexerHistoryView history,
-                             FullIndexerParams params,
-                             FullIndexerWorkspace work,
-                             std::span<std::int32_t> out, const Trace* trace,
-                             Dims shape, unsigned max_precision) {
-  const Trace trace_snapshot = trace != nullptr ? *trace : Trace{};
-  const Trace* observation = trace != nullptr ? &trace_snapshot : nullptr;
-  const Counts size = counts(shape, position);
-  const std::size_t emitted =
-      run_full_core(x, qr, position, history, params, work,
-                    max_precision, size);
-  commit_full(work, out, observation, size);
-  return emitted;
+void commit_full(FullIndexerWorkspace work, std::span<std::int32_t> out,
+                 const Trace* observation, const Counts& size) {
+  if (size.rows == 0) {
+    return;
+  }
+  const auto selected = work.selected.first(size.emitted);
+  std::copy(selected.begin(), selected.end(), out.begin());
+  copy_trace(work, observation, size);
 }
 
 void preflight_metadata_impl_rows(
@@ -470,17 +460,6 @@ void preflight_metadata_impl_rows(
   metadata(x, qr, history, params, work, out, trace, size);
 }
 
-void preflight_metadata_impl(
-    std::span<const std::uint16_t> x, std::span<const std::uint16_t> qr,
-    std::uint32_t position, FullIndexerHistoryView history,
-    FullIndexerParams params, FullIndexerWorkspace work,
-    std::span<std::int32_t> out, const Trace* trace, Dims shape,
-    unsigned max_precision) {
-  preflight_metadata_impl_rows(
-      x, qr, position, history, params, work, out, trace, shape,
-      (static_cast<std::size_t>(position) + 1) / kRatio, max_precision);
-}
-
 void validate_contents_impl_rows(std::span<const std::uint16_t> x,
                                  std::span<const std::uint16_t> qr,
                                  std::uint32_t position,
@@ -491,15 +470,68 @@ void validate_contents_impl_rows(std::span<const std::uint16_t> x,
   contents(x, qr, history, params, size, qr_is_external);
 }
 
-void validate_contents_impl(std::span<const std::uint16_t> x,
-                            std::span<const std::uint16_t> qr,
-                            std::uint32_t position,
-                            FullIndexerHistoryView history,
-                            FullIndexerParams params, Dims shape,
-                            bool qr_is_external) {
-  validate_contents_impl_rows(
-      x, qr, position, history, params, shape,
-      (static_cast<std::size_t>(position) + 1) / kRatio, qr_is_external);
+[[maybe_unused]] bool holds_rows(const SplitRows& rows, std::size_t total, std::size_t stride) {
+  return rows.prefix_rows <= total && total <= rows.prefix_rows + 1 &&
+         rows.has_tail() == (total != rows.prefix_rows) &&
+         rows.prefix.size() == rows.prefix_rows * stride &&
+         (!rows.has_tail() || rows.tail.size() == stride);
+}
+
+// Shapes, history rows and capacities are preconditions; the projections, the
+// row decoder and the scorer check the encodings they consume. With no visible
+// row nothing consumes x, qr or the parameters, so they are checked directly to
+// keep the reference rejection domain. Selection writes straight into out.
+std::size_t evaluate_view(std::span<const std::uint16_t> x,
+                          std::span<const std::uint16_t> qr,
+                          std::uint32_t position, FullIndexerHistoryView history,
+                          FullIndexerParams params, FullIndexerWorkspace work,
+                          std::span<std::int32_t> out, const Trace* trace,
+                          Dims shape, unsigned max_precision,
+                          bool qr_is_external) {
+  const Counts size = make_counts(
+      shape, (static_cast<std::size_t>(position) + 1) / kRatio);
+  assert(position < kFullIndexerContext);
+  assert(max_precision != 0 && max_precision <= kMaximumPrecision);
+  assert(shape.dim % kGroup == 0 && shape.q_rank % kGroup == 0 &&
+         shape.heads != 0 && shape.index_head_dim >= df::core::kRopeDim &&
+         shape.index_head_dim % kGroup == 0 &&
+         shape.index_head_dim <= kPrivateRowCapacity);
+  assert(x.size() == size.dim && qr.size() == size.q_rank &&
+         params.weights_proj_bf16.size() == size.weight_count &&
+         params.wq_b.n == size.q_count && params.wq_b.k == size.q_rank);
+  assert(holds_rows(history.packed, size.rows, size.packed_stride) &&
+         holds_rows(history.scales, size.rows, size.scale_stride) &&
+         history.packed.prefix_rows == history.scales.prefix_rows);
+  assert(size.rows == 0 ||
+         (work.q_projection.input_codes.size() >= size.q_rank &&
+          work.q_projection.input_scales.size() >= size.q_rank / kGroup &&
+          work.weights_projection.accumulator_bits.size() >= size.heads &&
+          work.q_rope.rotated_bits.size() >= df::core::kRopeDim &&
+          work.q_projected_bf16.size() >= size.q_count &&
+          work.q_rotated_bf16.size() >= size.q_count &&
+          work.q_reconstructed_bf16.size() >= size.q_count &&
+          work.q_packed.size() >= size.q_packed_count &&
+          work.q_scales.size() >= size.q_scale_count &&
+          work.weights_projected_bf16.size() >= size.heads &&
+          work.weights_scaled_bf16.size() >= size.heads &&
+          work.k_row_bf16.size() >= size.index_head_dim &&
+          work.score_bf16.size() >= size.rows && out.size() >= size.emitted));
+  assert(trace == nullptr || size.rows == 0 ||
+         (trace->q_projected_bf16.size() >= size.q_count &&
+          trace->q_rotated_bf16.size() >= size.q_count &&
+          trace->q_packed.size() >= size.q_packed_count &&
+          trace->q_scales.size() >= size.q_scale_count &&
+          trace->weights_projected_bf16.size() >= size.heads &&
+          trace->weights_scaled_bf16.size() >= size.heads &&
+          trace->score_bf16.size() >= size.rows));
+  if (size.rows == 0) {
+    contents(x, qr, history, params, size, qr_is_external);
+    return 0;
+  }
+  const std::size_t emitted = run_full_core(x, qr, position, history, params,
+                                            work, max_precision, size, out);
+  copy_trace(work, trace, size);
+  return emitted;
 }
 
 std::size_t evaluate(std::span<const std::uint16_t> x,
@@ -510,11 +542,8 @@ std::size_t evaluate(std::span<const std::uint16_t> x,
   const std::size_t rows = (static_cast<std::size_t>(position) + 1) / kRatio;
   const FullIndexerHistoryView view{
       {history.packed, {}, rows}, {history.scales, {}, rows}, true, false};
-  preflight_metadata_impl(x, qr, position, view, params, work, out, trace,
-                          shape, max_precision);
-  validate_contents_impl(x, qr, position, view, params, shape, true);
-  return run_full_indexer(x, qr, position, view, params, work, out, trace,
-                          shape, max_precision);
+  return evaluate_view(x, qr, position, view, params, work, out, trace, shape,
+                       max_precision, true);
 }
 
 }  // namespace
@@ -542,54 +571,14 @@ std::size_t trace_full_indexer(
                   shape, max_precision);
 }
 
-void preflight_full_indexer_view_metadata(
+std::size_t evaluate_full_indexer_view(
     std::span<const std::uint16_t> x_bf16,
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision) {
-  preflight_metadata_impl(x_bf16, qr_bf16, position, history, params, work,
-                          out, trace, shape, max_precision);
-}
-
-void validate_full_indexer_view_contents(
-    std::span<const std::uint16_t> x_bf16,
-    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
-    FullIndexerHistoryView history, FullIndexerParams params,
-    FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, bool qr_is_external) {
-  (void)work;
-  (void)out;
-  (void)trace;
-  (void)max_precision;
-  validate_contents_impl(x_bf16, qr_bf16, position, history, params, shape,
-                         qr_is_external);
-}
-
-void preflight_full_indexer_view(
-    std::span<const std::uint16_t> x_bf16,
-    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
-    FullIndexerHistoryView history, FullIndexerParams params,
-    FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, bool qr_is_external) {
-  preflight_metadata_impl(x_bf16, qr_bf16, position, history, params, work,
-                          out, trace, shape, max_precision);
-  validate_contents_impl(x_bf16, qr_bf16, position, history, params, shape,
-                         qr_is_external);
-}
-
-std::size_t run_full_indexer_view(
-    std::span<const std::uint16_t> x_bf16,
-    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
-    FullIndexerHistoryView history, FullIndexerParams params,
-    FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision) {
-  return run_full_indexer(x_bf16, qr_bf16, position, history, params, work,
-                          out, trace, shape, max_precision);
+    FullIndexerShape shape, unsigned max_precision, bool qr_is_external) {
+  return evaluate_view(x_bf16, qr_bf16, position, history, params, work, out,
+                       nullptr, shape, max_precision, qr_is_external);
 }
 
 void preflight_full_indexer_rows_metadata(
@@ -621,7 +610,7 @@ std::size_t run_full_indexer_core_rows(
     std::size_t visible_rows, unsigned max_precision) {
   const Counts size = counts_rows(shape, position, visible_rows);
   return run_full_core(x_bf16, qr_bf16, position, history, params, work,
-                       max_precision, size);
+                       max_precision, size, work.selected);
 }
 
 void commit_full_indexer_rows(

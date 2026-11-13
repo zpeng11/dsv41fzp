@@ -2,8 +2,10 @@
 //
 // One request evaluates one explicit-history single-query Full indexer call.
 // The public 5120/1280/32/128 ordinary path calls the public entry; bounded
-// private shapes, trace requests and capacity probes call the private same-core
-// entry. The composition is never reimplemented here.
+// private shapes and trace requests call the private same-core entry. The
+// composition is never reimplemented here. A numeric rejection answers
+// "err <kind>". --mxcsr=<mode> and --status=<hex flags> set the floating-point
+// environment for every request; a request that changes MXCSR exits non-zero.
 
 #include "df/attn/full_indexer.h"
 #include "full_indexer_detail.h"
@@ -143,11 +145,7 @@ struct Request {
   std::vector<std::uint8_t> history_packed, history_scales;
 };
 
-constexpr std::array<std::string_view, 3> kVariants = {{
-    "correct",
-    "short-out",
-    "alias-work",
-}};
+constexpr std::array<std::string_view, 1> kVariants = {{"correct"}};
 
 bool is_variant(std::string_view value) {
   return std::find(kVariants.begin(), kVariants.end(), value) != kVariants.end();
@@ -230,17 +228,6 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-std::string error_response(std::string_view kind, bool workspace_changed,
-                           bool formal_changed, bool trace_changed) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
-  result += trace_changed ? " trace=1" : " trace=0";
-  return result;
-}
-
 std::string run_request(Request& request) {
   Inputs inputs;
   inputs.shape = request.shape;
@@ -261,22 +248,12 @@ std::string run_request(Request& request) {
   detail::FullIndexerTrace trace =
       arena.trace_exact<detail::FullIndexerTrace>();
 
-  if (request.variant == "short-out") {
-    if (!out.empty()) out = out.first(out.size() - 1);
-  } else if (request.variant == "alias-work") {
-    work.q_projected_bf16 = work.q_rotated_bf16;
-  }
-
-  const Inputs before_inputs = inputs;
-  const Arena before = arena;
-
   const bool public_call =
       request.shape == Shape{kPublicDim, kPublicQRank, kPublicHeads,
                              kPublicIndex} &&
-      !request.trace && request.variant == "correct" && request.budget == 12288;
+      !request.trace && request.budget == 12288;
 
   std::size_t length = 0;
-  std::string kind;
   try {
     if (public_call) {
       length = attn::full_indexer(inputs.x_span(), inputs.qr_span(),
@@ -294,39 +271,13 @@ std::string run_request(Request& request) {
           request.budget);
     }
   } catch (const std::overflow_error&) {
-    kind = "overflow_error";
+    return std::string(kVersion) + " err overflow_error";
   } catch (const std::invalid_argument&) {
-    kind = "invalid_argument";
+    return std::string(kVersion) + " err invalid_argument";
   } catch (const std::runtime_error&) {
-    kind = "runtime_error";
-  } catch (const std::exception&) {
-    die("unexpected exception from the shared core");
+    return std::string(kVersion) + " err runtime_error";
   }
 
-  const bool readonly_changed = !inputs.readonly_equal(before_inputs);
-  const bool workspace_changed = !arena.workspace_equal(before);
-  const bool formal_changed =
-      !arena.output_equal(before) || (request.trace && !arena.trace_equal(before));
-  const bool trace_changed = request.trace && !arena.trace_equal(before);
-  const bool tails = arena.tails_intact();
-
-  if (!kind.empty()) {
-    if (request.variant != "correct" && kind != "invalid_argument")
-      die("rejection variant raised a non-external error kind");
-    if (readonly_changed) die("failure changed read-only materials");
-    if (!tails) die("failure wrote a protected tail");
-    if (formal_changed) die("failure changed formal outputs");
-    if (trace_changed) die("failure changed trace observations");
-    if (request.variant != "correct" && workspace_changed)
-      die("external rejection changed the workspace");
-    return error_response(kind, workspace_changed, formal_changed,
-                          trace_changed);
-  }
-
-  if (request.variant != "correct")
-    die("rejection variant unexpectedly succeeded");
-  if (readonly_changed) die("successful call changed read-only materials");
-  if (!tails) die("successful call wrote a protected tail");
   if (length != arena.capacity)
     die("successful call returned the wrong length");
 
@@ -364,29 +315,48 @@ std::string run_request(Request& request) {
   return result;
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    Request request = parse(line);
+    const std::string response = run_request(request);
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

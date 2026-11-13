@@ -2,9 +2,8 @@
 
 #include "df/attn/compressed_kv.h"
 
-#include "attn_preflight.h"
-
 // P0050 same-core private shape, observation and certification boundary.
+// max_precision accepts 1 through 12288; the public entry passes 12288.
 namespace df::attn::detail {
 
 struct CompressedKvShape {
@@ -26,32 +25,5 @@ CompressedKvLocation trace_compressed_kv(
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     CompressedKvTrace trace, CompressedKvShape shape = {},
     unsigned max_precision = 12288);
-
-// Split preflight and execution for the cross-step runtime. Metadata covers
-// shape, position and capacities; contents validate only material that already
-// exists. On even positions the runtime passes latent_ready=false.
-void preflight_compressed_kv_metadata(
-    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
-    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
-    const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, bool latent_ready);
-
-void validate_compressed_kv_contents(
-    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
-    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
-    const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, bool latent_ready);
-
-CompressedKvLocation preflight_compressed_kv(
-    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
-    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
-    const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, bool latent_ready);
-
-CompressedKvLocation run_compressed_kv(
-    std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
-    CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
-    const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision);
 
 }  // namespace df::attn::detail
