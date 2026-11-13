@@ -34,10 +34,6 @@ struct Counts {
   }
 };
 
-struct Range {
-  std::uintptr_t begin, end;
-};
-
 std::size_t product(std::size_t left, std::size_t right) {
   if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
     throw std::invalid_argument("sparse attention count overflows size_t");
@@ -90,40 +86,16 @@ Counts counts(detail::Shape shape, std::size_t rows, std::size_t slots,
           blocks, product(shape.heads, slots), product(shape.heads, blocks), shape.heads};
 }
 
-template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  detail::check_sparse_attention_range(begin, values.size(), sizeof(T));
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("sparse attention nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
-
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end &&
-      left.begin < right.end && right.begin < left.end) {
-    throw std::invalid_argument("sparse attention storage ranges overlap");
-  }
-}
-
-std::array<Range, 11> validate_work(Work work, const Counts& size, bool full) {
+void check_work(Work work, const Counts& size) {
   const auto lengths = size.fields();
-  std::array<Range, 11> result{};
   for (std::size_t i = 0; i < kFields.size(); ++i) {
-    const auto values = work.*kFields[i];
-    const Range complete = range(values);
-    if (values.size() < lengths[i]) {
+    if ((work.*kFields[i]).size() < lengths[i]) {
       throw std::invalid_argument("sparse attention workspace or trace capacity is too small");
     }
-    result[i] = full ? complete : range(values.first(lengths[i]));
   }
-  const Range weights = range(work.weight_bf16);
   if (work.weight_bf16.size() < size.slot_values) {
     throw std::invalid_argument("sparse attention weight capacity is too small");
   }
-  result.back() = full ? weights : range(work.weight_bf16.first(size.slot_values));
-  return result;
 }
 
 bool validate(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
@@ -131,48 +103,13 @@ bool validate(std::span<const std::uint16_t> q, std::span<const std::uint16_t> k
               std::span<const std::uint32_t> sink, Work work,
               std::span<std::uint16_t> out, const Trace* trace,
               detail::Shape shape, const Counts& size) {
-  const std::array<Range, 4> reads{range(q), range(kv), range(indices), range(sink)};
-  const Range output = range(out);
   if (q.size() != size.output || kv.size() != size.kv || sink.size() != shape.heads ||
       out.size() < size.output) {
     throw std::invalid_argument("sparse attention lengths do not match the declared layout");
   }
-  const Range output_prefix = range(out.first(size.output));
-  const auto writes = validate_work(work, size, false);
-  std::array<Range, 11> observations{}, observation_prefixes{};
+  check_work(work, size);
   if (trace != nullptr) {
-    observations = validate_work(*trace, size, true);
-    observation_prefixes = validate_work(*trace, size, false);
-  }
-  for (const auto read : reads) {
-    disjoint(read, output_prefix);
-    for (const auto write : writes) {
-      disjoint(read, write);
-    }
-    if (trace != nullptr) {
-      for (const auto prefix : observation_prefixes) {
-        disjoint(read, prefix);
-      }
-    }
-  }
-  for (std::size_t i = 0; i < writes.size(); ++i) {
-    disjoint(writes[i], output);
-    for (std::size_t j = i + 1; j < writes.size(); ++j) {
-      disjoint(writes[i], writes[j]);
-    }
-    if (trace != nullptr) {
-      for (const auto observation : observations) {
-        disjoint(writes[i], observation);
-      }
-    }
-  }
-  if (trace != nullptr) {
-    for (std::size_t i = 0; i < observations.size(); ++i) {
-      disjoint(output, observations[i]);
-      for (std::size_t j = i + 1; j < observations.size(); ++j) {
-        disjoint(observations[i], observations[j]);
-      }
-    }
+    check_work(*trace, size);
   }
 
   bool selected = false;
@@ -310,17 +247,6 @@ void commit(Work work, std::span<std::uint16_t> out, const Trace* trace, const C
 }  // namespace
 
 namespace detail {
-
-void check_sparse_attention_range(std::uintptr_t begin, std::size_t count,
-                                  std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument("sparse attention element size must be positive");
-  }
-  const std::size_t bytes = product(count, element_bytes);
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument("sparse attention address range overflows uintptr_t");
-  }
-}
 
 void evaluate_sparse_attention(std::span<const std::uint16_t> q,
                                std::span<const std::uint16_t> kv, std::size_t kv_rows,

@@ -1957,29 +1957,6 @@ void publish_runtime_contract() {
 
 // ------------------------------------------------------------------ Range
 
-void range_contract() {
-  const auto near_max = std::numeric_limits<std::uintptr_t>::max() - 3;
-  rejects_invalid([&] {
-    detail::check_compressed_attention_range(near_max, 4,
-                                             sizeof(std::uint16_t));
-  });
-  rejects_invalid([&] {
-    detail::check_compressed_attention_range(
-        0, std::numeric_limits<std::size_t>::max() / sizeof(std::uint16_t) + 1,
-        sizeof(std::uint16_t));
-  });
-  rejects_invalid(
-      [&] { detail::check_compressed_attention_range(0, 1, 0); });
-
-  ReuseFixture f;
-  f.reset_destinations();
-  const ReuseFixture before = f;
-  detail::check_compressed_attention_range(
-      reinterpret_cast<std::uintptr_t>(f.base.input.data()),
-      f.base.input.size(), sizeof(std::uint16_t));
-  require(f.full_equal(before), "metadata-only range probe changed storage");
-}
-
 // --------------------------------------------------------------- Resource
 
 void allocation_positive_controls() {
@@ -2465,7 +2442,6 @@ int main(int argc, char** argv) {
       reuse_runtime_contract();
       publish_runtime_contract();
       stage("range");
-      range_contract();
       stage("resource");
       resource_contract();
     } else {

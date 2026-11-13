@@ -8,13 +8,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <stdexcept>
 
 // P0059 single-token ratio-1 Reindex main attention over an explicit source
-// pool. Every descriptor, external payload, capacity and storage relation is
-// preflighted before the first caller write; the pooled selection is staged in
+// pool. Every descriptor, external payload and capacity is preflighted before
+// the first caller write; the pooled selection is staged in
 // the workspace and hidden, current KV, selection and observation spans commit
 // only after every numerical stage succeeds.
 namespace df::attn {
@@ -22,7 +21,6 @@ namespace {
 
 using detail::AttentionCoreCounts;
 using detail::AttentionCoreWorkspace;
-using detail::RangeCollector;
 using detail::ReindexAttentionShape;
 using detail::ReindexAttentionTrace;
 using detail::ReindexIndexerShape;
@@ -103,7 +101,6 @@ ReindexIndexerShape index_shape(ReindexAttentionShape shape) {
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)detail::checked_byte_range(values, message);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -143,12 +140,10 @@ void metadata(std::span<const std::uint16_t> input,
       core, params.projection, params.output_projection, params.sink);
 }
 
-void register_trace(const ReindexAttentionTrace* trace, const Counts& size,
-                    RangeCollector& ranges) {
+void check_trace_capacity(const ReindexAttentionTrace* trace,
+                          const Counts& size) {
   constexpr const char* kCapacity =
       "reindex attention trace capacity is too small";
-  constexpr const char* kOverlap =
-      "reindex attention storage ranges overlap";
   const std::size_t candidate_values = detail::checked_product(
       size.core.candidate_rows, size.core.head_dim,
       "reindex attention count overflows size_t");
@@ -158,46 +153,33 @@ void register_trace(const ReindexAttentionTrace* trace, const Counts& size,
   require_capacity(trace->indices, size.core.slots, kCapacity);
   require_capacity(trace->attention_bf16, size.core.q_count, kCapacity);
   require_capacity(trace->inverse_bf16, size.core.q_count, kCapacity);
-  ranges.add_observation(trace->qr_bf16, size.core.q_rank, kOverlap);
-  ranges.add_observation(trace->rotated_q_bf16, size.core.q_count, kOverlap);
-  ranges.add_observation(trace->candidates_bf16, candidate_values, kOverlap);
-  ranges.add_observation(trace->indices, size.core.slots, kOverlap);
-  ranges.add_observation(trace->attention_bf16, size.core.q_count, kOverlap);
-  ranges.add_observation(trace->inverse_bf16, size.core.q_count, kOverlap);
 }
 
-void register_storage(std::span<const std::uint16_t> input,
-                      std::uint32_t position,
-                      const ReindexAttentionHistory& history,
-                      CandidatePool pool,
-                      const ReindexAttentionParams& params,
-                      const ReindexAttentionWorkspace& work,
-                      ReindexAttentionBuffers out,
-                      const ReindexAttentionTrace* trace, const Counts& size,
-                      ReindexAttentionShape shape, RangeCollector& ranges,
-                      unsigned max_precision, bool outputs_are_workspace) {
+void check_capacity(std::span<const std::uint16_t> input,
+                    std::uint32_t position,
+                    const ReindexAttentionHistory& history,
+                    CandidatePool pool,
+                    const ReindexAttentionParams& params,
+                    const ReindexAttentionWorkspace& work,
+                    ReindexAttentionBuffers out,
+                    const ReindexAttentionTrace* trace, const Counts& size,
+                    ReindexAttentionShape shape, unsigned max_precision) {
   constexpr const char* kWorkspace =
       "reindex attention workspace capacity is too small";
-  ranges.add_read(history.swa_bf16, kWorkspace);
-  ranges.add_read(history.main_packed, kWorkspace);
-  ranges.add_read(history.main_scales, kWorkspace);
-  detail::register_attention_core_storage(
-      size.core, input, params.projection, params.output_projection,
-      params.sink, core_workspace(work), out.hidden_bf16, out.current_kv_bf16,
-      ranges, outputs_are_workspace, kWorkspace);
+  detail::check_attention_core_capacity(size.core, core_workspace(work),
+                                        out.hidden_bf16, out.current_kv_bf16,
+                                        kWorkspace);
 
   require_capacity(work.qr_bf16, size.core.q_rank, kWorkspace);
-  ranges.add_write(work.qr_bf16, size.core.q_rank, kWorkspace);
-  ranges.add_output(out.selected, size.core.selected, outputs_are_workspace,
-                    kWorkspace);
+  require_capacity(out.selected, size.core.selected, kWorkspace);
 
   detail::preflight_reindex_indexer_rows_metadata(
       input, work.qr_bf16.first(size.core.q_rank), position, history.index,
       pool, params.indexer, work.indexer, work.selected, nullptr,
-      index_shape(shape), max_precision, ranges, true, true);
+      index_shape(shape), max_precision);
 
   if (trace != nullptr) {
-    register_trace(trace, size, ranges);
+    check_trace_capacity(trace, size);
   }
 }
 
@@ -299,21 +281,6 @@ ReindexAttentionResult run(std::span<const std::uint16_t> input,
 
 namespace detail {
 
-void check_reindex_attention_range(std::uintptr_t begin, std::size_t count,
-                                   std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument(
-        "reindex attention element size must be positive");
-  }
-  const std::size_t bytes = checked_product(
-      count, element_bytes,
-      "reindex attention address range overflows size_t");
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument(
-        "reindex attention address range overflows uintptr_t");
-  }
-}
-
 ReindexAttentionResult evaluate_reindex_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     ReindexAttentionHistory history, CandidatePool pool,
@@ -326,9 +293,8 @@ ReindexAttentionResult evaluate_reindex_attention(
       trace != nullptr ? &snapshot : nullptr;
   const Counts size = counts(shape, position, max_precision);
   metadata(input_bf16, history, params, size);
-  RangeCollector ranges;
-  register_storage(input_bf16, position, history, pool, params, work, out,
-                   observation, size, shape, ranges, max_precision, false);
+  check_capacity(input_bf16, position, history, pool, params, work, out,
+                 observation, size, shape, max_precision);
   contents(input_bf16, position, history, pool, params, shape, size);
   return run(input_bf16, position, history, pool, params, work, out,
              observation, shape, size, max_precision);
@@ -350,13 +316,11 @@ void preflight_reindex_attention_metadata(
     ReindexAttentionHistory history, CandidatePool pool,
     ReindexAttentionParams params, ReindexAttentionWorkspace work,
     ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
-    ReindexAttentionShape shape, unsigned max_precision,
-    RangeCollector& ranges, bool outputs_are_workspace) {
+    ReindexAttentionShape shape, unsigned max_precision) {
   const Counts size = counts(shape, position, max_precision);
   metadata(input_bf16, history, params, size);
-  register_storage(input_bf16, position, history, pool, params, work, out,
-                   trace, size, shape, ranges, max_precision,
-                   outputs_are_workspace);
+  check_capacity(input_bf16, position, history, pool, params, work, out,
+                 trace, size, shape, max_precision);
 }
 
 void validate_reindex_attention_contents(

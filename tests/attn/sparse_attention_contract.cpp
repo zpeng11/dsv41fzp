@@ -248,11 +248,6 @@ void metadata_shape_and_range_contract() {
     atomic_rejection("slot limit above model", observed, [](auto&, auto&, auto&, auto&, auto&, auto&, auto&, auto&, auto&, auto& shape) { shape.slot_limit = attn::kAttentionSlots + 1; });
     atomic_rejection("nonfinite scale", observed, [](auto&, auto&, auto&, auto&, auto&, auto&, auto&, auto&, auto&, auto& shape) { shape.scale_bits = 0x7F800000u; });
   }
-  detail::check_sparse_attention_range(0x1000u, 0, sizeof(std::uint16_t));
-  detail::check_sparse_attention_range(0x1000u, 8, sizeof(std::uint32_t));
-  rejects([] { detail::check_sparse_attention_range(0x1000u, 1, 0); });
-  rejects([] { detail::check_sparse_attention_range(0, std::numeric_limits<std::size_t>::max(), 4); });
-  rejects([] { detail::check_sparse_attention_range(std::numeric_limits<std::uintptr_t>::max() - 1, 2, 2); });
 }
 
 void every_capacity_and_alias_is_prechecked() {

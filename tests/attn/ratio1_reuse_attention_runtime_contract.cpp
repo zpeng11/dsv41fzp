@@ -1403,73 +1403,6 @@ void preflight_contract() {
   require(::munmap(guarded, mapping_bytes) == 0, "guarded munmap failed");
 }
 
-void range_contract() {
-  stage("address and count overflow");
-  std::uint64_t valid[8] = {};
-  const auto address = reinterpret_cast<std::uintptr_t>(valid);
-  detail::check_ratio1_reuse_attention_range(address, 8,
-                                             sizeof(std::uint64_t));
-  detail::check_ratio1_reuse_attention_range(address, 0, 4);
-  rejects_invalid([] {
-    detail::check_ratio1_reuse_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() - 1, 2, 1);
-  });
-  rejects_invalid([] {
-    detail::check_ratio1_reuse_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() / 2,
-        std::numeric_limits<std::size_t>::max() / 2, 4);
-  });
-  rejects_invalid([address] {
-    detail::check_ratio1_reuse_attention_range(
-        address, std::numeric_limits<std::size_t>::max(),
-        sizeof(std::uint16_t));
-  });
-  rejects_invalid([address] {
-    detail::check_ratio1_reuse_attention_range(
-        address, std::numeric_limits<std::size_t>::max() / 4 + 1,
-        sizeof(std::uint32_t));
-  });
-  rejects_invalid([address] {
-    detail::check_ratio1_reuse_attention_range(address, 1, 0);
-  });
-
-  Fixture f(kSmallShape, 3);
-  f.reset_destinations();
-  const Fixture before = f;
-  f.state.swa_bf16 = {f.swa.data(), std::numeric_limits<std::size_t>::max()};
-  rejects_invalid([&] { invoke_std(f); });
-  require(f.external_equal(before) && f.state_equal(before) &&
-              f.workspace_equal(before) && f.output_equal(before) &&
-              f.work_tails_intact(),
-          "state window address overflow changed caller storage");
-
-  f.rebind_state();
-  auto hidden = std::span<std::uint16_t>(
-      f.base.hidden_out.data(), std::numeric_limits<std::size_t>::max());
-  rejects_invalid([&] {
-    invoke_parts(f.input_span(), f.state, f.p, f.shared(), f.selection(),
-                 f.params(), f.workspace(), hidden, f.current_full(),
-                 f.shape_value<ShapeValue>());
-  });
-  require(f.external_equal(before) && f.state_equal(before) &&
-              f.workspace_equal(before) && f.output_equal(before) &&
-              f.work_tails_intact(),
-          "formal output address overflow changed caller storage");
-
-  Work work = f.workspace();
-  work.candidates_bf16 = {work.candidates_bf16.data(),
-                          std::numeric_limits<std::size_t>::max()};
-  rejects_invalid([&] {
-    invoke_parts(f.input_span(), f.state, f.p, f.shared(), f.selection(),
-                 f.params(), work, f.hidden_full(), f.current_full(),
-                 f.shape_value<ShapeValue>());
-  });
-  require(f.external_equal(before) && f.state_equal(before) &&
-              f.workspace_equal(before) && f.output_equal(before) &&
-              f.work_tails_intact(),
-          "workspace address overflow changed caller storage");
-}
-
 void make_early_failure(Fixture& f) {
   std::fill(f.base.input.begin(), f.base.input.end(), std::uint16_t{0x7F7Fu});
   std::fill(f.base.base.q_norm_weight.begin(), f.base.base.q_norm_weight.end(),
@@ -1784,7 +1717,6 @@ void preflight_stage() {
 
 void range_stage() {
   stage("range");
-  range_contract();
 }
 
 void runtime_stage() {

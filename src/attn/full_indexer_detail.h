@@ -46,8 +46,7 @@ void preflight_full_indexer_view_metadata(
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
     const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool out_is_workspace,
-    bool qr_is_external);
+    unsigned max_precision);
 
 void validate_full_indexer_view_contents(
     std::span<const std::uint16_t> x_bf16,
@@ -63,8 +62,7 @@ void preflight_full_indexer_view(
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
     const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool out_is_workspace,
-    bool qr_is_external);
+    unsigned max_precision, bool qr_is_external);
 
 std::size_t run_full_indexer_view(
     std::span<const std::uint16_t> x_bf16,
@@ -84,8 +82,7 @@ void preflight_full_indexer_rows_metadata(
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
     const FullIndexerTrace* trace, FullIndexerShape shape,
-    std::size_t visible_rows, unsigned max_precision, RangeCollector& ranges,
-    bool out_is_workspace, bool qr_is_external);
+    std::size_t visible_rows, unsigned max_precision);
 
 void validate_full_indexer_rows_contents(
     std::span<const std::uint16_t> x_bf16,

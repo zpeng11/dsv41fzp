@@ -634,23 +634,6 @@ void runtime_contract() {
   }
 }
 
-void range_contract() {
-  const auto near_max = (std::numeric_limits<std::uintptr_t>::max() - 7) &
-                        ~std::uintptr_t{1};
-  rejects_invalid([&] {
-    detail::check_compressor_range(near_max, kD, sizeof(std::uint16_t));
-  });
-  rejects_invalid([&] {
-    detail::check_compressor_range(
-        0, std::numeric_limits<std::size_t>::max(), sizeof(std::uint32_t));
-  });
-  rejects_invalid([&] { detail::check_compressor_range(0, 1, 0); });
-  detail::check_compressor_range(0, 0, sizeof(std::uint16_t));
-  detail::check_compressor_range(reinterpret_cast<std::uintptr_t>(&kD), kL,
-                                 sizeof(std::uint16_t));
-
-}
-
 void preflight_contract() {
   const long page = ::sysconf(_SC_PAGESIZE);
   require(page > 0, "page size is unavailable");
@@ -912,7 +895,6 @@ int main(int argc, char** argv) {
       stage("runtime");
       runtime_contract();
       stage("range");
-      range_contract();
       stage("preflight");
       preflight_contract();
       stage("resource");

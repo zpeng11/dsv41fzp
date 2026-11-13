@@ -1,6 +1,5 @@
 #include "df/block/ratio1_block.h"
 
-#include "../attn/attn_preflight.h"
 #include "../attn/ratio1_attention_runtime_detail.h"
 #include "../attn/ratio1_attention_sublayer_detail.h"
 #include "../core/ffn_detail.h"
@@ -14,7 +13,7 @@
 #include <stdexcept>
 
 // P0065 single-token ratio-1 Full complete block. Both half-layer shapes and
-// capacities and the Attention caller ranges are checked before any payload is
+// capacities and the Attention runtime state are checked before any payload is
 // inspected, then all external payloads are checked before evaluation.
 // Attention runs uncommitted into the block's only new temporary; FFN writes the
 // formal final residual last, and only then are the state advance and
@@ -22,11 +21,8 @@
 namespace df::block {
 namespace {
 
-using Range = df::attn::detail::ByteRange;
-using Collector = df::attn::detail::RangeCollector;
 using Shape = df::attn::detail::Ratio1AttentionShape;
 
-constexpr const char* kOverlap = "ratio1 block storage ranges overlap";
 constexpr const char* kCapacity = "ratio1 block capacity is too small";
 constexpr const char* kShape = "ratio1 block shape does not match the model";
 constexpr const char* kExperts =
@@ -35,13 +31,7 @@ constexpr const char* kIntermediate =
     "ratio1 block expert intermediate dimension must equal I";
 
 template <class T>
-Range range(std::span<T> values) {
-  return df::attn::detail::checked_byte_range(values, kOverlap);
-}
-
-template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument(kCapacity);
   }
@@ -49,17 +39,6 @@ void require_capacity(std::span<T> values, std::size_t required) {
 
 struct Counts {
   std::size_t d, length, head_dim;
-};
-
-// Effective ranges of the block call. Attention runtime workspace prefixes and
-// the formal KV/selection outputs are enumerated by the runtime preflight; this
-// list holds the remaining sublayer writes plus the two block-specific outputs.
-struct Storage {
-  std::array<Range, 6> attention_reads;
-  std::array<Range, 8> attention_writes;
-  Range out_residual;
-  std::array<Range, 2> observations;
-  std::size_t observation_count = 0;
 };
 
 Counts validate_metadata(std::span<const std::uint16_t> residual,
@@ -109,98 +88,20 @@ Counts validate_metadata(std::span<const std::uint16_t> residual,
   return {attention.d, attention.length, shape.head_dim};
 }
 
-Storage make_storage(std::span<const std::uint16_t> residual,
-                     std::span<const std::uint32_t> incoming_pre,
-                     const Ratio1BlockParams& params,
-                     const Ratio1BlockWorkspace& work,
-                     const Ratio1BlockBuffers& out,
-                     const detail::Ratio1BlockTrace* trace,
-                     const Counts& counts) {
-  Storage storage{};
-  storage.attention_reads = {range(residual),
-                             range(incoming_pre),
-                             range(params.attention.hc.fn_bits),
-                             range(params.attention.hc.scale_bits),
-                             range(params.attention.hc.base_bits),
-                             range(params.attention.norm_weight)};
-  storage.attention_writes = {
-      range(work.attention.pre.collapsed_bits.first(counts.d)),
-      range(work.attention.norm.normalized_bits.first(counts.d)),
-      range(work.attention.norm.weighted_bits.first(counts.d)),
-      range(work.attention.post.expanded_bits.first(counts.length)),
-      range(work.attention.post.mixed_bits.first(counts.length)),
-      range(work.attention.post.merged_bits.first(counts.length)),
-      range(work.attention.collapsed_bf16.first(counts.d)),
-      range(work.attention_residual_bf16.first(counts.length))};
-  storage.out_residual = range(out.residual_bf16);
-  if (trace != nullptr) {
-    storage.observations[storage.observation_count++] =
-        range(trace->attention_residual_bf16);
-    storage.observations[storage.observation_count++] =
-        range(trace->attention_pre_bits);
-  }
-  return storage;
-}
-
-void check_external_read(Range value,
-                         const std::array<Range, 5>& state_full,
-                         Range generated) {
-  for (const Range state : state_full) {
-    if (df::attn::detail::overlaps(value, state)) {
-      throw std::invalid_argument(kOverlap);
-    }
-  }
-  if (df::attn::detail::overlaps(value, generated)) {
-    throw std::invalid_argument(kOverlap);
-  }
-}
-
-// The runtime enumerates its own external reads, workspace prefixes, state and
-// KV/selection outputs into the same collector. This adds the remaining sublayer
-// ranges and the block outputs; the collector also rejects shape, position,
-// capacity and runtime-internal separation.
-void validate_storage(std::span<const std::uint16_t> residual,
-                      std::span<const std::uint32_t> incoming_pre,
-                      std::uint32_t position,
-                      const df::attn::Ratio1AttentionRuntimeState& state,
-                      const Ratio1BlockParams& params,
-                      const Ratio1BlockWorkspace& work,
-                      const Ratio1BlockBuffers& out,
-                      const detail::Ratio1BlockTrace* trace,
-                      const Counts& counts, Shape shape,
-                      unsigned max_precision) {
-  const Storage storage =
-      make_storage(residual, incoming_pre, params, work, out, trace, counts);
-  const std::array<Range, 5> state_full = {
-      range(state.compressed.main_packed),
-      range(state.compressed.main_scales),
-      range(state.compressed.index_packed),
-      range(state.compressed.index_scales),
-      range(state.swa_bf16)};
-  const Range generated =
-      range(work.attention.normalized_bf16.first(counts.d));
-  for (const Range read : storage.attention_reads) {
-    check_external_read(read, state_full, generated);
-  }
-
-  Collector ranges;
+// The Attention runtime preflight checks the runtime position, state and
+// workspace capacities and the component shapes.
+void check_runtime(std::uint32_t position,
+                   const df::attn::Ratio1AttentionRuntimeState& state,
+                   const Ratio1BlockParams& params,
+                   const Ratio1BlockWorkspace& work,
+                   const Ratio1BlockBuffers& out, const Counts& counts,
+                   Shape shape, unsigned max_precision) {
   const df::attn::detail::Ratio1AttentionRuntimePublished published{
       out.current_kv_bf16, out.selected, out.candidate_blocks};
   df::attn::detail::preflight_ratio1_runtime_metadata(
       work.attention.normalized_bf16.first(counts.d), position, state,
       params.attention.attention, work.attention.attention, published,
-      nullptr, shape, max_precision, ranges, true);
-  for (const Range read : storage.attention_reads) {
-    ranges.add(Collector::kRead, read, kOverlap);
-  }
-  for (const Range write : storage.attention_writes) {
-    ranges.add(Collector::kWorkspaceWrite, write, kOverlap);
-  }
-  ranges.add(Collector::kStrictOutputFull, storage.out_residual, kOverlap);
-  for (std::size_t index = 0; index < storage.observation_count; ++index) {
-    ranges.add(Collector::kStrictObservationFull, storage.observations[index],
-               kOverlap);
-  }
+      nullptr, shape, max_precision);
 }
 
 Ratio1BlockResult evaluate(
@@ -222,9 +123,8 @@ Ratio1BlockResult evaluate(
   const Counts counts = validate_metadata(
       residual, incoming_pre, params_snapshot, work_snapshot, out_snapshot,
       observation, shape, intermediate, expert_count);
-  validate_storage(residual, incoming_pre, position, state, params_snapshot,
-                   work_snapshot, out_snapshot, observation, counts, shape,
-                   max_precision);
+  check_runtime(position, state, params_snapshot, work_snapshot, out_snapshot,
+                counts, shape, max_precision);
 
   df::attn::detail::validate_ratio1_attention_sublayer_contents(
       residual, incoming_pre, params_snapshot.attention);

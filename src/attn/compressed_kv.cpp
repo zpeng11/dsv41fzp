@@ -15,8 +15,6 @@
 namespace df::attn {
 namespace {
 
-using ReadBytes = std::span<const std::byte>;
-using WriteBytes = std::span<std::byte>;
 using Shape = detail::CompressedKvShape;
 using Trace = detail::CompressedKvTrace;
 
@@ -99,53 +97,6 @@ void metadata(std::span<const std::uint16_t> latent,
   }
 }
 
-void register_storage(std::span<const std::uint16_t> latent,
-                      const CompressedKvParams& params,
-                      const CompressedKvWorkspace& work, CompressedKvRows out,
-                      const Trace* trace, const Counts& size,
-                      detail::RangeCollector& ranges,
-                      bool outputs_are_workspace, bool latent_ready,
-                      bool latent_is_external) {
-  constexpr const char* kOverlap = "compressed KV storage ranges overlap";
-  ranges.add_read(params.wk_weight_bf16, kOverlap);
-  ranges.add_read(params.k_norm_weight_bf16, kOverlap);
-  if (latent_ready && latent_is_external) {
-    ranges.add_read(latent, kOverlap);
-  }
-
-  if (!latent_ready) {
-    return;
-  }
-  ranges.add_write(work.wk.accumulator_bits, size.index, kOverlap);
-  ranges.add_write(work.k_norm.normalized_bits, size.index, kOverlap);
-  ranges.add_write(work.k_norm.weighted_bits, size.index, kOverlap);
-  ranges.add_write(work.index_rope.rotated_bits, df::core::kRopeDim, kOverlap);
-  ranges.add_write(work.main_rope.rotated_bits, df::core::kRopeDim, kOverlap);
-  ranges.add_write(work.index_projected_bf16, size.index, kOverlap);
-  ranges.add_write(work.index_normalized_bf16, size.index, kOverlap);
-  ranges.add_write(work.index_rotated_bf16, size.index, kOverlap);
-  ranges.add_write(work.main_rotated_bf16, size.head, kOverlap);
-  ranges.add_write(work.staged.main_packed, size.head / 2, kOverlap);
-  ranges.add_write(work.staged.main_scales, size.head / 16, kOverlap);
-  ranges.add_write(work.staged.index_packed, size.index / 2, kOverlap);
-  ranges.add_write(work.staged.index_scales, size.index / 32, kOverlap);
-
-  ranges.add_output(out.main_packed, size.head / 2, outputs_are_workspace,
-                    kOverlap);
-  ranges.add_output(out.main_scales, size.head / 16, outputs_are_workspace,
-                    kOverlap);
-  ranges.add_output(out.index_packed, size.index / 2, outputs_are_workspace,
-                    kOverlap);
-  ranges.add_output(out.index_scales, size.index / 32, outputs_are_workspace,
-                    kOverlap);
-  if (trace != nullptr) {
-    ranges.add_observation(trace->index_projected_bf16, size.index, kOverlap);
-    ranges.add_observation(trace->index_normalized_bf16, size.index, kOverlap);
-    ranges.add_observation(trace->index_rotated_bf16, size.index, kOverlap);
-    ranges.add_observation(trace->main_rotated_bf16, size.head, kOverlap);
-  }
-}
-
 void finite(std::span<const std::uint16_t> values) {
   for (auto value : values) {
     if ((value & 0x7F80u) == 0x7F80u) {
@@ -165,8 +116,7 @@ void preflight_compressed_kv_metadata_impl(
     std::span<const std::uint16_t> latent, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const Trace* trace, Shape shape, unsigned max_precision,
-    detail::RangeCollector& ranges, bool outputs_are_workspace, bool latent_ready,
-    bool latent_is_external) {
+    bool latent_ready) {
   const Counts size = counts(shape);
   if (position >= kCompressedKvContext || (latent_ready && position % 2 != 1)) {
     throw std::invalid_argument(
@@ -177,8 +127,6 @@ void preflight_compressed_kv_metadata_impl(
         "compressed KV certification budget is outside [1,12288]");
   }
   metadata(latent, params, work, out, trace, size, latent_ready);
-  register_storage(latent, params, work, out, trace, size, ranges,
-                   outputs_are_workspace, latent_ready, latent_is_external);
 }
 
 void validate_compressed_kv_contents_impl(
@@ -240,10 +188,8 @@ CompressedKvLocation evaluate(
     std::span<const std::uint16_t> latent, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const Trace* trace, Shape shape, unsigned max_precision) {
-  detail::RangeCollector ranges;
   preflight_compressed_kv_metadata_impl(latent, position, params, work, out,
-                                        trace, shape, max_precision, ranges,
-                                        false, true, true);
+                                        trace, shape, max_precision, true);
   validate_compressed_kv_contents_impl(latent, params, true);
   return run_compressed_kv_impl(latent, position, params, work, out, trace,
                                 shape, max_precision);
@@ -271,11 +217,10 @@ void preflight_compressed_kv_metadata(
     std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace, bool latent_ready, bool latent_is_external) {
-  preflight_compressed_kv_metadata_impl(
-      latent_bf16, position, params, work, out, trace, shape, max_precision,
-      ranges, outputs_are_workspace, latent_ready, latent_is_external);
+    unsigned max_precision, bool latent_ready) {
+  preflight_compressed_kv_metadata_impl(latent_bf16, position, params, work,
+                                        out, trace, shape, max_precision,
+                                        latent_ready);
 }
 
 void validate_compressed_kv_contents(
@@ -296,11 +241,10 @@ CompressedKvLocation preflight_compressed_kv(
     std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace, bool latent_ready, bool latent_is_external) {
-  preflight_compressed_kv_metadata_impl(
-      latent_bf16, position, params, work, out, trace, shape, max_precision,
-      ranges, outputs_are_workspace, latent_ready, latent_is_external);
+    unsigned max_precision, bool latent_ready) {
+  preflight_compressed_kv_metadata_impl(latent_bf16, position, params, work,
+                                        out, trace, shape, max_precision,
+                                        latent_ready);
   validate_compressed_kv_contents_impl(latent_bf16, params, latent_ready);
   return {position - 1u, position / 2u};
 }

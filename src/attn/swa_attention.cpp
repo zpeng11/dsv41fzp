@@ -73,23 +73,8 @@ Counts counts(detail::SwaAttentionShape shape, std::uint32_t position,
           q_count, group_k, middle, history_rows, rows, slots, blocks};
 }
 
-struct Range {
-  std::uintptr_t begin, end;
-};
-
-template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  detail::check_swa_attention_range(begin, values.size(), sizeof(T));
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("SWA attention nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
-
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument("SWA attention workspace or trace capacity is too small");
   }
@@ -153,139 +138,23 @@ void require_capacity_metadata(const Counts& size,
   require_capacity(output_projection.result_bf16, size.d);
 }
 
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end &&
-      left.begin < right.end && right.begin < left.end) {
-    throw std::invalid_argument("SWA attention storage ranges overlap");
-  }
-}
-
-void validate_storage(std::span<const std::uint16_t> input,
-                      std::span<const std::uint16_t> history,
-                      const SwaAttentionParams& params,
-                      const SwaAttentionWorkspace& work,
-                      std::span<std::uint16_t> hidden_out,
-                      std::span<std::uint16_t> current_kv_out,
-                      const detail::SwaAttentionTrace* trace,
-                      const Counts& size) {
+void check_output_capacity(std::span<std::uint16_t> hidden_out,
+                           std::span<std::uint16_t> current_kv_out,
+                           const detail::SwaAttentionTrace* trace,
+                           const Counts& size) {
   require_capacity(hidden_out, size.d);
   require_capacity(current_kv_out, size.head_dim);
-  const std::array<Range, 14> reads{
-      range(input), range(history),
-      range(params.projection.q_norm_weight), range(params.projection.kv_norm_weight),
-      range(params.projection.wq_a.w_codes), range(params.projection.wq_a.scale_b),
-      range(params.projection.wq_b.w_codes), range(params.projection.wq_b.scale_b),
-      range(params.projection.wkv.w_codes), range(params.projection.wkv.scale_b),
-      range(params.output_projection.wo_a.weight_bf16),
-      range(params.output_projection.wo_b.w_codes),
-      range(params.output_projection.wo_b.scale_b), range(params.sink)};
-
-  const std::size_t slot_values = product(size.heads, size.slots);
-  const std::size_t block_values = product(size.heads, size.blocks);
-  const std::size_t width = product(size.heads, size.head_dim);
-  const std::array<Range, 45> writes{
-      range(work.projection.q_a_linear.input_codes.first(size.d)),
-      range(work.projection.q_a_linear.input_scales.first(size.d / 32)),
-      range(work.projection.q_b_linear.input_codes.first(size.q_rank)),
-      range(work.projection.q_b_linear.input_scales.first(size.q_rank / 32)),
-      range(work.projection.kv_linear.input_codes.first(size.d)),
-      range(work.projection.kv_linear.input_scales.first(size.d / 32)),
-      range(work.projection.q_norm.normalized_bits.first(size.q_rank)),
-      range(work.projection.q_norm.weighted_bits.first(size.q_rank)),
-      range(work.projection.kv_norm.normalized_bits.first(size.head_dim)),
-      range(work.projection.kv_norm.weighted_bits.first(size.head_dim)),
-      range(work.projection.q_a_bf16.first(size.q_rank)),
-      range(work.projection.qr_bf16.first(size.q_rank)),
-      range(work.projection.kv_projected_bf16.first(size.head_dim)),
-      range(work.projection.q_bf16.first(size.q_count)),
-      range(work.projection.kv_bf16.first(size.head_dim)),
-      range(work.projected_q_bf16.first(size.q_count)),
-      range(work.projected_kv_bf16.first(size.head_dim)),
-      range(work.forward_rope.rotated_bits.first(product(size.heads + 1, kRopeWidth))),
-      range(work.inverse_rope.rotated_bits.first(product(size.heads, kRopeWidth))),
-      range(work.rotated_q_bf16.first(size.q_count)),
-      range(work.rotated_kv_bf16.first(size.head_dim)),
-      range(work.kv_codes.first(size.head_dim)),
-      range(work.kv_scales.first(size.head_dim / 32)),
-      range(work.current_kv_bf16.first(size.head_dim)),
-      range(work.window_bf16.first(product(size.rows, size.head_dim))),
-      range(work.indices.first(size.slots)),
-      range(work.attention.score_bits.first(slot_values)),
-      range(work.attention.exp_bits.first(slot_values)),
-      range(work.attention.weight_bf16.first(slot_values)),
-      range(work.attention.max_bits.first(block_values)),
-      range(work.attention.rescale_bits.first(block_values)),
-      range(work.attention.block_sum_bits.first(block_values)),
-      range(work.attention.running_sum_bits.first(block_values)),
-      range(work.attention.numerator_bits.first(width)),
-      range(work.attention.normalized_bits.first(width)),
-      range(work.attention.sink_exp_bits.first(size.heads)),
-      range(work.attention.normalizer_bits.first(size.heads)),
-      range(work.attention_bf16.first(size.q_count)),
-      range(work.inverse_bf16.first(size.q_count)),
-      range(work.output_projection.wo_a.accumulator_bits.first(size.middle)),
-      range(work.output_projection.wo_a_bf16.first(size.middle)),
-      range(work.output_projection.wo_b.input_codes.first(size.middle)),
-      range(work.output_projection.wo_b.input_scales.first(size.middle / 32)),
-      range(work.output_projection.result_bf16.first(size.d)),
-      range(work.hidden_bf16.first(size.d))};
-
-  std::array<Range, 2> output_full{range(hidden_out), range(current_kv_out)};
-  const std::array<Range, 2> output_prefix{
-      range(hidden_out.first(size.d)), range(current_kv_out.first(size.head_dim))};
-  std::array<Range, 10> observation_full{}, observation_prefix{};
-  std::size_t observations = 0;
   if (trace != nullptr) {
-    const auto add = [&](auto values, std::size_t required) {
-      require_capacity(values, required);
-      observation_full[observations] = range(values);
-      observation_prefix[observations] = range(values.first(required));
-      ++observations;
-    };
-    add(trace->projected_q_bf16, size.q_count);
-    add(trace->projected_kv_bf16, size.head_dim);
-    add(trace->rotated_q_bf16, size.q_count);
-    add(trace->rotated_kv_bf16, size.head_dim);
-    add(trace->kv_codes, size.head_dim);
-    add(trace->kv_scales, size.head_dim / 32);
-    add(trace->window_bf16, product(size.rows, size.head_dim));
-    add(trace->indices, size.slots);
-    add(trace->attention_bf16, size.q_count);
-    add(trace->inverse_bf16, size.q_count);
-  }
-
-  for (std::size_t index = 0; index < writes.size(); ++index) {
-    for (const auto read : reads) {
-      disjoint(writes[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(writes[previous], writes[index]);
-    }
-    for (const auto output : output_full) {
-      disjoint(writes[index], output);
-    }
-    for (std::size_t observation = 0; observation < observations; ++observation) {
-      disjoint(writes[index], observation_full[observation]);
-    }
-  }
-  for (std::size_t index = 0; index < output_full.size(); ++index) {
-    for (const auto read : reads) {
-      disjoint(output_prefix[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(output_full[previous], output_full[index]);
-    }
-    for (std::size_t observation = 0; observation < observations; ++observation) {
-      disjoint(output_full[index], observation_full[observation]);
-    }
-  }
-  for (std::size_t index = 0; index < observations; ++index) {
-    for (const auto read : reads) {
-      disjoint(observation_prefix[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(observation_full[previous], observation_full[index]);
-    }
+    require_capacity(trace->projected_q_bf16, size.q_count);
+    require_capacity(trace->projected_kv_bf16, size.head_dim);
+    require_capacity(trace->rotated_q_bf16, size.q_count);
+    require_capacity(trace->rotated_kv_bf16, size.head_dim);
+    require_capacity(trace->kv_codes, size.head_dim);
+    require_capacity(trace->kv_scales, size.head_dim / 32);
+    require_capacity(trace->window_bf16, product(size.rows, size.head_dim));
+    require_capacity(trace->indices, size.slots);
+    require_capacity(trace->attention_bf16, size.q_count);
+    require_capacity(trace->inverse_bf16, size.q_count);
   }
 }
 
@@ -468,7 +337,7 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
   const Counts size = counts(shape, position, history.size(), max_precision);
   validate_metadata(input, params, size);
   require_capacity_metadata(size, work);
-  validate_storage(input, history, params, work, hidden_out, current_kv_out, trace, size);
+  check_output_capacity(hidden_out, current_kv_out, trace, size);
   validate_contents(input, history, params);
 
   const auto projected_q = work.projected_q_bf16.first(size.q_count);
@@ -525,17 +394,6 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
 }  // namespace
 
 namespace detail {
-
-void check_swa_attention_range(std::uintptr_t begin, std::size_t count,
-                               std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument("SWA attention element size must be positive");
-  }
-  const std::size_t bytes = product(count, element_bytes);
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument("SWA attention address range overflows uintptr_t");
-  }
-}
 
 void evaluate_swa_attention(std::span<const std::uint16_t> input,
                             std::uint32_t position,

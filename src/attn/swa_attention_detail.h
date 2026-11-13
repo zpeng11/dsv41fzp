@@ -28,9 +28,6 @@ struct SwaAttentionTrace {
   std::span<std::uint16_t> attention_bf16, inverse_bf16;
 };
 
-void check_swa_attention_range(std::uintptr_t begin, std::size_t count,
-                               std::size_t element_bytes);
-
 void evaluate_swa_attention(std::span<const std::uint16_t> input,
                             std::uint32_t position,
                             std::span<const std::uint16_t> history,

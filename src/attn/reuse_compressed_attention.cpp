@@ -8,15 +8,13 @@
 #include <cstdint>
 #include <stdexcept>
 
-// P0054 Reuse consumption. Every external descriptor, payload domain and
-// storage relation is preflighted before the first caller write; the shared
+// P0054 Reuse consumption. Every external descriptor and payload domain is
+// preflighted before the first caller write; the shared
 // projection and candidate-consumption core is identical to Full's.
 namespace df::attn {
 namespace {
 
 constexpr unsigned kMaximumPrecision = 12288;
-const char* const kOverlap =
-    "reuse compressed attention storage ranges overlap";
 const char* const kWorkspace =
     "reuse compressed attention workspace capacity is too small";
 
@@ -132,32 +130,30 @@ void validate_contents(std::span<const std::uint16_t> input,
       size.core.compressed_rows, size.core.main_scale_stride);
 }
 
-void register_storage(std::span<const std::uint16_t> input,
-                      const ReuseCompressedAttentionHistory& history,
-                      CompressedAttentionSelection selection,
-                      const ReuseCompressedAttentionParams& params,
-                      const ReuseCompressedAttentionWorkspace& work,
-                      std::span<std::uint16_t> hidden_out,
-                      std::span<std::uint16_t> current_kv_out,
-                      const detail::ReuseCompressedAttentionTrace* trace,
-                      const Counts& size, detail::RangeCollector& ranges) {
-  ranges.add_read(history.swa_bf16, kWorkspace);
-  ranges.add_read(history.main_packed, kWorkspace);
-  ranges.add_read(history.main_scales, kWorkspace);
-  ranges.add_read(selection.selected, kWorkspace);
-  detail::register_attention_core_storage(
-      size.core, input, params.projection, params.output_projection,
-      params.sink, core_workspace(work), hidden_out, current_kv_out, ranges,
-      false, kWorkspace);
+template <class T>
+void require_capacity(std::span<T> values, std::size_t required) {
+  if (values.size() < required) {
+    throw std::invalid_argument(kWorkspace);
+  }
+}
+
+void check_capacity(const ReuseCompressedAttentionWorkspace& work,
+                    std::span<std::uint16_t> hidden_out,
+                    std::span<std::uint16_t> current_kv_out,
+                    const detail::ReuseCompressedAttentionTrace* trace,
+                    const Counts& size) {
+  detail::check_attention_core_capacity(size.core, core_workspace(work),
+                                        hidden_out, current_kv_out,
+                                        kWorkspace);
 
   if (trace != nullptr) {
     const std::size_t candidate_values =
         product(size.core.candidate_rows, size.core.head_dim);
-    ranges.add_observation(trace->rotated_q_bf16, size.core.q_count, kOverlap);
-    ranges.add_observation(trace->candidates_bf16, candidate_values, kOverlap);
-    ranges.add_observation(trace->indices, size.core.slots, kOverlap);
-    ranges.add_observation(trace->attention_bf16, size.core.q_count, kOverlap);
-    ranges.add_observation(trace->inverse_bf16, size.core.q_count, kOverlap);
+    require_capacity(trace->rotated_q_bf16, size.core.q_count);
+    require_capacity(trace->candidates_bf16, candidate_values);
+    require_capacity(trace->indices, size.core.slots);
+    require_capacity(trace->attention_bf16, size.core.q_count);
+    require_capacity(trace->inverse_bf16, size.core.q_count);
   }
 }
 
@@ -211,9 +207,7 @@ void evaluate_reuse_compressed_attention(
   detail::AttentionCoreWorkspace core = core_workspace(work);
   detail::require_attention_core_capacity(size.core, core);
 
-  detail::RangeCollector ranges;
-  register_storage(input_bf16, history, selection, params, work, hidden_out,
-                   current_kv_out, observation, size, ranges);
+  check_capacity(work, hidden_out, current_kv_out, observation, size);
   validate_contents(input_bf16, history, selection, params, size);
 
   detail::run_projection_stage(input_bf16, position, params.projection, core,

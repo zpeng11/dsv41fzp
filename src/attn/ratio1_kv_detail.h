@@ -37,13 +37,11 @@ Ratio1KvResult trace_ratio1_kv(
     Ratio1KvTrace trace, Ratio1KvShape shape = {},
     unsigned max_precision = 12288);
 
-// Split preflight and execution for the cross-step runtime. outputs_are_workspace
-// registers the four row prefixes as workspace writes instead of formal outputs.
+// Split preflight and execution for the cross-step runtime.
 void preflight_ratio1_kv_metadata(
     std::span<const std::uint16_t> x_bf16, std::uint32_t position,
     Ratio1KvParams params, Ratio1KvWorkspace work, Ratio1KvRows out,
-    const Ratio1KvTrace* trace, Ratio1KvShape shape, unsigned max_precision,
-    RangeCollector& ranges, bool outputs_are_workspace);
+    const Ratio1KvTrace* trace, Ratio1KvShape shape, unsigned max_precision);
 
 void validate_ratio1_kv_contents(std::span<const std::uint16_t> x_bf16,
                                  Ratio1KvParams params);

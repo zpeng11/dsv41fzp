@@ -23,8 +23,6 @@ namespace {
 
 constexpr std::size_t kStatisticLimit = std::size_t{1} << 24;
 constexpr std::size_t kRopeWidth = df::core::kRopeDim;
-constexpr std::size_t kReadCount = 19;
-constexpr std::size_t kWriteCount = 55;
 
 std::size_t product(std::size_t left, std::size_t right) {
   if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
@@ -74,21 +72,8 @@ Counts counts(detail::SwaAttentionShape shape, std::uint32_t position,
           df::core::kMhcCopies * shape.d};
 }
 
-using Range = detail::SwaSublayerRange;
-
-template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  detail::check_swa_sublayer_range(begin, values.size(), sizeof(T));
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("SWA sublayer nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
-
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument("SWA sublayer workspace or trace capacity is too small");
   }
@@ -179,13 +164,6 @@ void require_output_capacity(const Counts& size, std::span<std::uint16_t> out,
   require_capacity(current_kv_out, size.head_dim);
 }
 
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end &&
-      left.begin < right.end && right.begin < left.end) {
-    throw std::invalid_argument("SWA sublayer storage ranges overlap");
-  }
-}
-
 void validate_metadata(std::span<const std::uint16_t> residual,
                        std::span<const std::uint32_t> incoming_pre,
                        const SwaSublayerParams& params, const Counts& size) {
@@ -245,177 +223,12 @@ void validate_metadata(std::span<const std::uint16_t> residual,
   df::quant::detail::validate_fp8_matrix(output.wo_b);
 }
 
-std::array<Range, kReadCount> read_ranges(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre,
-    std::span<const std::uint16_t> history, const SwaSublayerParams& params) {
-  return {range(residual),
-          range(incoming_pre),
-          range(params.hc.fn_bits),
-          range(params.hc.scale_bits),
-          range(params.hc.base_bits),
-          range(params.norm_weight),
-          range(history),
-          range(params.attention.sink),
-          range(params.attention.projection.q_norm_weight),
-          range(params.attention.projection.kv_norm_weight),
-          range(params.attention.projection.wq_a.w_codes),
-          range(params.attention.projection.wq_a.scale_b),
-          range(params.attention.projection.wq_b.w_codes),
-          range(params.attention.projection.wq_b.scale_b),
-          range(params.attention.projection.wkv.w_codes),
-          range(params.attention.projection.wkv.scale_b),
-          range(params.attention.output_projection.wo_a.weight_bf16),
-          range(params.attention.output_projection.wo_b.w_codes),
-          range(params.attention.output_projection.wo_b.scale_b)};
-}
-
-std::array<Range, kWriteCount> write_ranges(const SwaSublayerWorkspace& work,
-                                            const Counts& size) {
-  const std::size_t slot_values = product(size.heads, size.slots);
-  const std::size_t block_values = product(size.heads, size.blocks);
-  const std::size_t width = product(size.heads, size.head_dim);
-  std::array<Range, kWriteCount> writes{};
-  std::size_t write_count = 0;
-  const auto push_write = [&](auto values) {
-    if (write_count == writes.size()) {
-      throw std::logic_error("SWA sublayer workspace prefix inventory overflows");
-    }
-    writes[write_count++] = range(values);
-  };
-  push_write(work.pre.collapsed_bits.first(size.d));
-  push_write(work.norm.normalized_bits.first(size.d));
-  push_write(work.norm.weighted_bits.first(size.d));
-  push_write(work.post.expanded_bits.first(size.length));
-  push_write(work.post.mixed_bits.first(size.length));
-  push_write(work.post.merged_bits.first(size.length));
-  push_write(work.collapsed_bf16.first(size.d));
-  push_write(work.normalized_bf16.first(size.d));
-  push_write(work.swa_hidden_bf16.first(size.d));
-  push_write(work.current_kv_bf16.first(size.head_dim));
-
-  const auto& attention = work.attention;
-  const auto& projection = attention.projection;
-  push_write(projection.q_a_linear.input_codes.first(size.d));
-  push_write(projection.q_a_linear.input_scales.first(size.d / 32));
-  push_write(projection.q_b_linear.input_codes.first(size.q_rank));
-  push_write(projection.q_b_linear.input_scales.first(size.q_rank / 32));
-  push_write(projection.kv_linear.input_codes.first(size.d));
-  push_write(projection.kv_linear.input_scales.first(size.d / 32));
-  push_write(projection.q_norm.normalized_bits.first(size.q_rank));
-  push_write(projection.q_norm.weighted_bits.first(size.q_rank));
-  push_write(projection.kv_norm.normalized_bits.first(size.head_dim));
-  push_write(projection.kv_norm.weighted_bits.first(size.head_dim));
-  push_write(projection.q_a_bf16.first(size.q_rank));
-  push_write(projection.qr_bf16.first(size.q_rank));
-  push_write(projection.kv_projected_bf16.first(size.head_dim));
-  push_write(projection.q_bf16.first(size.q_count));
-  push_write(projection.kv_bf16.first(size.head_dim));
-  push_write(attention.projected_q_bf16.first(size.q_count));
-  push_write(attention.projected_kv_bf16.first(size.head_dim));
-  push_write(attention.forward_rope.rotated_bits.first(
-      product(size.heads + 1, kRopeWidth)));
-  push_write(attention.inverse_rope.rotated_bits.first(product(size.heads, kRopeWidth)));
-  push_write(attention.rotated_q_bf16.first(size.q_count));
-  push_write(attention.rotated_kv_bf16.first(size.head_dim));
-  push_write(attention.kv_codes.first(size.head_dim));
-  push_write(attention.kv_scales.first(size.head_dim / 32));
-  push_write(attention.current_kv_bf16.first(size.head_dim));
-  push_write(attention.window_bf16.first(product(size.rows, size.head_dim)));
-  push_write(attention.indices.first(size.slots));
-  push_write(attention.attention.score_bits.first(slot_values));
-  push_write(attention.attention.exp_bits.first(slot_values));
-  push_write(attention.attention.weight_bf16.first(slot_values));
-  push_write(attention.attention.max_bits.first(block_values));
-  push_write(attention.attention.rescale_bits.first(block_values));
-  push_write(attention.attention.block_sum_bits.first(block_values));
-  push_write(attention.attention.running_sum_bits.first(block_values));
-  push_write(attention.attention.numerator_bits.first(width));
-  push_write(attention.attention.normalized_bits.first(width));
-  push_write(attention.attention.sink_exp_bits.first(size.heads));
-  push_write(attention.attention.normalizer_bits.first(size.heads));
-  push_write(attention.attention_bf16.first(size.q_count));
-  push_write(attention.inverse_bf16.first(size.q_count));
-  push_write(attention.output_projection.wo_a.accumulator_bits.first(size.middle));
-  push_write(attention.output_projection.wo_a_bf16.first(size.middle));
-  push_write(attention.output_projection.wo_b.input_codes.first(size.middle));
-  push_write(attention.output_projection.wo_b.input_scales.first(size.middle / 32));
-  push_write(attention.output_projection.result_bf16.first(size.d));
-  push_write(attention.hidden_bf16.first(size.d));
-  if (write_count != writes.size()) {
-    throw std::logic_error("SWA sublayer workspace prefix inventory is inconsistent");
-  }
-  return writes;
-}
-
-void validate_storage(std::span<const std::uint16_t> residual,
-                      std::span<const std::uint32_t> incoming_pre,
-                      std::span<const std::uint16_t> history,
-                      const SwaSublayerParams& params,
-                      const SwaSublayerWorkspace& work,
-                      std::span<std::uint16_t> out,
-                      std::span<std::uint16_t> current_kv_out,
-                      const detail::SwaSublayerTrace* trace, const Counts& size) {
+void check_capacity(const SwaSublayerWorkspace& work,
+                    std::span<std::uint16_t> out,
+                    std::span<std::uint16_t> current_kv_out,
+                    const detail::SwaSublayerTrace* trace, const Counts& size) {
   require_workspace_capacity(size, work, trace);
   require_output_capacity(size, out, current_kv_out);
-
-  const std::array<Range, kReadCount> reads =
-      read_ranges(residual, incoming_pre, history, params);
-  const std::array<Range, kWriteCount> writes = write_ranges(work, size);
-
-  const std::array<Range, 2> output_full{range(out), range(current_kv_out)};
-  const std::array<Range, 2> output_prefix{range(out.first(size.length)),
-                                           range(current_kv_out.first(size.head_dim))};
-  std::array<Range, 5> trace_full{};
-  std::array<Range, 5> trace_prefix{};
-  std::size_t trace_count = 0;
-  if (trace != nullptr) {
-    trace_full[trace_count] = range(trace->post_bits);
-    trace_prefix[trace_count++] = range(trace->post_bits.first(df::core::kMhcCopies));
-    trace_full[trace_count] = range(trace->comb_bits);
-    trace_prefix[trace_count++] =
-        range(trace->comb_bits.first(df::core::kMhcCopies * df::core::kMhcCopies));
-    trace_full[trace_count] = range(trace->collapsed_bf16);
-    trace_prefix[trace_count++] = range(trace->collapsed_bf16.first(size.d));
-    trace_full[trace_count] = range(trace->normalized_bf16);
-    trace_prefix[trace_count++] = range(trace->normalized_bf16.first(size.d));
-    trace_full[trace_count] = range(trace->swa_hidden_bf16);
-    trace_prefix[trace_count++] = range(trace->swa_hidden_bf16.first(size.d));
-  }
-
-  for (std::size_t index = 0; index < writes.size(); ++index) {
-    for (const auto read : reads) {
-      disjoint(writes[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(writes[previous], writes[index]);
-    }
-    for (const auto output : output_full) {
-      disjoint(writes[index], output);
-    }
-    for (std::size_t observation = 0; observation < trace_count; ++observation) {
-      disjoint(writes[index], trace_full[observation]);
-    }
-  }
-  for (std::size_t index = 0; index < output_full.size(); ++index) {
-    for (const auto read : reads) {
-      disjoint(output_prefix[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(output_full[previous], output_full[index]);
-    }
-    for (std::size_t observation = 0; observation < trace_count; ++observation) {
-      disjoint(output_full[index], trace_full[observation]);
-    }
-  }
-  for (std::size_t index = 0; index < trace_count; ++index) {
-    for (const auto read : reads) {
-      disjoint(trace_prefix[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(trace_full[previous], trace_full[index]);
-    }
-  }
 }
 
 void require_finite_bf16(std::span<const std::uint16_t> values, const char* message) {
@@ -517,8 +330,7 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
   const Counts size =
       counts(shape, position, history.size(), max_precision);
   validate_metadata(residual, incoming_pre, params_snapshot, size);
-  validate_storage(residual, incoming_pre, history, params_snapshot, work_snapshot,
-                   out, current_kv_out, active_trace, size);
+  check_capacity(work_snapshot, out, current_kv_out, active_trace, size);
   validate_contents(residual, incoming_pre, history, params_snapshot);
 
   const auto collapsed = work_snapshot.collapsed_bf16.first(size.d);
@@ -565,17 +377,6 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
 
 namespace detail {
 
-void check_swa_sublayer_range(std::uintptr_t begin, std::size_t count,
-                              std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument("SWA sublayer element size must be positive");
-  }
-  const std::size_t bytes = product(count, element_bytes);
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument("SWA sublayer address range overflows uintptr_t");
-  }
-}
-
 SwaSublayerCounts validate_swa_sublayer_metadata(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
@@ -586,26 +387,17 @@ SwaSublayerCounts validate_swa_sublayer_metadata(
   return size;
 }
 
-SwaSublayerInventory swa_sublayer_inventory(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre,
-    std::span<const std::uint16_t> history, const SwaSublayerParams& params,
+void check_swa_sublayer_workspace_capacity(
     const SwaSublayerWorkspace& work, const SwaSublayerCounts& counts_value) {
   require_workspace_capacity(counts_value, work, nullptr);
-  return SwaSublayerInventory{
-      read_ranges(residual, incoming_pre, history, params),
-      write_ranges(work, counts_value)};
 }
 
-void validate_swa_sublayer_storage(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre,
-    std::span<const std::uint16_t> history, const SwaSublayerParams& params,
-    const SwaSublayerWorkspace& work, std::span<std::uint16_t> out,
-    std::span<std::uint16_t> current_kv_out, const SwaSublayerTrace* trace,
-    const SwaSublayerCounts& counts_value) {
-  validate_storage(residual, incoming_pre, history, params, work, out,
-                   current_kv_out, trace, counts_value);
+void check_swa_sublayer_capacity(const SwaSublayerWorkspace& work,
+                                 std::span<std::uint16_t> out,
+                                 std::span<std::uint16_t> current_kv_out,
+                                 const SwaSublayerTrace* trace,
+                                 const SwaSublayerCounts& counts_value) {
+  check_capacity(work, out, current_kv_out, trace, counts_value);
 }
 
 void validate_swa_sublayer_contents(

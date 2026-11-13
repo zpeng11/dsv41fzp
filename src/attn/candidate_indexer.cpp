@@ -16,7 +16,6 @@ using detail::CandidateIndexerShape;
 using detail::CandidateIndexerTrace;
 using detail::FullIndexerHistoryView;
 using detail::FullIndexerTrace;
-using detail::RangeCollector;
 
 constexpr std::size_t kBlockSize = kCandidateBlockSize;
 constexpr std::size_t kTopkBlocks = kCandidateTopkBlocks;
@@ -64,16 +63,7 @@ void require_finite_bf16(std::span<const std::uint16_t> values,
 
 void candidate_metadata(CandidateIndexerWorkspace work,
                         std::span<std::int32_t> blocks_out,
-                        const CandidateIndexerTrace* trace, const Counts& size,
-                        RangeCollector& ranges, bool blocks_is_workspace) {
-  constexpr const char* kRange =
-      "candidate indexer storage range is invalid";
-  (void)detail::checked_byte_range(work.block_score_bf16, kRange);
-  (void)detail::checked_byte_range(work.candidate_blocks, kRange);
-  if (trace != nullptr) {
-    (void)detail::checked_byte_range(trace->block_score_bf16, kRange);
-  }
-
+                        const CandidateIndexerTrace* trace, const Counts& size) {
   constexpr const char* kCapacity =
       "candidate indexer workspace capacity is too small";
   if (work.block_score_bf16.size() < size.blocks ||
@@ -86,15 +76,6 @@ void candidate_metadata(CandidateIndexerWorkspace work,
   if (trace != nullptr && trace->block_score_bf16.size() < size.blocks) {
     throw std::invalid_argument(
         "candidate indexer trace capacity is too small");
-  }
-
-  constexpr const char* kOverlap =
-      "candidate indexer storage ranges overlap";
-  ranges.add_write(work.block_score_bf16, size.blocks, kOverlap);
-  ranges.add_write(work.candidate_blocks, size.pool, kOverlap);
-  ranges.add_output(blocks_out, size.pool, blocks_is_workspace, kOverlap);
-  if (trace != nullptr) {
-    ranges.add_observation(trace->block_score_bf16, size.blocks, kOverlap);
   }
 }
 
@@ -130,13 +111,12 @@ CandidateIndexerOutput evaluate_candidate(
   const Counts size = candidate_counts(position);
   const FullIndexerHistoryView view{
       {history.packed, {}, size.rows}, {history.scales, {}, size.rows}, true,
-      true, false};
-  RangeCollector ranges;
+      false};
   detail::preflight_full_indexer_rows_metadata(
       x_bf16, qr_bf16, position, view, params, work.indexer, selected_out,
       observation != nullptr ? &full_trace : nullptr, shape, size.rows,
-      max_precision, ranges, false, true);
-  candidate_metadata(work, blocks_out, observation, size, ranges, false);
+      max_precision);
+  candidate_metadata(work, blocks_out, observation, size);
   detail::validate_full_indexer_rows_contents(
       x_bf16, qr_bf16, position, view, params, shape, size.rows, true);
   return detail::run_candidate_indexer_rows(
@@ -170,12 +150,6 @@ std::size_t select_candidate_blocks(
     throw std::invalid_argument("candidate indexer block output is too small");
   }
 
-  constexpr const char* kOverlap =
-      "candidate indexer block storage ranges overlap";
-  RangeCollector ranges;
-  ranges.add_read(scores, kOverlap);
-  ranges.add_output(block_score_out, blocks, false, kOverlap);
-  ranges.add_output(blocks_out, pool, false, kOverlap);
   require_finite_bf16(scores, "candidate indexer score_bf16 is nonfinite");
 
   for (std::size_t block = 0; block < blocks; ++block) {
@@ -208,9 +182,7 @@ void preflight_candidate_indexer_rows_metadata(
     CandidateIndexerWorkspace work, std::span<std::int32_t> selected_out,
     std::span<std::int32_t> blocks_out, const CandidateIndexerTrace* trace,
     CandidateIndexerShape shape, std::size_t visible_rows,
-    unsigned max_precision, RangeCollector& ranges,
-    bool selected_is_workspace, bool qr_is_external,
-    bool blocks_is_workspace) {
+    unsigned max_precision) {
   const CandidateIndexerTrace snapshot =
       trace != nullptr ? *trace : CandidateIndexerTrace{};
   const CandidateIndexerTrace* observation =
@@ -220,9 +192,8 @@ void preflight_candidate_indexer_rows_metadata(
   preflight_full_indexer_rows_metadata(
       x_bf16, qr_bf16, position, history, params, work.indexer, selected_out,
       observation != nullptr ? &full_trace : nullptr, shape, visible_rows,
-      max_precision, ranges, selected_is_workspace, qr_is_external);
-  candidate_metadata(work, blocks_out, observation, size, ranges,
-                     blocks_is_workspace);
+      max_precision);
+  candidate_metadata(work, blocks_out, observation, size);
 }
 
 CandidateIndexerOutput run_candidate_indexer_rows(

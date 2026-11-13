@@ -15,20 +15,17 @@
 #include <span>
 #include <stdexcept>
 
-// P0061 single-step transaction. Component metadata and storage are checked
-// together, then all external contents, then the shared numerical cores. State
+// P0061 single-step transaction. Component metadata is checked first, then all
+// external contents, then the shared numerical cores. State
 // and formal publications remain untouched until the no-fail commit.
 namespace df::attn {
 namespace {
 
-using detail::ByteRange;
-using detail::RangeCollector;
 using detail::Ratio1AttentionShape;
 using detail::Ratio1AttentionRuntimeTrace;
 using detail::Ratio1KvShape;
 using detail::run_ratio1_kv;
 
-constexpr const char* kOverlap = "ratio1 runtime storage ranges overlap";
 constexpr const char* kCapacity = "ratio1 runtime capacity is too small";
 constexpr const char* kCount = "ratio1 runtime count overflows size_t";
 
@@ -38,7 +35,6 @@ std::size_t product(std::size_t left, std::size_t right) {
 
 template <class T>
 void require_capacity(std::span<T> values, std::size_t count) {
-  (void)detail::checked_byte_range(values, kCapacity);
   if (values.size() < count) {
     throw std::invalid_argument(kCapacity);
   }
@@ -127,7 +123,6 @@ detail::CompressedAttentionHistoryView history_view(
   history.index_scales = {
       state.compressed.index_scales.first(product(size.old_rows, size.index_scales)),
       work.new_rows.index_scales.first(size.index_scales), size.old_rows};
-  history.prefix_is_external = false;
   history.check_prefix_contents = true;
   history.tail_generated = true;
   return history;
@@ -150,46 +145,9 @@ detail::CompressedAttentionHistoryView prefix_history_view(
   history.index_scales = {
       state.compressed.index_scales.first(product(size.old_rows, size.index_scales)),
       {}, size.old_rows};
-  history.prefix_is_external = true;
   history.check_prefix_contents = true;
   history.tail_generated = true;
   return history;
-}
-
-void register_external(
-    std::span<const std::uint16_t> input,
-    const Ratio1AttentionRuntimeParams& params,
-    const std::array<ByteRange, 5>& state_ranges, RangeCollector& ranges) {
-  const auto add = [&](auto values) {
-    const ByteRange value = detail::checked_byte_range(values, kOverlap);
-    for (const ByteRange state : state_ranges) {
-      if (detail::overlaps(value, state)) {
-        throw std::invalid_argument(kOverlap);
-      }
-    }
-    ranges.add(RangeCollector::kRead, value, kOverlap);
-  };
-  add(input);
-  add(params.kv.wkv_weight_bf16);
-  add(params.kv.norm_weight_bf16);
-  add(params.kv.wk_weight_bf16);
-  add(params.kv.k_norm_weight_bf16);
-  const auto& attention = params.attention;
-  add(attention.projection.q_norm_weight);
-  add(attention.projection.kv_norm_weight);
-  add(attention.projection.wq_a.w_codes);
-  add(attention.projection.wq_a.scale_b);
-  add(attention.projection.wq_b.w_codes);
-  add(attention.projection.wq_b.scale_b);
-  add(attention.projection.wkv.w_codes);
-  add(attention.projection.wkv.scale_b);
-  add(attention.indexer.wq_b.w_codes);
-  add(attention.indexer.wq_b.scale_b);
-  add(attention.indexer.weights_proj_bf16);
-  add(attention.output_projection.wo_a.weight_bf16);
-  add(attention.output_projection.wo_b.w_codes);
-  add(attention.output_projection.wo_b.scale_b);
-  add(attention.sink);
 }
 
 Ratio1AttentionResult commit(
@@ -260,101 +218,22 @@ void require_published(detail::Ratio1AttentionRuntimePublished out,
   require_capacity(out.candidate_blocks, size.pool);
 }
 
-// The generated step input is a workspace output in the composing caller. When
-// input_is_generated is set the runtime components still register their reads of
-// it, so it is never registered as a write here; every other read is required
-// to be disjoint from it instead.
-void register_external_generated(
-    std::span<const std::uint16_t> input,
-    const Ratio1AttentionRuntimeParams& params,
-    const std::array<ByteRange, 5>& state_ranges, RangeCollector& ranges) {
-  const ByteRange input_range = detail::checked_byte_range(input, kOverlap);
-  const auto add = [&](auto values, bool is_input) {
-    const ByteRange value = detail::checked_byte_range(values, kOverlap);
-    for (const ByteRange state : state_ranges) {
-      if (detail::overlaps(value, state)) {
-        throw std::invalid_argument(kOverlap);
-      }
-    }
-    if (!is_input && detail::overlaps(value, input_range)) {
-      throw std::invalid_argument(kOverlap);
-    }
-    if (!is_input) {
-      ranges.add(RangeCollector::kRead, value, kOverlap);
-    }
-  };
-  add(input, true);
-  add(params.kv.wkv_weight_bf16, false);
-  add(params.kv.norm_weight_bf16, false);
-  add(params.kv.wk_weight_bf16, false);
-  add(params.kv.k_norm_weight_bf16, false);
-  const auto& attention = params.attention;
-  add(attention.projection.q_norm_weight, false);
-  add(attention.projection.kv_norm_weight, false);
-  add(attention.projection.wq_a.w_codes, false);
-  add(attention.projection.wq_a.scale_b, false);
-  add(attention.projection.wq_b.w_codes, false);
-  add(attention.projection.wq_b.scale_b, false);
-  add(attention.projection.wkv.w_codes, false);
-  add(attention.projection.wkv.scale_b, false);
-  add(attention.indexer.wq_b.w_codes, false);
-  add(attention.indexer.wq_b.scale_b, false);
-  add(attention.indexer.weights_proj_bf16, false);
-  add(attention.output_projection.wo_a.weight_bf16, false);
-  add(attention.output_projection.wo_b.w_codes, false);
-  add(attention.output_projection.wo_b.scale_b, false);
-  add(attention.sink, false);
-}
-
-void register_runtime_ranges(
+void check_runtime_components(
     const Ratio1AttentionRuntimeState& state,
     std::span<const std::uint16_t> input,
     const Ratio1AttentionRuntimeParams& params,
-    const Ratio1AttentionRuntimeWorkspace& work,
-    std::span<std::uint16_t> hidden_out,
-    detail::Ratio1AttentionRuntimePublished out,
-    const Ratio1AttentionRuntimeTrace* trace, Ratio1AttentionShape shape,
-    std::uint32_t position, const Counts& size, unsigned max_precision,
-    RangeCollector& ranges, bool input_is_generated) {
-  ranges.add_protected(std::span<const Ratio1AttentionRuntimeState>(&state, 1),
-                       kOverlap);
-  const std::array<ByteRange, 5> state_ranges = {
-      detail::checked_byte_range(state.compressed.main_packed, kOverlap),
-      detail::checked_byte_range(state.compressed.main_scales, kOverlap),
-      detail::checked_byte_range(state.compressed.index_packed, kOverlap),
-      detail::checked_byte_range(state.compressed.index_scales, kOverlap),
-      detail::checked_byte_range(state.swa_bf16, kOverlap)};
-  for (const ByteRange value : state_ranges) {
-    ranges.add(RangeCollector::kStateFull, value, kOverlap);
-  }
-  if (input_is_generated) {
-    register_external_generated(input, params, state_ranges, ranges);
-  } else {
-    register_external(input, params, state_ranges, ranges);
-  }
-  if (!hidden_out.empty()) {
-    ranges.add_strict_output(hidden_out, kOverlap);
-  }
-  ranges.add_strict_output(out.current_kv_bf16, kOverlap);
-  ranges.add_strict_output(out.selected, kOverlap);
-  ranges.add_strict_output(out.candidate_blocks, kOverlap);
-  if (trace != nullptr) {
-    ranges.add_strict_observation(trace->qr_bf16, kOverlap);
-  }
+    const Ratio1AttentionRuntimeWorkspace& work, Ratio1AttentionShape shape,
+    std::uint32_t position, const Counts& size, unsigned max_precision) {
   const Ratio1KvShape kv_shape{shape.d, shape.head_dim, shape.index_head_dim};
   const Ratio1KvRows new_rows = row_buffers(work, size);
   const Ratio1AttentionBuffers staged = staged_buffers(work, shape, size);
   const detail::CompressedAttentionHistoryView history =
       history_view(state, work, shape, size);
   preflight_ratio1_kv_metadata(input, position, params.kv, work.kv, new_rows,
-                               nullptr, kv_shape, max_precision, ranges, true);
+                               nullptr, kv_shape, max_precision);
   preflight_ratio1_attention_view_metadata(
       input, position, history, params.attention, work.attention, staged,
-      nullptr, shape, max_precision, ranges, true);
-  if (staged.hidden_bf16.data() == work.attention.hidden_bf16.data() ||
-      staged.current_kv_bf16.data() == work.attention.current_kv_bf16.data()) {
-    throw std::invalid_argument(kOverlap);
-  }
+      nullptr, shape, max_precision);
 }
 
 Ratio1AttentionResult run_uncommitted(
@@ -463,39 +342,15 @@ Ratio1AttentionResult evaluate_ratio1_attention_step(
   }
   const Counts size = counts(shape, position);
   capacities(snapshot, work, out, observation, shape, size);
-  RangeCollector ranges;
-  ranges.add_protected(std::span<const Ratio1AttentionRuntimeState>(&state, 1), kOverlap);
-  const std::array<ByteRange, 5> state_ranges = {
-      checked_byte_range(snapshot.compressed.main_packed, kOverlap),
-      checked_byte_range(snapshot.compressed.main_scales, kOverlap),
-      checked_byte_range(snapshot.compressed.index_packed, kOverlap),
-      checked_byte_range(snapshot.compressed.index_scales, kOverlap),
-      checked_byte_range(snapshot.swa_bf16, kOverlap)};
-  for (const ByteRange value : state_ranges) {
-    ranges.add(RangeCollector::kStateFull, value, kOverlap);
-  }
-  register_external(input_bf16, params, state_ranges, ranges);
-  ranges.add_strict_output(out.hidden_bf16, kOverlap);
-  ranges.add_strict_output(out.current_kv_bf16, kOverlap);
-  ranges.add_strict_output(out.selected, kOverlap);
-  ranges.add_strict_output(out.candidate_blocks, kOverlap);
-  if (observation != nullptr) {
-    ranges.add_strict_observation(observation->qr_bf16, kOverlap);
-  }
   const Ratio1KvShape kv_shape{shape.d, shape.head_dim, shape.index_head_dim};
   const Ratio1KvRows new_rows = row_buffers(work, size);
   const Ratio1AttentionBuffers staged = staged_buffers(work, shape, size);
   const CompressedAttentionHistoryView history = history_view(snapshot, work, shape, size);
   preflight_ratio1_kv_metadata(input_bf16, position, params.kv, work.kv,
-                               new_rows, nullptr, kv_shape, max_precision,
-                               ranges, true);
+                               new_rows, nullptr, kv_shape, max_precision);
   preflight_ratio1_attention_view_metadata(
       input_bf16, position, history, params.attention, work.attention, staged,
-      nullptr, shape, max_precision, ranges, true);
-  if (staged.hidden_bf16.data() == work.attention.hidden_bf16.data() ||
-      staged.current_kv_bf16.data() == work.attention.current_kv_bf16.data()) {
-    throw std::invalid_argument(kOverlap);
-  }
+      nullptr, shape, max_precision);
   validate_ratio1_kv_contents(input_bf16, params.kv);
   validate_ratio1_attention_view_contents(input_bf16, position, history,
                                          params.attention, shape, max_precision);
@@ -524,7 +379,7 @@ void preflight_ratio1_runtime_metadata(
     const Ratio1AttentionRuntimeWorkspace& work,
     Ratio1AttentionRuntimePublished out,
     const Ratio1AttentionRuntimeTrace* trace, Ratio1AttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool input_is_generated) {
+    unsigned max_precision) {
   if (position >= kRatio1KvContext || state.next_position > kRatio1KvContext ||
       state.next_position != position) {
     throw std::invalid_argument(
@@ -539,9 +394,8 @@ void preflight_ratio1_runtime_metadata(
   if (trace != nullptr) {
     require_capacity(trace->qr_bf16, shape.q_rank);
   }
-  register_runtime_ranges(state, input_bf16, params, work, {}, out, trace, shape,
-                          position, size, max_precision, ranges,
-                          input_is_generated);
+  check_runtime_components(state, input_bf16, params, work, shape, position,
+                           size, max_precision);
 }
 
 void validate_ratio1_runtime_prefix_contents(

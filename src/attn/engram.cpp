@@ -18,8 +18,8 @@
 
 // P0045 production scalar layer.1 Engram consumption under docs/BLOCK.md.
 // The ordinary and observing entries share one core: all external metadata,
-// capacities, counts, address ranges and storage separation are checked first,
-// every external payload is then validated, and caller outputs commit only after
+// capacities and counts are checked first, every external payload is then
+// validated, and caller outputs commit only after
 // the complete numerical path has succeeded.
 namespace df::attn {
 namespace {
@@ -34,7 +34,6 @@ constexpr std::size_t kGroup = 32;
 constexpr std::size_t kStatisticLimit = std::size_t{1} << 24;
 
 using Counts = detail::EngramCounts;
-using Range = detail::EngramRange;
 
 std::size_t product(std::size_t left, std::size_t right, const char* message) {
   if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
@@ -63,38 +62,10 @@ Counts counts(detail::EngramShape shape) {
   return size;
 }
 
-void check_range(std::uintptr_t address, std::size_t count, std::size_t width) {
-  if (width == 0) {
-    throw std::invalid_argument("Engram element width must be nonzero");
-  }
-  const std::size_t bytes = product(count, width, "Engram element or byte count overflows size_t");
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - address) {
-    throw std::invalid_argument("Engram address range overflows uintptr_t");
-  }
-}
-
-template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  check_range(begin, values.size(), sizeof(T));
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("Engram nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
-
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument("Engram workspace or trace capacity is smaller than its stage");
-  }
-}
-
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end && left.begin < right.end &&
-      right.begin < left.end) {
-    throw std::invalid_argument("Engram storage ranges overlap");
   }
 }
 
@@ -143,87 +114,6 @@ void check_metadata(std::span<const std::uint16_t> residual,
     require_capacity(trace->sqrt_bits, detail::kEngramCopies);
     require_capacity(trace->gate_bits, detail::kEngramCopies);
     require_capacity(trace->merged_bits, size.hidden);
-  }
-}
-
-std::array<Range, detail::kEngramReadCount> read_ranges(
-    std::span<const std::uint16_t> residual, const EngramParams& params) {
-  return {range(residual), range(params.rows.hash_ids), range(params.rows.w_codes),
-          range(params.rows.scales), range(params.wkv.w_codes),
-          range(params.wkv.scale_b), range(params.q_weight_bf16),
-          range(params.k_weight_bf16)};
-}
-
-std::array<Range, detail::kEngramWriteCount> write_ranges(
-    const EngramWorkspace& work, const Counts& size) {
-  return {range(work.rows_bf16.first(size.key_length)),
-          range(work.wkv_linear.input_codes.first(size.key_length)),
-          range(work.wkv_linear.input_scales.first(size.scale_length)),
-          range(work.kv_bf16.first(size.n)),
-          range(work.merged_bits.first(size.hidden))};
-}
-
-void check_storage(std::span<const std::uint16_t> residual, const EngramParams& params,
-                   const EngramWorkspace& work, std::span<std::uint16_t> out,
-                   const detail::EngramTrace* trace, const Counts& size) {
-  const auto reads = read_ranges(residual, params);
-  const auto workspace_prefixes = write_ranges(work, size);
-
-  const Range output_full = range(out);
-  const Range output_prefix = range(out.first(size.hidden));
-  std::array<Range, 15> observation_full{};
-  std::array<Range, 15> observation_prefix{};
-  std::size_t observation_count = 0;
-  if (trace != nullptr) {
-    const auto add = [&](auto values, std::size_t required) {
-      observation_full[observation_count] = range(values);
-      observation_prefix[observation_count] = range(values.first(required));
-      ++observation_count;
-    };
-    add(trace->rows_bf16, size.key_length);
-    add(trace->kv_bf16, size.n);
-    add(trace->h_mean_bits, detail::kEngramCopies);
-    add(trace->h_denominator_bits, detail::kEngramCopies);
-    add(trace->h_inverse_bits, detail::kEngramCopies);
-    add(trace->key_mean_bits, detail::kEngramCopies);
-    add(trace->key_denominator_bits, detail::kEngramCopies);
-    add(trace->key_inverse_bits, detail::kEngramCopies);
-    add(trace->rstd_bits, detail::kEngramCopies);
-    add(trace->dot_accumulator_bits, detail::kEngramCopies);
-    add(trace->dot_rstd_bits, detail::kEngramCopies);
-    add(trace->dot_bits, detail::kEngramCopies);
-    add(trace->sqrt_bits, detail::kEngramCopies);
-    add(trace->gate_bits, detail::kEngramCopies);
-    add(trace->merged_bits, size.hidden);
-  }
-
-  for (std::size_t index = 0; index < workspace_prefixes.size(); ++index) {
-    for (const Range read : reads) {
-      disjoint(workspace_prefixes[index], read);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(workspace_prefixes[previous], workspace_prefixes[index]);
-    }
-    disjoint(workspace_prefixes[index], output_full);
-    for (std::size_t observation = 0; observation < observation_count; ++observation) {
-      disjoint(workspace_prefixes[index], observation_full[observation]);
-    }
-  }
-
-  for (std::size_t observation = 0; observation < observation_count; ++observation) {
-    disjoint(output_full, observation_full[observation]);
-    for (std::size_t previous = 0; previous < observation; ++previous) {
-      disjoint(observation_full[previous], observation_full[observation]);
-    }
-  }
-
-  for (const Range read : reads) {
-    disjoint(output_prefix, read);
-  }
-  for (std::size_t observation = 0; observation < observation_count; ++observation) {
-    for (const Range read : reads) {
-      disjoint(observation_prefix[observation], read);
-    }
   }
 }
 
@@ -364,7 +254,6 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
 
   const Counts size = counts(shape);
   check_metadata(residual, params_snapshot, work_snapshot, out, observation, size);
-  check_storage(residual, params_snapshot, work_snapshot, out, observation, size);
   check_precision(max_precision);
   check_contents(residual, params_snapshot);
 
@@ -484,23 +373,6 @@ EngramCounts validate_engram_metadata(std::span<const std::uint16_t> residual_bf
   check_metadata(residual_bf16, params, work, out, trace, size);
   check_precision(max_precision);
   return size;
-}
-
-EngramInventory engram_inventory(std::span<const std::uint16_t> residual_bf16,
-                                const EngramParams& params,
-                                const EngramWorkspace& work,
-                                const EngramCounts& size) {
-  return EngramInventory{read_ranges(residual_bf16, params),
-                         write_ranges(work, size)};
-}
-
-void validate_engram_storage(std::span<const std::uint16_t> residual_bf16,
-                             const EngramParams& params,
-                             const EngramWorkspace& work,
-                             std::span<std::uint16_t> out,
-                             const EngramTrace* trace,
-                             const EngramCounts& size) {
-  check_storage(residual_bf16, params, work, out, trace, size);
 }
 
 void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,

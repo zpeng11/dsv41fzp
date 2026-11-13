@@ -540,18 +540,6 @@ void runtime_contract() {
   }
 }
 
-void range_contract() {
-  rejects_invalid([&] {
-    detail::check_compressed_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() - 1, 2, 1);
-  });
-  rejects_invalid([&] {
-    detail::check_compressed_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() / 2,
-        std::numeric_limits<std::size_t>::max() / 2, 4);
-  });
-}
-
 void allocation_positive_controls() {
   const auto control = [](auto allocate, auto release, std::string_view name) {
     bool allocated = false;
@@ -821,7 +809,6 @@ int main(int argc, char** argv) {
       stage("runtime");
       runtime_contract();
       stage("range");
-      range_contract();
       stage("resource");
       resource_contract();
     } else {

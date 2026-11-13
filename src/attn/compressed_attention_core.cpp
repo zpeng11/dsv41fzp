@@ -49,7 +49,6 @@ std::uint32_t sparse_scale_bits(std::size_t head_dim) {
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)checked_byte_range(values, message);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -399,28 +398,11 @@ void validate_attention_core_contents(
                       "compressed attention requires finite sink FP32");
 }
 
-void register_attention_core_storage(
-    const AttentionCoreCounts& size, std::span<const std::uint16_t> input,
-    const df::core::AttentionProjectionParams& projection,
-    const df::core::AttentionOutputProjectionParams& output_projection,
-    std::span<const std::uint32_t> sink, const AttentionCoreWorkspace& work,
-    std::span<std::uint16_t> hidden_out,
-    std::span<std::uint16_t> current_kv_out, RangeCollector& ranges,
-    bool outputs_are_workspace, const char* message) {
-  ranges.add_read(input, message);
-  ranges.add_read(projection.q_norm_weight, message);
-  ranges.add_read(projection.kv_norm_weight, message);
-  ranges.add_read(projection.wq_a.w_codes, message);
-  ranges.add_read(projection.wq_a.scale_b, message);
-  ranges.add_read(projection.wq_b.w_codes, message);
-  ranges.add_read(projection.wq_b.scale_b, message);
-  ranges.add_read(projection.wkv.w_codes, message);
-  ranges.add_read(projection.wkv.scale_b, message);
-  ranges.add_read(output_projection.wo_a.weight_bf16, message);
-  ranges.add_read(output_projection.wo_b.w_codes, message);
-  ranges.add_read(output_projection.wo_b.scale_b, message);
-  ranges.add_read(sink, message);
-
+void check_attention_core_capacity(const AttentionCoreCounts& size,
+                                   const AttentionCoreWorkspace& work,
+                                   std::span<std::uint16_t> hidden_out,
+                                   std::span<std::uint16_t> current_kv_out,
+                                   const char* message) {
   const std::size_t slot_values = checked_product(
       size.heads, size.slots, "compressed attention count overflows size_t");
   const std::size_t block_values = checked_product(
@@ -433,8 +415,6 @@ void register_attention_core_storage(
 
   const auto add = [&](auto values, std::size_t used) {
     require_capacity(values, used, message);
-    ranges.add(RangeCollector::kWorkspaceWrite,
-               checked_byte_range(values.first(used), message), message);
   };
 
   const auto& p = work.projection;
@@ -465,10 +445,7 @@ void register_attention_core_storage(
   add(work.rotated_kv_bf16, size.head_dim);
   add(work.kv_codes, size.head_dim);
   add(work.kv_scales, size.head_dim / 32);
-  if (!(outputs_are_workspace &&
-        work.current_kv_bf16.data() == current_kv_out.data())) {
-    add(work.current_kv_bf16, size.head_dim);
-  }
+  add(work.current_kv_bf16, size.head_dim);
   add(work.candidates_bf16, candidate_values);
   add(work.indices, size.slots);
   add(work.attention.score_bits, slot_values);
@@ -490,13 +467,9 @@ void register_attention_core_storage(
   add(o.wo_b.input_codes, size.middle);
   add(o.wo_b.input_scales, size.middle / 32);
   add(o.result_bf16, size.d);
-  if (!(outputs_are_workspace && work.hidden_bf16.data() == hidden_out.data())) {
-    add(work.hidden_bf16, size.d);
-  }
-
-  ranges.add_output(hidden_out, size.d, outputs_are_workspace, message);
-  ranges.add_output(current_kv_out, size.head_dim, outputs_are_workspace,
-                    message);
+  add(work.hidden_bf16, size.d);
+  add(hidden_out, size.d);
+  add(current_kv_out, size.head_dim);
 }
 
 void run_projection_stage(std::span<const std::uint16_t> input,

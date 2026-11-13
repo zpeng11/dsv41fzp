@@ -9,13 +9,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <stdexcept>
 
 // P0058 single-token ratio-1 Full attention over explicit two-way histories.
-// Every descriptor, external payload, capacity and storage relation is
-// preflighted before the first caller write; the candidate selection, block
+// Every descriptor, external payload and capacity is preflighted before the
+// first caller write; the candidate selection, block
 // pool, hidden, current KV and observation spans commit only after every
 // numerical stage succeeds.
 namespace df::attn {
@@ -26,7 +25,6 @@ using detail::AttentionCoreWorkspace;
 using detail::CompressedAttentionHistoryView;
 using detail::FullIndexerHistoryView;
 using detail::FullIndexerShape;
-using detail::RangeCollector;
 using detail::Ratio1AttentionShape;
 using detail::Ratio1AttentionTrace;
 
@@ -106,14 +104,12 @@ FullIndexerShape index_shape(Ratio1AttentionShape shape) {
 FullIndexerHistoryView index_view(
     const CompressedAttentionHistoryView& history) {
   return {history.index_packed, history.index_scales,
-          history.prefix_is_external, history.check_prefix_contents,
-          history.tail_generated};
+          history.check_prefix_contents, history.tail_generated};
 }
 
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)detail::checked_byte_range(values, message);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -167,12 +163,10 @@ void metadata(std::span<const std::uint16_t> input,
       core, params.projection, params.output_projection, params.sink);
 }
 
-void register_trace(const Ratio1AttentionTrace* trace, const Counts& size,
-                    RangeCollector& ranges) {
+void check_trace_capacity(const Ratio1AttentionTrace* trace,
+                          const Counts& size) {
   constexpr const char* kCapacity =
       "ratio1 attention trace capacity is too small";
-  constexpr const char* kOverlap =
-      "ratio1 attention storage ranges overlap";
   const std::size_t candidate_values = detail::checked_product(
       size.core.candidate_rows, size.core.head_dim,
       "ratio1 attention count overflows size_t");
@@ -182,58 +176,34 @@ void register_trace(const Ratio1AttentionTrace* trace, const Counts& size,
   require_capacity(trace->indices, size.core.slots, kCapacity);
   require_capacity(trace->attention_bf16, size.core.q_count, kCapacity);
   require_capacity(trace->inverse_bf16, size.core.q_count, kCapacity);
-  ranges.add_observation(trace->qr_bf16, size.core.q_rank, kOverlap);
-  ranges.add_observation(trace->rotated_q_bf16, size.core.q_count, kOverlap);
-  ranges.add_observation(trace->candidates_bf16, candidate_values, kOverlap);
-  ranges.add_observation(trace->indices, size.core.slots, kOverlap);
-  ranges.add_observation(trace->attention_bf16, size.core.q_count, kOverlap);
-  ranges.add_observation(trace->inverse_bf16, size.core.q_count, kOverlap);
 }
 
-void register_storage(std::span<const std::uint16_t> input,
-                      std::uint32_t position,
-                      const CompressedAttentionHistoryView& history,
-                      const Ratio1AttentionParams& params,
-                      const Ratio1AttentionWorkspace& work,
-                      Ratio1AttentionBuffers out,
-                      const Ratio1AttentionTrace* trace, const Counts& size,
-                      Ratio1AttentionShape shape, RangeCollector& ranges,
-                      bool outputs_are_workspace, unsigned max_precision) {
+void check_capacity(std::span<const std::uint16_t> input,
+                    std::uint32_t position,
+                    const CompressedAttentionHistoryView& history,
+                    const Ratio1AttentionParams& params,
+                    const Ratio1AttentionWorkspace& work,
+                    Ratio1AttentionBuffers out,
+                    const Ratio1AttentionTrace* trace, const Counts& size,
+                    Ratio1AttentionShape shape, unsigned max_precision) {
   constexpr const char* kWorkspace =
       "ratio1 attention workspace capacity is too small";
-  ranges.add_read(history.swa_bf16, kWorkspace);
-  if (history.prefix_is_external) {
-    ranges.add_read(history.main_packed.prefix, kWorkspace);
-    ranges.add_read(history.main_scales.prefix, kWorkspace);
-    ranges.add_read(history.index_packed.prefix, kWorkspace);
-    ranges.add_read(history.index_scales.prefix, kWorkspace);
-    if (history.main_packed.has_tail() && !history.tail_generated) {
-      ranges.add_read(history.main_packed.tail, kWorkspace);
-      ranges.add_read(history.main_scales.tail, kWorkspace);
-      ranges.add_read(history.index_packed.tail, kWorkspace);
-      ranges.add_read(history.index_scales.tail, kWorkspace);
-    }
-  }
-  detail::register_attention_core_storage(
-      size.core, input, params.projection, params.output_projection,
-      params.sink, core_workspace(work), out.hidden_bf16, out.current_kv_bf16,
-      ranges, outputs_are_workspace, kWorkspace);
+  detail::check_attention_core_capacity(size.core, core_workspace(work),
+                                        out.hidden_bf16, out.current_kv_bf16,
+                                        kWorkspace);
 
   require_capacity(work.qr_bf16, size.core.q_rank, kWorkspace);
-  ranges.add_write(work.qr_bf16, size.core.q_rank, kWorkspace);
-  ranges.add_output(out.selected, size.core.selected, outputs_are_workspace,
-                    kWorkspace);
-  ranges.add_output(out.candidate_blocks, size.pool, outputs_are_workspace,
-                    kWorkspace);
+  require_capacity(out.selected, size.core.selected, kWorkspace);
+  require_capacity(out.candidate_blocks, size.pool, kWorkspace);
 
   detail::preflight_candidate_indexer_rows_metadata(
       input, work.qr_bf16.first(size.core.q_rank), position,
       index_view(history), params.indexer, work.indexer, work.selected,
       work.candidate_blocks, nullptr, index_shape(shape), size.rows,
-      max_precision, ranges, true, false, true);
+      max_precision);
 
   if (trace != nullptr) {
-    register_trace(trace, size, ranges);
+    check_trace_capacity(trace, size);
   }
 }
 
@@ -325,20 +295,6 @@ Ratio1AttentionResult run(std::span<const std::uint16_t> input,
 
 namespace detail {
 
-void check_ratio1_attention_range(std::uintptr_t begin, std::size_t count,
-                                  std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument(
-        "ratio1 attention element size must be positive");
-  }
-  const std::size_t bytes = checked_product(
-      count, element_bytes, "ratio1 attention address range overflows size_t");
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument(
-        "ratio1 attention address range overflows uintptr_t");
-  }
-}
-
 Ratio1AttentionResult evaluate_ratio1_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     Ratio1AttentionHistory history, Ratio1AttentionParams params,
@@ -357,12 +313,10 @@ Ratio1AttentionResult evaluate_ratio1_attention(
       {history.index.packed, {}, size.rows},
       {history.index.scales, {}, size.rows},
       true,
-      true,
       false};
   metadata(input_bf16, view, params, size);
-  RangeCollector ranges;
-  register_storage(input_bf16, position, view, params, work, out, observation,
-                   size, shape, ranges, false, max_precision);
+  check_capacity(input_bf16, position, view, params, work, out, observation,
+                 size, shape, max_precision);
   contents(input_bf16, position, view, params, shape, size);
   return run(input_bf16, position, view, params, work, out, observation, shape,
              size, max_precision);
@@ -373,17 +327,15 @@ void preflight_ratio1_attention_view_metadata(
     CompressedAttentionHistoryView history, Ratio1AttentionParams params,
     Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
     const Ratio1AttentionTrace* trace, Ratio1AttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace) {
+    unsigned max_precision) {
   const Ratio1AttentionTrace snapshot =
       trace != nullptr ? *trace : Ratio1AttentionTrace{};
   const Ratio1AttentionTrace* observation =
       trace != nullptr ? &snapshot : nullptr;
   const Counts size = counts(shape, position, max_precision);
   metadata(input_bf16, history, params, size);
-  register_storage(input_bf16, position, history, params, work, out,
-                   observation, size, shape, ranges, outputs_are_workspace,
-                   max_precision);
+  check_capacity(input_bf16, position, history, params, work, out,
+                 observation, size, shape, max_precision);
 }
 
 void validate_ratio1_attention_view_contents(

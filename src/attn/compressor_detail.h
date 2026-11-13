@@ -25,11 +25,6 @@ struct CompressorTrace {
   std::span<std::uint16_t> norm_input_bf16;
 };
 
-// Metadata-only range probe shared by every span check, so callers can exercise
-// count and address overflow without constructing an invalid span.
-void check_compressor_range(std::uintptr_t begin, std::size_t count,
-                            std::size_t element_bytes);
-
 // Shared core behind the public entry. A null trace runs the ordinary path.
 CompressorStep evaluate_compressor_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
@@ -40,16 +35,15 @@ CompressorStep evaluate_compressor_step(
     unsigned max_precision = 12288);
 
 // Split preflight and execution for the cross-step runtime. Metadata covers
-// shape, position, capacities and storage registration without touching payload
-// contents. The runtime registers all components first, validates all external
-// contents second, and only then executes the numerical cores.
+// shape, position and capacities without touching payload contents. The runtime
+// checks all component metadata first, validates all external contents second,
+// and only then executes the numerical cores.
 void preflight_compressor_step_metadata(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressorStateIn state, CompressorParams params,
     CompressorStateOut next_state, CompressorWorkspace work,
     std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
-    CompressorShape shape, unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace);
+    CompressorShape shape, unsigned max_precision);
 
 void validate_compressor_step_contents(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
@@ -63,8 +57,7 @@ CompressorStep preflight_compressor_step(
     CompressorStateIn state, CompressorParams params,
     CompressorStateOut next_state, CompressorWorkspace work,
     std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
-    CompressorShape shape, unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace);
+    CompressorShape shape, unsigned max_precision);
 
 CompressorStep run_compressor_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

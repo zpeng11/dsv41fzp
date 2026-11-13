@@ -21,8 +21,7 @@
 #include <stdexcept>
 
 // P0052 single-token Full compressed attention. Every descriptor, external
-// payload, capacity and storage relation is preflighted before the first
-// caller write; both formal outputs and observation spans commit only after
+// payload and capacity is preflighted before the first caller write; both formal outputs and observation spans commit only after
 // every numerical stage succeeds.
 namespace df::attn {
 namespace {
@@ -118,10 +117,6 @@ Counts counts(detail::CompressedAttentionShape shape, std::uint32_t position,
   return size;
 }
 
-struct Range {
-  std::uintptr_t begin, end;
-};
-
 detail::AttentionCoreCounts core_counts(const Counts& size) {
   return {size.d,           size.q_rank,        size.heads,
           size.head_dim,    size.groups,        size.o_rank,
@@ -154,19 +149,8 @@ detail::AttentionCoreWorkspace core_workspace(
 }
 
 template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  detail::check_compressed_attention_range(begin, values.size(), sizeof(T));
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("compressed attention nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
-
-template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -289,86 +273,56 @@ void require_capacity_metadata(const Counts& size,
 FullIndexerWorkspace indexer_work(const CompressedAttentionWorkspace& work,
                                   const Counts& size);
 
-void register_storage(std::span<const std::uint16_t> input,
-                      const detail::CompressedAttentionHistoryView& history,
-                      std::uint32_t position,
-                      const CompressedAttentionParams& params,
-                      const CompressedAttentionWorkspace& work,
-                      std::span<std::uint16_t> hidden_out,
-                      std::span<std::uint16_t> current_kv_out,
-                      const detail::CompressedAttentionTrace* trace,
-                      const Counts& size, detail::RangeCollector& ranges,
-                      bool outputs_are_workspace, unsigned max_precision) {
+void check_capacity(std::span<const std::uint16_t> input,
+                    const detail::CompressedAttentionHistoryView& history,
+                    std::uint32_t position,
+                    const CompressedAttentionParams& params,
+                    const CompressedAttentionWorkspace& work,
+                    std::span<std::uint16_t> hidden_out,
+                    std::span<std::uint16_t> current_kv_out,
+                    const detail::CompressedAttentionTrace* trace,
+                    const Counts& size, unsigned max_precision) {
   constexpr const char* kWorkspace =
       "compressed attention workspace or trace capacity is too small";
-  ranges.add_read(history.swa_bf16, kWorkspace);
-  if (history.prefix_is_external) {
-    ranges.add_read(history.main_packed.prefix, kWorkspace);
-    ranges.add_read(history.main_scales.prefix, kWorkspace);
-    ranges.add_read(history.index_packed.prefix, kWorkspace);
-    ranges.add_read(history.index_scales.prefix, kWorkspace);
-    if (history.main_packed.has_tail() && !history.tail_generated) {
-      ranges.add_read(history.main_packed.tail, kWorkspace);
-      ranges.add_read(history.main_scales.tail, kWorkspace);
-      ranges.add_read(history.index_packed.tail, kWorkspace);
-      ranges.add_read(history.index_scales.tail, kWorkspace);
-    }
-  }
-  ranges.add_read(params.indexer.wq_b.w_codes, kWorkspace);
-  ranges.add_read(params.indexer.wq_b.scale_b, kWorkspace);
-  ranges.add_read(params.indexer.weights_proj_bf16, kWorkspace);
-  detail::register_attention_core_storage(
-      core_counts(size), input, params.projection, params.output_projection,
-      params.sink, core_workspace(work), hidden_out, current_kv_out, ranges,
-      outputs_are_workspace, kWorkspace);
-  ranges.add_write(work.qr_bf16, size.q_rank, kWorkspace);
+  detail::check_attention_core_capacity(core_counts(size),
+                                        core_workspace(work), hidden_out,
+                                        current_kv_out, kWorkspace);
+  require_capacity(work.qr_bf16, size.q_rank, kWorkspace);
 
   const std::size_t candidate_values =
       product(size.candidate_rows, size.head_dim);
 
   if (trace != nullptr) {
-    ranges.add_observation(trace->qr_bf16, size.q_rank,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->projected_q_bf16, size.q_count,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->projected_kv_bf16, size.head_dim,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->rotated_q_bf16, size.q_count,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->rotated_kv_bf16, size.head_dim,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->kv_codes, size.head_dim,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->kv_scales, size.head_dim / 32,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->selected, size.selected,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->candidates_bf16, candidate_values,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->indices, size.slots,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->attention_bf16, size.q_count,
-                           "compressed attention storage ranges overlap");
-    ranges.add_observation(trace->inverse_bf16, size.q_count,
-                           "compressed attention storage ranges overlap");
+    require_capacity(trace->qr_bf16, size.q_rank, kWorkspace);
+    require_capacity(trace->projected_q_bf16, size.q_count, kWorkspace);
+    require_capacity(trace->projected_kv_bf16, size.head_dim, kWorkspace);
+    require_capacity(trace->rotated_q_bf16, size.q_count, kWorkspace);
+    require_capacity(trace->rotated_kv_bf16, size.head_dim, kWorkspace);
+    require_capacity(trace->kv_codes, size.head_dim, kWorkspace);
+    require_capacity(trace->kv_scales, size.head_dim / 32, kWorkspace);
+    require_capacity(trace->selected, size.selected, kWorkspace);
+    require_capacity(trace->candidates_bf16, candidate_values, kWorkspace);
+    require_capacity(trace->indices, size.slots, kWorkspace);
+    require_capacity(trace->attention_bf16, size.q_count, kWorkspace);
+    require_capacity(trace->inverse_bf16, size.q_count, kWorkspace);
   }
 
   const detail::FullIndexerHistoryView index_view{
-      history.index_packed, history.index_scales, history.prefix_is_external,
+      history.index_packed, history.index_scales,
       history.check_prefix_contents, history.tail_generated};
   if (size.compressed_rows == 0) {
     detail::preflight_full_indexer_view_metadata(
         input, work.qr_bf16.first(size.q_rank), position, index_view,
         params.indexer, FullIndexerWorkspace{}, {}, nullptr,
         {size.d, size.q_rank, size.index_heads, size.index_head_dim},
-        max_precision, ranges, true, false);
+        max_precision);
   } else {
     detail::preflight_full_indexer_view_metadata(
         input, work.qr_bf16.first(size.q_rank), position, index_view,
         params.indexer, indexer_work(work, size),
         work.selected.first(size.selected), nullptr,
         {size.d, size.q_rank, size.index_heads, size.index_head_dim},
-        max_precision, ranges, true, false);
+        max_precision);
   }
 }
 
@@ -439,7 +393,7 @@ void validate_contents(std::span<const std::uint16_t> input,
   check_external_index_history(history, size);
 
   const detail::FullIndexerHistoryView index_view{
-      history.index_packed, history.index_scales, history.prefix_is_external,
+      history.index_packed, history.index_scales,
       history.check_prefix_contents, history.tail_generated};
   detail::validate_full_indexer_view_contents(
       input, std::span<const std::uint16_t>{}, position, index_view,
@@ -523,14 +477,12 @@ void preflight_metadata_impl(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const detail::CompressedAttentionTrace* trace,
-    detail::CompressedAttentionShape shape, unsigned max_precision,
-    detail::RangeCollector& ranges, bool outputs_are_workspace) {
+    detail::CompressedAttentionShape shape, unsigned max_precision) {
   const Counts size = counts(shape, position, max_precision);
   validate_metadata(input, history, params, size);
   require_capacity_metadata(size, work);
-  register_storage(input, history, position, params, work, hidden_out,
-                   current_kv_out, trace, size, ranges, outputs_are_workspace,
-                   max_precision);
+  check_capacity(input, history, position, params, work, hidden_out,
+                 current_kv_out, trace, size, max_precision);
 }
 
 void validate_contents_impl(
@@ -580,8 +532,7 @@ void run_compressed_attention(
   if (size.compressed_rows != 0) {
     const detail::FullIndexerHistoryView index_view{
         history.index_packed, history.index_scales,
-        history.prefix_is_external, history.check_prefix_contents,
-        history.tail_generated};
+        history.check_prefix_contents, history.tail_generated};
     df::attn::detail::run_full_indexer_view(
         input, qr, position, index_view, params.indexer,
         indexer_work(work, size), selected, nullptr,
@@ -617,12 +568,9 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
       {history.index.packed, {}, rows},
       {history.index.scales, {}, rows},
       true,
-      true,
       false};
-  detail::RangeCollector ranges;
   preflight_metadata_impl(input, position, view, params, work, hidden_out,
-                          current_kv_out, trace, shape, max_precision, ranges,
-                          false);
+                          current_kv_out, trace, shape, max_precision);
   validate_contents_impl(input, position, view, params, shape, max_precision);
   run_compressed_attention(input, position, view, params, work, hidden_out,
                            current_kv_out, trace, shape, max_precision);
@@ -631,19 +579,6 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
 }  // namespace
 
 namespace detail {
-
-void check_compressed_attention_range(std::uintptr_t begin, std::size_t count,
-                                      std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument(
-        "compressed attention element size must be positive");
-  }
-  const std::size_t bytes = product(count, element_bytes);
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument(
-        "compressed attention address range overflows uintptr_t");
-  }
-}
 
 void evaluate_compressed_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
@@ -673,11 +608,10 @@ void preflight_compressed_attention_view_metadata(
     CompressedAttentionWorkspace work, std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const CompressedAttentionTrace* trace, CompressedAttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace) {
+    unsigned max_precision) {
   preflight_metadata_impl(input_bf16, position, history, params, work,
                           hidden_out, current_kv_out, trace, shape,
-                          max_precision, ranges, outputs_are_workspace);
+                          max_precision);
 }
 
 void validate_compressed_attention_view_contents(
@@ -701,11 +635,10 @@ void preflight_compressed_attention_view(
     CompressedAttentionWorkspace work, std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const CompressedAttentionTrace* trace, CompressedAttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace) {
+    unsigned max_precision) {
   preflight_metadata_impl(input_bf16, position, history, params, work,
                           hidden_out, current_kv_out, trace, shape,
-                          max_precision, ranges, outputs_are_workspace);
+                          max_precision);
   validate_contents_impl(input_bf16, position, history, params, shape,
                          max_precision);
 }

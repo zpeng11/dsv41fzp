@@ -18,7 +18,6 @@ namespace df::attn {
 namespace {
 
 using Dims = detail::ReindexIndexerShape;
-using detail::RangeCollector;
 using detail::ReindexIndexerTrace;
 
 constexpr std::size_t kGroup = 32;
@@ -116,54 +115,14 @@ void require_finite_bf16(std::span<const std::uint16_t> values,
   }
 }
 
-template <class T>
-void check_descriptor(std::span<T> values) {
-  (void)detail::checked_byte_range(
-      values, "reindex indexer storage range is invalid");
-}
-
 void metadata(std::span<const std::uint16_t> x,
               std::span<const std::uint16_t> qr,
               FullIndexerHistory history, CandidatePool pool,
               const FullIndexerParams& params,
               const ReindexIndexerWorkspace& work,
               std::span<std::int32_t> selected_out,
-              const ReindexIndexerTrace* trace, const Counts& size,
-              RangeCollector& ranges, bool output_as_workspace,
-              bool qr_generated) {
+              const ReindexIndexerTrace* trace, const Counts& size) {
   df::quant::detail::validate_fp8_matrix(params.wq_b);
-  check_descriptor(x);
-  check_descriptor(qr);
-  check_descriptor(params.weights_proj_bf16);
-  check_descriptor(history.packed);
-  check_descriptor(history.scales);
-  check_descriptor(pool.blocks);
-  check_descriptor(work.q_projection.input_codes);
-  check_descriptor(work.q_projection.input_scales);
-  check_descriptor(work.weights_projection.accumulator_bits);
-  check_descriptor(work.q_rope.rotated_bits);
-  check_descriptor(work.q_projected_bf16);
-  check_descriptor(work.q_rotated_bf16);
-  check_descriptor(work.q_reconstructed_bf16);
-  check_descriptor(work.q_packed);
-  check_descriptor(work.q_scales);
-  check_descriptor(work.weights_projected_bf16);
-  check_descriptor(work.weights_scaled_bf16);
-  check_descriptor(work.k_row_bf16);
-  check_descriptor(work.pool_score_bf16);
-  check_descriptor(work.pool_slots);
-  check_descriptor(work.selected);
-  check_descriptor(selected_out);
-  if (trace != nullptr) {
-    check_descriptor(trace->q_projected_bf16);
-    check_descriptor(trace->q_rotated_bf16);
-    check_descriptor(trace->q_packed);
-    check_descriptor(trace->q_scales);
-    check_descriptor(trace->weights_projected_bf16);
-    check_descriptor(trace->weights_scaled_bf16);
-    check_descriptor(trace->pool_slots);
-    check_descriptor(trace->pool_score_bf16);
-  }
 
   if (x.size() != size.dim || qr.size() != size.q_rank ||
       params.weights_proj_bf16.size() != size.weight_count ||
@@ -216,49 +175,6 @@ void metadata(std::span<const std::uint16_t> x,
        trace->pool_score_bf16.size() < size.pool_slots)) {
     throw std::invalid_argument(
         "reindex indexer trace capacity is too small");
-  }
-
-  constexpr const char* kOverlap = "reindex indexer storage ranges overlap";
-  ranges.add_read(x, kOverlap);
-  if (!qr_generated) {
-    ranges.add_read(qr, kOverlap);
-  }
-  ranges.add_read(params.weights_proj_bf16, kOverlap);
-  ranges.add_read(params.wq_b.w_codes, kOverlap);
-  ranges.add_read(params.wq_b.scale_b, kOverlap);
-  ranges.add_read(history.packed, kOverlap);
-  ranges.add_read(history.scales, kOverlap);
-  ranges.add_read(pool.blocks, kOverlap);
-
-  ranges.add_write(work.q_projection.input_codes, size.q_rank, kOverlap);
-  ranges.add_write(work.q_projection.input_scales, size.q_rank / kGroup,
-                   kOverlap);
-  ranges.add_write(work.weights_projection.accumulator_bits, size.heads,
-                   kOverlap);
-  ranges.add_write(work.q_rope.rotated_bits, df::core::kRopeDim, kOverlap);
-  ranges.add_write(work.q_projected_bf16, size.q_count, kOverlap);
-  ranges.add_write(work.q_rotated_bf16, size.q_count, kOverlap);
-  ranges.add_write(work.q_reconstructed_bf16, size.q_count, kOverlap);
-  ranges.add_write(work.q_packed, size.q_packed_count, kOverlap);
-  ranges.add_write(work.q_scales, size.q_scale_count, kOverlap);
-  ranges.add_write(work.weights_projected_bf16, size.heads, kOverlap);
-  ranges.add_write(work.weights_scaled_bf16, size.heads, kOverlap);
-  ranges.add_write(work.k_row_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.pool_score_bf16, size.pool_slots, kOverlap);
-  ranges.add_write(work.pool_slots, size.pool_slots, kOverlap);
-  ranges.add_write(work.selected, size.emitted, kOverlap);
-  ranges.add_output(selected_out, size.emitted, output_as_workspace,
-                    kOverlap);
-  if (trace != nullptr) {
-    ranges.add_observation(trace->q_projected_bf16, size.q_count, kOverlap);
-    ranges.add_observation(trace->q_rotated_bf16, size.q_count, kOverlap);
-    ranges.add_observation(trace->q_packed, size.q_packed_count, kOverlap);
-    ranges.add_observation(trace->q_scales, size.q_scale_count, kOverlap);
-    ranges.add_observation(trace->weights_projected_bf16, size.heads,
-                          kOverlap);
-    ranges.add_observation(trace->weights_scaled_bf16, size.heads, kOverlap);
-    ranges.add_observation(trace->pool_slots, size.pool_slots, kOverlap);
-    ranges.add_observation(trace->pool_score_bf16, size.pool_slots, kOverlap);
   }
 }
 
@@ -435,9 +351,8 @@ std::span<const std::int32_t> evaluate(
         "reindex indexer certification budget is outside [1,12288]");
   }
   const Counts size = counts(shape, position);
-  RangeCollector ranges;
   metadata(x_bf16, qr_bf16, history, pool, params, work, selected_out,
-           observation, size, ranges, false, false);
+           observation, size);
   contents(x_bf16, qr_bf16, history, pool, params, size, false);
   const std::size_t emitted =
       run_reindex_core(x_bf16, qr_bf16, position, history, pool, params, work,
@@ -488,15 +403,14 @@ void preflight_reindex_indexer_rows_metadata(
     FullIndexerHistory history, CandidatePool pool, FullIndexerParams params,
     ReindexIndexerWorkspace work, std::span<std::int32_t> selected_out,
     const ReindexIndexerTrace* trace, ReindexIndexerShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool output_as_workspace,
-    bool qr_generated) {
+    unsigned max_precision) {
   if (max_precision == 0 || max_precision > kMaximumPrecision) {
     throw std::invalid_argument(
         "reindex indexer certification budget is outside [1,12288]");
   }
   const Counts size = counts(shape, position);
   metadata(x_bf16, qr_bf16, history, pool, params, work, selected_out, trace,
-           size, ranges, output_as_workspace, qr_generated);
+           size);
 }
 
 void validate_reindex_indexer_rows_contents(
@@ -523,14 +437,6 @@ std::size_t select_reindex_pool(std::span<const std::uint16_t> scores,
   if (selected.size() < emitted) {
     throw std::invalid_argument(
         "reindex indexer selection capacity is too small");
-  }
-  constexpr const char* kOverlap = "reindex indexer selection ranges overlap";
-  const auto selected_range = checked_byte_range(selected, kOverlap);
-  const auto scores_range = checked_byte_range(scores, kOverlap);
-  const auto slots_range = checked_byte_range(slots, kOverlap);
-  if (overlaps(selected_range, scores_range) ||
-      overlaps(selected_range, slots_range)) {
-    throw std::invalid_argument(kOverlap);
   }
   for (const std::uint16_t score : scores) {
     if (!finite_bf16(score)) {

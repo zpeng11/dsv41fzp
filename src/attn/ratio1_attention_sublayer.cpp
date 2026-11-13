@@ -18,10 +18,6 @@
 namespace df::attn {
 namespace {
 
-using detail::ByteRange;
-using detail::RangeCollector;
-
-constexpr const char* kOverlap = "ratio1 sublayer storage ranges overlap";
 constexpr const char* kCapacity = "ratio1 sublayer capacity is too small";
 constexpr const char* kShape = "ratio1 sublayer shape does not match the model";
 constexpr const char* kCount = "ratio1 sublayer count overflows size_t";
@@ -37,7 +33,6 @@ std::size_t product(std::size_t left, std::size_t right) {
 
 template <class T>
 void require_capacity(std::span<T> values, std::size_t count) {
-  (void)detail::checked_byte_range(values, kCapacity);
   if (values.size() < count) {
     throw std::invalid_argument(kCapacity);
   }
@@ -184,54 +179,9 @@ Ratio1AttentionSublayerResult evaluate_ratio1_attention_sublayer_step(
       out_snapshot.current_kv_bf16, out_snapshot.selected,
       out_snapshot.candidate_blocks};
 
-  RangeCollector ranges;
-  // normalized is produced into the caller workspace below; the runtime treats
-  // it as its step input, so it must stay disjoint from every caller read while
-  // the collector checks it against every write.
   preflight_ratio1_runtime_metadata(
       normalized, position, state, params_snapshot.attention,
-      work_snapshot.attention, published, nullptr, shape, max_precision, ranges,
-      true);
-
-  const std::array<ByteRange, 5> state_full = {
-      checked_byte_range(state.compressed.main_packed, kOverlap),
-      checked_byte_range(state.compressed.main_scales, kOverlap),
-      checked_byte_range(state.compressed.index_packed, kOverlap),
-      checked_byte_range(state.compressed.index_scales, kOverlap),
-      checked_byte_range(state.swa_bf16, kOverlap)};
-  const ByteRange generated_write = checked_byte_range(normalized, kOverlap);
-  const auto add_read = [&](auto values) {
-    const ByteRange value = checked_byte_range(values, kOverlap);
-    for (const ByteRange state_range : state_full) {
-      if (overlaps(value, state_range)) {
-        throw std::invalid_argument(kOverlap);
-      }
-    }
-    if (overlaps(value, generated_write)) {
-      throw std::invalid_argument(kOverlap);
-    }
-    ranges.add(RangeCollector::kRead, value, kOverlap);
-  };
-  add_read(residual);
-  add_read(incoming_pre);
-  add_read(params_snapshot.hc.fn_bits);
-  add_read(params_snapshot.hc.scale_bits);
-  add_read(params_snapshot.hc.base_bits);
-  add_read(params_snapshot.norm_weight);
-
-  ranges.add_write(work_snapshot.pre.collapsed_bits, shape.d, kOverlap);
-  ranges.add_write(work_snapshot.norm.normalized_bits, shape.d, kOverlap);
-  ranges.add_write(work_snapshot.norm.weighted_bits, shape.d, kOverlap);
-  ranges.add_write(work_snapshot.post.expanded_bits, length, kOverlap);
-  ranges.add_write(work_snapshot.post.mixed_bits, length, kOverlap);
-  ranges.add_write(work_snapshot.post.merged_bits, length, kOverlap);
-  ranges.add_write(work_snapshot.collapsed_bf16, shape.d, kOverlap);
-  ranges.add_strict_output(out_snapshot.residual_bf16, kOverlap);
-  if (observation != nullptr) {
-    ranges.add_strict_observation(observation->collapsed_bf16, kOverlap);
-    ranges.add_strict_observation(observation->normalized_bf16, kOverlap);
-    ranges.add_strict_observation(observation->attention_hidden_bf16, kOverlap);
-  }
+      work_snapshot.attention, published, nullptr, shape, max_precision);
 
   validate_contents(residual, incoming_pre, params_snapshot);
   validate_ratio1_runtime_prefix_contents(position, state,

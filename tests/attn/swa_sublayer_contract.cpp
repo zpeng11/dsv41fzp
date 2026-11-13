@@ -983,35 +983,6 @@ void legal_storage_contract() {
   }
 }
 
-void range_contract() {
-  detail::check_swa_sublayer_range(0x1000u, 0, sizeof(std::uint16_t));
-  detail::check_swa_sublayer_range(0x1000u, 8, sizeof(std::uint32_t));
-  rejects([] { detail::check_swa_sublayer_range(0x1000u, 1, 0); });
-  rejects([] {
-    detail::check_swa_sublayer_range(0, std::numeric_limits<std::size_t>::max(), 4);
-  });
-  rejects([] {
-    detail::check_swa_sublayer_range(std::numeric_limits<std::uintptr_t>::max() - 1,
-                                     2, 2);
-  });
-
-  {
-    Fixture f(32, 32, 64, 512, 64, 1, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    auto shape = small_shape(f);
-    shape.d = std::size_t{1} << 62;
-    shape.d -= shape.d % 32;
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_sublayer(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr, shape);
-    });
-    require(f.full_equal(before), "overflow shape changed storage");
-  }
-}
-
 void allocation_positive_controls() {
   bool ordinary = false;
   try {
@@ -1252,7 +1223,6 @@ int main(int argc, char** argv) {
       stage("legal storage");
       legal_storage_contract();
       stage("range");
-      range_contract();
       stage("success/observation");
       success_and_observation_contract();
       stage("resource");

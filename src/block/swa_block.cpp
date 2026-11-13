@@ -21,41 +21,14 @@ namespace df::block {
 namespace {
 
 using df::attn::detail::SwaSublayerCounts;
-using df::attn::detail::SwaSublayerInventory;
 using df::core::detail::FfnShape;
 using detail::SwaBlockShape;
 using detail::SwaBlockTrace;
 
-constexpr std::size_t kBlockWriteCount = detail::kSwaBlockWriteCount;
-constexpr std::size_t kTracePrefixCount = 2;
-constexpr std::size_t kFormalOutputCount = 2;
-
-static_assert(kBlockWriteCount == 57,
-              "block preflight must cover the Attention sublayer and its two temporaries");
-
-using Range = detail::SwaBlockRange;
-
-template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("SWA block nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
-
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument("SWA block workspace, output or trace capacity is too small");
-  }
-}
-
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end &&
-      left.begin < right.end && right.begin < left.end) {
-    throw std::invalid_argument("SWA block storage ranges overlap");
   }
 }
 
@@ -114,100 +87,13 @@ Sizes validate_metadata(std::span<const std::uint16_t> residual,
   return {attention, ffn};
 }
 
-// Writes are the 55 Attention workspace prefixes and the two block temporaries.
-// Formal outputs are not part of this list.
-detail::SwaBlockWrites block_writes(
-    const SwaSublayerInventory& attention_inventory,
-    const SwaBlockWorkspace& work, const Sizes& sizes) {
-  detail::SwaBlockWrites writes{};
-  std::size_t count = 0;
-  const auto push = [&](Range value) {
-    if (count == writes.size()) {
-      throw std::logic_error("SWA block write inventory overflows");
-    }
-    writes[count++] = value;
-  };
-  for (const auto item : attention_inventory.writes) {
-    push({item.begin, item.end});
-  }
-  push(range(work.attention_residual_bf16.first(sizes.attention.length)));
-  push(range(work.current_kv_bf16.first(sizes.attention.head_dim)));
-  if (count != writes.size()) {
-    throw std::logic_error("SWA block write inventory is inconsistent");
-  }
-  return writes;
-}
-
-// Storage phase: Attention caller ranges, effective prefixes and the block
-// outputs are checked before any content byte is read. The generated Attention
-// residual is represented only by its span; it is neither initialized nor
-// consumed here.
-void validate_storage(std::span<const std::uint16_t> residual,
-                      std::span<const std::uint32_t> incoming_pre,
-                      std::span<const std::uint16_t> history,
-                      const SwaBlockParams& params,
-                      const SwaBlockWorkspace& work,
-                      std::span<std::uint16_t> out,
-                      std::span<std::uint16_t> current_kv_out,
-                      const SwaBlockTrace* trace, const Sizes& sizes) {
-  const auto attention_inventory = df::attn::detail::swa_sublayer_inventory(
-      residual, incoming_pre, history, params.attention, work.attention,
+// The Attention workspace and the two block temporaries hold every effective
+// prefix the Attention sublayer writes.
+void check_capacity(const SwaBlockWorkspace& work, const Sizes& sizes) {
+  df::attn::detail::check_swa_sublayer_capacity(
+      work.attention, work.attention_residual_bf16.first(sizes.attention.length),
+      work.current_kv_bf16.first(sizes.attention.head_dim), nullptr,
       sizes.attention);
-  const auto attention_residual =
-      work.attention_residual_bf16.first(sizes.attention.length);
-  const auto block_current_kv =
-      work.current_kv_bf16.first(sizes.attention.head_dim);
-
-  df::attn::detail::validate_swa_sublayer_storage(
-      residual, incoming_pre, history, params.attention, work.attention,
-      attention_residual, block_current_kv, nullptr, sizes.attention);
-
-  const auto writes = block_writes(attention_inventory, work, sizes);
-
-  std::array<Range, kTracePrefixCount + kFormalOutputCount> full_outputs{};
-  std::size_t full_count = 0;
-  full_outputs[full_count++] = range(out);
-  full_outputs[full_count++] = range(current_kv_out);
-  if (trace != nullptr) {
-    full_outputs[full_count++] = range(trace->attention_residual_bf16);
-    full_outputs[full_count++] = range(trace->attention_pre_bits);
-  }
-
-  std::array<Range, kTracePrefixCount + kFormalOutputCount> prefixes{};
-  std::size_t prefix_count = 0;
-  prefixes[prefix_count++] = range(out.first(sizes.attention.length));
-  prefixes[prefix_count++] =
-      range(current_kv_out.first(sizes.attention.head_dim));
-  if (trace != nullptr) {
-    prefixes[prefix_count++] =
-        range(trace->attention_residual_bf16.first(sizes.attention.length));
-    prefixes[prefix_count++] =
-        range(trace->attention_pre_bits.first(df::core::kMhcCopies));
-  }
-
-  for (std::size_t index = 0; index < writes.size(); ++index) {
-    for (const auto read : attention_inventory.reads) {
-      disjoint(writes[index], {read.begin, read.end});
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(writes[index], writes[previous]);
-    }
-    for (std::size_t output = 0; output < full_count; ++output) {
-      disjoint(writes[index], full_outputs[output]);
-    }
-  }
-
-  for (std::size_t index = 0; index < full_count; ++index) {
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(full_outputs[index], full_outputs[previous]);
-    }
-  }
-
-  for (std::size_t index = 0; index < prefix_count; ++index) {
-    for (const auto read : attention_inventory.reads) {
-      disjoint(prefixes[index], {read.begin, read.end});
-    }
-  }
 }
 
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
@@ -226,8 +112,7 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
   const Sizes sizes = validate_metadata(
       residual, incoming_pre, position, history, params_snapshot, work_snapshot,
       out, current_kv_out, active_trace, shape, max_precision);
-  validate_storage(residual, incoming_pre, history, params_snapshot,
-                   work_snapshot, out, current_kv_out, active_trace, sizes);
+  check_capacity(work_snapshot, sizes);
 
   df::attn::detail::validate_swa_sublayer_contents(
       residual, incoming_pre, history, params_snapshot.attention);
@@ -278,21 +163,9 @@ SwaBlockCounts validate_swa_block_metadata(
                            max_precision);
 }
 
-SwaBlockWrites swa_block_writes(
-    const df::attn::detail::SwaSublayerInventory& attention_inventory,
-    const SwaBlockWorkspace& work, const SwaBlockCounts& counts) {
-  return block_writes(attention_inventory, work, counts);
-}
-
-void validate_swa_block_storage(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre,
-    std::span<const std::uint16_t> history, const SwaBlockParams& params,
-    const SwaBlockWorkspace& work, std::span<std::uint16_t> out,
-    std::span<std::uint16_t> current_kv_out, const SwaBlockTrace* trace,
-    const SwaBlockCounts& counts) {
-  validate_storage(residual, incoming_pre, history, params, work, out,
-                   current_kv_out, trace, counts);
+void check_swa_block_capacity(const SwaBlockWorkspace& work,
+                              const SwaBlockCounts& counts) {
+  check_capacity(work, counts);
 }
 
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_block(

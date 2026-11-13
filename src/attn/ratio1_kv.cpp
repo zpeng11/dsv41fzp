@@ -17,7 +17,6 @@ namespace {
 
 using Dims = detail::Ratio1KvShape;
 using Trace = detail::Ratio1KvTrace;
-using detail::RangeCollector;
 
 constexpr std::size_t kMainGroup = 16;
 constexpr std::size_t kIndexGroup = 32;
@@ -96,15 +95,6 @@ Counts counts(Dims shape, std::uint32_t position) {
 void metadata(std::span<const std::uint16_t> x, const Ratio1KvParams& params,
               const Ratio1KvWorkspace& work, Ratio1KvRows out,
               const Trace* trace, const Counts& size) {
-  const auto check_descriptor = [](auto values) {
-    (void)detail::checked_byte_range(
-        values, "ratio-1 KV storage range is invalid");
-  };
-  check_descriptor(x);
-  check_descriptor(params.wkv_weight_bf16);
-  check_descriptor(params.norm_weight_bf16);
-  check_descriptor(params.wk_weight_bf16);
-  check_descriptor(params.k_norm_weight_bf16);
   if (x.size() != size.dim ||
       params.wkv_weight_bf16.size() != size.projected_weight_count ||
       params.norm_weight_bf16.size() != size.head_dim ||
@@ -114,35 +104,6 @@ void metadata(std::span<const std::uint16_t> x, const Ratio1KvParams& params,
         "ratio-1 KV parameter lengths do not match shape");
   }
 
-  check_descriptor(work.projection.accumulator_bits);
-  check_descriptor(work.index_projection.accumulator_bits);
-  check_descriptor(work.norm.normalized_bits);
-  check_descriptor(work.norm.weighted_bits);
-  check_descriptor(work.index_norm.normalized_bits);
-  check_descriptor(work.index_norm.weighted_bits);
-  check_descriptor(work.index_rope.rotated_bits);
-  check_descriptor(work.main_rope.rotated_bits);
-  check_descriptor(work.projected_bf16);
-  check_descriptor(work.latent_bf16);
-  check_descriptor(work.index_projected_bf16);
-  check_descriptor(work.index_normalized_bf16);
-  check_descriptor(work.index_rotated_bf16);
-  check_descriptor(work.main_rotated_bf16);
-  check_descriptor(work.staged.main_packed);
-  check_descriptor(work.staged.main_scales);
-  check_descriptor(work.staged.index_packed);
-  check_descriptor(work.staged.index_scales);
-  check_descriptor(out.main_packed);
-  check_descriptor(out.main_scales);
-  check_descriptor(out.index_packed);
-  check_descriptor(out.index_scales);
-  if (trace != nullptr) {
-    check_descriptor(trace->latent_bf16);
-    check_descriptor(trace->main_rotated_bf16);
-    check_descriptor(trace->index_projected_bf16);
-    check_descriptor(trace->index_normalized_bf16);
-    check_descriptor(trace->index_rotated_bf16);
-  }
 
   if (work.projection.accumulator_bits.size() < size.head_dim ||
       work.index_projection.accumulator_bits.size() < size.index_head_dim ||
@@ -177,62 +138,6 @@ void metadata(std::span<const std::uint16_t> x, const Ratio1KvParams& params,
        trace->index_normalized_bf16.size() < size.index_head_dim ||
        trace->index_rotated_bf16.size() < size.index_head_dim)) {
     throw std::invalid_argument("ratio-1 KV trace capacity is too small");
-  }
-}
-
-void register_storage(std::span<const std::uint16_t> x,
-                      const Ratio1KvParams& params,
-                      const Ratio1KvWorkspace& work, Ratio1KvRows out,
-                      const Trace* trace, const Counts& size,
-                      RangeCollector& ranges, bool outputs_are_workspace) {
-  constexpr const char* kOverlap = "ratio-1 KV storage ranges overlap";
-  ranges.add_read(x, kOverlap);
-  ranges.add_read(params.wkv_weight_bf16, kOverlap);
-  ranges.add_read(params.norm_weight_bf16, kOverlap);
-  ranges.add_read(params.wk_weight_bf16, kOverlap);
-  ranges.add_read(params.k_norm_weight_bf16, kOverlap);
-
-  ranges.add_write(work.projection.accumulator_bits, size.head_dim, kOverlap);
-  ranges.add_write(work.index_projection.accumulator_bits,
-                   size.index_head_dim, kOverlap);
-  ranges.add_write(work.norm.normalized_bits, size.head_dim, kOverlap);
-  ranges.add_write(work.norm.weighted_bits, size.head_dim, kOverlap);
-  ranges.add_write(work.index_norm.normalized_bits, size.index_head_dim,
-                   kOverlap);
-  ranges.add_write(work.index_norm.weighted_bits, size.index_head_dim,
-                   kOverlap);
-  ranges.add_write(work.index_rope.rotated_bits, kRopeWidth, kOverlap);
-  ranges.add_write(work.main_rope.rotated_bits, kRopeWidth, kOverlap);
-  ranges.add_write(work.projected_bf16, size.head_dim, kOverlap);
-  ranges.add_write(work.latent_bf16, size.head_dim, kOverlap);
-  ranges.add_write(work.index_projected_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.index_normalized_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.index_rotated_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.main_rotated_bf16, size.head_dim, kOverlap);
-  ranges.add_write(work.staged.main_packed, size.main_packed_count, kOverlap);
-  ranges.add_write(work.staged.main_scales, size.main_scale_count, kOverlap);
-  ranges.add_write(work.staged.index_packed, size.index_packed_count,
-                   kOverlap);
-  ranges.add_write(work.staged.index_scales, size.index_scale_count,
-                   kOverlap);
-
-  ranges.add_output(out.main_packed, size.main_packed_count,
-                    outputs_are_workspace, kOverlap);
-  ranges.add_output(out.main_scales, size.main_scale_count,
-                    outputs_are_workspace, kOverlap);
-  ranges.add_output(out.index_packed, size.index_packed_count,
-                    outputs_are_workspace, kOverlap);
-  ranges.add_output(out.index_scales, size.index_scale_count,
-                    outputs_are_workspace, kOverlap);
-  if (trace != nullptr) {
-    ranges.add_observation(trace->latent_bf16, size.head_dim, kOverlap);
-    ranges.add_observation(trace->main_rotated_bf16, size.head_dim, kOverlap);
-    ranges.add_observation(trace->index_projected_bf16, size.index_head_dim,
-                           kOverlap);
-    ranges.add_observation(trace->index_normalized_bf16, size.index_head_dim,
-                           kOverlap);
-    ranges.add_observation(trace->index_rotated_bf16, size.index_head_dim,
-                           kOverlap);
   }
 }
 
@@ -363,8 +268,7 @@ void preflight_metadata_impl(std::span<const std::uint16_t> x,
                              std::uint32_t position, Ratio1KvParams params,
                              Ratio1KvWorkspace work, Ratio1KvRows out,
                              const Trace* trace, Dims shape,
-                             unsigned max_precision, RangeCollector& ranges,
-                             bool outputs_are_workspace) {
+                             unsigned max_precision) {
   const Ratio1KvParams params_snapshot = params;
   const Ratio1KvWorkspace work_snapshot = work;
   const Trace trace_snapshot = trace != nullptr ? *trace : Trace{};
@@ -376,8 +280,6 @@ void preflight_metadata_impl(std::span<const std::uint16_t> x,
   }
   const Counts size = counts(shape, position);
   metadata(x, params_snapshot, work_snapshot, out, observation, size);
-  register_storage(x, params_snapshot, work_snapshot, out, observation, size,
-                   ranges, outputs_are_workspace);
 }
 
 Ratio1KvResult evaluate(std::span<const std::uint16_t> x,
@@ -390,9 +292,8 @@ Ratio1KvResult evaluate(std::span<const std::uint16_t> x,
   const Trace trace_snapshot = trace != nullptr ? *trace : Trace{};
   const Trace* const observation = trace != nullptr ? &trace_snapshot : nullptr;
 
-  RangeCollector ranges;
   preflight_metadata_impl(x, position, params_snapshot, work_snapshot, out,
-                          observation, shape, max_precision, ranges, false);
+                          observation, shape, max_precision);
   contents(x, params_snapshot);
   return run(x, position, params_snapshot, work_snapshot, out, observation,
              counts(shape, position), max_precision);
@@ -425,10 +326,9 @@ Ratio1KvResult trace_ratio1_kv(std::span<const std::uint16_t> x_bf16,
 void preflight_ratio1_kv_metadata(
     std::span<const std::uint16_t> x_bf16, std::uint32_t position,
     Ratio1KvParams params, Ratio1KvWorkspace work, Ratio1KvRows out,
-    const Ratio1KvTrace* trace, Ratio1KvShape shape, unsigned max_precision,
-    RangeCollector& ranges, bool outputs_are_workspace) {
+    const Ratio1KvTrace* trace, Ratio1KvShape shape, unsigned max_precision) {
   preflight_metadata_impl(x_bf16, position, params, work, out, trace, shape,
-                          max_precision, ranges, outputs_are_workspace);
+                          max_precision);
 }
 
 void validate_ratio1_kv_contents(std::span<const std::uint16_t> x_bf16,

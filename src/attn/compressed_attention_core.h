@@ -66,15 +66,11 @@ void validate_attention_core_contents(
     const df::core::AttentionOutputProjectionParams& output_projection,
     std::span<const std::uint32_t> sink);
 
-// Callers add their own history, selection and trace ranges.
-void register_attention_core_storage(
-    const AttentionCoreCounts& size, std::span<const std::uint16_t> input,
-    const df::core::AttentionProjectionParams& projection,
-    const df::core::AttentionOutputProjectionParams& output_projection,
-    std::span<const std::uint32_t> sink, const AttentionCoreWorkspace& work,
-    std::span<std::uint16_t> hidden_out,
-    std::span<std::uint16_t> current_kv_out, RangeCollector& ranges,
-    bool outputs_are_workspace, const char* message);
+void check_attention_core_capacity(const AttentionCoreCounts& size,
+                                   const AttentionCoreWorkspace& work,
+                                   std::span<std::uint16_t> hidden_out,
+                                   std::span<std::uint16_t> current_kv_out,
+                                   const char* message);
 
 // An empty qr span selects the normal projection; both branches keep qr.
 void run_projection_stage(std::span<const std::uint16_t> input,

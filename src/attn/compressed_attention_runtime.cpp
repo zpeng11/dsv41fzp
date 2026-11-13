@@ -7,7 +7,6 @@
 #include "compressor_detail.h"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -15,10 +14,10 @@
 #include <span>
 #include <stdexcept>
 
-// P0053 cross-step transaction. Every external descriptor, capacity, range and
-// content is checked before the first caller write; all component metadata and
-// storage are registered first, then all external contents, then the shared
-// numerical cores, and only then the no-fail commit.
+// P0053 cross-step transaction. Every external descriptor, capacity and
+// content is checked before the first caller write; all component metadata is
+// checked first, then all external contents, then the shared numerical cores,
+// and only then the no-fail commit.
 namespace df::attn {
 namespace {
 
@@ -26,7 +25,6 @@ constexpr std::size_t kRatio = 2;
 constexpr std::size_t kWindow = kCompressedAttentionWindow;
 constexpr std::size_t kTopk = kCompressedAttentionTopk;
 constexpr unsigned kMaximumPrecision = 12288;
-constexpr const char* kOverlap = "compressed attention runtime storage ranges overlap";
 
 std::size_t product(std::size_t left, std::size_t right) {
   if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
@@ -39,7 +37,6 @@ std::size_t product(std::size_t left, std::size_t right) {
 template <class T>
 void require_exact(std::span<T> values, std::size_t required,
                    const char* message) {
-  (void)detail::checked_byte_range(values, message);
   if (values.size() != required) {
     throw std::invalid_argument(message);
   }
@@ -48,7 +45,6 @@ void require_exact(std::span<T> values, std::size_t required,
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)detail::checked_byte_range(values, message);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -175,28 +171,6 @@ void validate_capacities(
   }
 }
 
-struct RangeList {
-  std::array<detail::ByteRange, 24> values{};
-  std::size_t size = 0;
-};
-
-void add_external(std::span<const detail::ByteRange> state_full,
-                  detail::RangeCollector& ranges, RangeList& external,
-                  detail::ByteRange value) {
-  for (const detail::ByteRange state : state_full) {
-    if (detail::overlaps(value, state)) {
-      throw std::invalid_argument(
-          "compressed attention runtime external material overlaps state");
-    }
-  }
-  ranges.add(detail::RangeCollector::kRead, value, kOverlap);
-  if (external.size == external.values.size()) {
-    throw std::overflow_error(
-        "compressed attention runtime external range capacity is insufficient");
-  }
-  external.values[external.size++] = value;
-}
-
 detail::CompressedAttentionHistoryView history_view(
     const CompressedAttentionRuntimeState& state,
     const CompressedAttentionRuntimeWorkspace& work, const Counts& size) {
@@ -240,7 +214,6 @@ detail::CompressedAttentionHistoryView history_view(
       state.compressed.index_scales.first(
           product(size.rows, size.index_scale_stride)),
       index_scales_tail, size.rows};
-  view.prefix_is_external = false;
   view.check_prefix_contents = true;
   view.tail_generated = size.completes;
   return view;
@@ -330,72 +303,6 @@ CompressedAttentionSelection evaluate_step_impl(
   validate_capacities(state_snapshot, work, hidden_out, current_kv_out,
                       observation, selected_out, publish, size);
 
-  detail::RangeCollector ranges;
-  const auto state_begin = reinterpret_cast<std::uintptr_t>(&state);
-  if (sizeof(state) >
-      std::numeric_limits<std::uintptr_t>::max() - state_begin) {
-    throw std::invalid_argument(
-        "compressed attention runtime state address overflows uintptr_t");
-  }
-  ranges.add(detail::RangeCollector::kProtected,
-             {state_begin, state_begin + sizeof(state)}, kOverlap);
-
-  std::array<detail::ByteRange, 7> state_full{};
-  std::size_t state_full_count = 0;
-  const auto add_state = [&](auto values) {
-    const auto value = detail::checked_byte_range(values, kOverlap);
-    ranges.add(detail::RangeCollector::kStateFull, value, kOverlap);
-    state_full[state_full_count++] = value;
-  };
-  add_state(state_snapshot.pending_kv_bits);
-  add_state(state_snapshot.pending_score_bits);
-  add_state(state_snapshot.compressed.main_packed);
-  add_state(state_snapshot.compressed.main_scales);
-  add_state(state_snapshot.compressed.index_packed);
-  add_state(state_snapshot.compressed.index_scales);
-  add_state(state_snapshot.swa_bf16);
-  const std::span<const detail::ByteRange> state_view(state_full.data(),
-                                                     state_full_count);
-
-  RangeList external{};
-  const auto external_value = [&](auto values) {
-    const auto value = detail::checked_byte_range(values, kOverlap);
-    add_external(state_view, ranges, external, value);
-  };
-  external_value(input_bf16);
-  external_value(params.compressor.wkv_weight_bf16);
-  external_value(params.compressor.wgate_weight_bf16);
-  external_value(params.compressor.norm_weight_bf16);
-  external_value(params.compressed_kv.wk_weight_bf16);
-  external_value(params.compressed_kv.k_norm_weight_bf16);
-  external_value(params.attention.projection.q_norm_weight);
-  external_value(params.attention.projection.kv_norm_weight);
-  external_value(params.attention.projection.wq_a.w_codes);
-  external_value(params.attention.projection.wq_a.scale_b);
-  external_value(params.attention.projection.wq_b.w_codes);
-  external_value(params.attention.projection.wq_b.scale_b);
-  external_value(params.attention.projection.wkv.w_codes);
-  external_value(params.attention.projection.wkv.scale_b);
-  external_value(params.attention.indexer.wq_b.w_codes);
-  external_value(params.attention.indexer.wq_b.scale_b);
-  external_value(params.attention.indexer.weights_proj_bf16);
-  external_value(params.attention.output_projection.wo_a.weight_bf16);
-  external_value(params.attention.output_projection.wo_b.w_codes);
-  external_value(params.attention.output_projection.wo_b.scale_b);
-  external_value(params.attention.sink);
-
-  ranges.add_strict_output(hidden_out, kOverlap);
-  ranges.add_strict_output(current_kv_out, kOverlap);
-  if (publish) {
-    ranges.add_strict_output(selected_out, kOverlap);
-  }
-  if (observation != nullptr) {
-    ranges.add_strict_observation(observation->latent_bf16, kOverlap);
-    if (!publish) {
-      ranges.add_strict_observation(observation->selected, kOverlap);
-    }
-  }
-
   const CompressorStateIn compressor_in{
       position, state_snapshot.pending_kv_bits,
       state_snapshot.pending_score_bits};
@@ -406,13 +313,12 @@ CompressedAttentionSelection evaluate_step_impl(
   preflight_compressor_step_metadata(
       input_bf16, position, compressor_in, params.compressor, compressor_out,
       work.compressor, work.latent_bf16.first(size.head_dim), nullptr,
-      {size.d, size.head_dim}, compressor_precision, ranges, true);
+      {size.d, size.head_dim}, compressor_precision);
 
   preflight_compressed_kv_metadata(
       work.latent_bf16.first(size.head_dim), position, params.compressed_kv,
       work.compressed_kv, work.new_rows, nullptr,
-      {size.head_dim, size.index_head_dim}, max_precision, ranges, true,
-      size.completes, false);
+      {size.head_dim, size.index_head_dim}, max_precision, size.completes);
 
   const CompressedAttentionHistoryView history =
       history_view(state_snapshot, work, size);
@@ -420,7 +326,7 @@ CompressedAttentionSelection evaluate_step_impl(
       input_bf16, position, history, params.attention, work.attention,
       work.hidden_bf16.first(size.d),
       work.current_kv_bf16.first(size.head_dim), nullptr, shape,
-      max_precision, ranges, true);
+      max_precision);
 
   validate_compressor_step_contents(
       input_bf16, position, compressor_in, params.compressor, compressor_out,

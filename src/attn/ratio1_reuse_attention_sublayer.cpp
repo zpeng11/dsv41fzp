@@ -17,7 +17,6 @@
 namespace df::attn {
 namespace {
 
-constexpr const char* kOverlap = "ratio1 reuse sublayer storage ranges overlap";
 constexpr const char* kCapacity = "ratio1 reuse sublayer capacity is too small";
 constexpr const char* kShape = "ratio1 reuse sublayer shape does not match the model";
 
@@ -28,7 +27,6 @@ std::size_t product(std::size_t left, std::size_t right) {
 
 template <class T>
 void capacity(std::span<T> values, std::size_t used) {
-  (void)detail::checked_byte_range(values, kCapacity);
   if (values.size() < used) throw std::invalid_argument(kCapacity);
 }
 
@@ -111,61 +109,15 @@ validate_ratio1_reuse_attention_sublayer_metadata(
 }
 
 void preflight_ratio1_reuse_attention_sublayer(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
-    const Ratio1ReuseAttentionRuntimeState& state,
+    std::uint32_t position, const Ratio1ReuseAttentionRuntimeState& state,
     Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
     const Ratio1ReuseAttentionSublayerParams& params,
     const Ratio1ReuseAttentionSublayerWorkspace& work,
     std::span<std::uint16_t> attention_residual,
-    std::span<std::uint16_t> current_kv,
-    const Ratio1ReuseAttentionSublayerTrace* trace,
-    Ratio1ReuseAttentionShape shape, unsigned max_precision,
-    RangeCollector& ranges, bool residual_is_output) {
+    Ratio1ReuseAttentionShape shape, unsigned max_precision) {
   const std::size_t length = product(df::core::kMhcCopies, shape.d);
   const auto normalized = work.normalized_bf16.first(shape.d);
-  ranges.add_protected(
-      std::span<const Ratio1ReuseAttentionRuntimeState>(&state, 1), kOverlap);
-  ranges.add_state_full(state.swa_bf16, kOverlap);
-  ranges.add_strict_output(current_kv, kOverlap);
-  if (residual_is_output) {
-    ranges.add_strict_output(attention_residual, kOverlap);
-  } else {
-    ranges.add_write(attention_residual, length, kOverlap);
-  }
-  if (trace != nullptr) {
-    ranges.add_strict_observation(trace->collapsed_bf16, kOverlap);
-    ranges.add_strict_observation(trace->normalized_bf16, kOverlap);
-    ranges.add_strict_observation(trace->attention_hidden_bf16, kOverlap);
-  }
-  const ByteRange window = checked_byte_range(state.swa_bf16, kOverlap);
-  const auto read = [&](auto values) {
-    const ByteRange value = checked_byte_range(values, kOverlap);
-    if (overlaps(value, window)) throw std::invalid_argument(kOverlap);
-    ranges.add_read(values, kOverlap);
-  };
-  read(residual);
-  read(incoming_pre);
-  read(params.hc.fn_bits);
-  read(params.hc.scale_bits);
-  read(params.hc.base_bits);
-  read(params.norm_weight);
-  read(shared.main_packed);
-  read(shared.main_scales);
-  read(selection.selected);
-  const auto& projection = params.attention.projection;
-  read(projection.q_norm_weight);
-  read(projection.kv_norm_weight);
-  read(projection.wq_a.w_codes);
-  read(projection.wq_a.scale_b);
-  read(projection.wq_b.w_codes);
-  read(projection.wq_b.scale_b);
-  read(projection.wkv.w_codes);
-  read(projection.wkv.scale_b);
-  read(params.attention.output_projection.wo_a.weight_bf16);
-  read(params.attention.output_projection.wo_b.w_codes);
-  read(params.attention.output_projection.wo_b.scale_b);
-  read(params.attention.sink);
+  capacity(attention_residual, length);
   capacity(work.attention.hidden_bf16, shape.d);
   capacity(work.attention.current_kv_bf16, shape.head_dim);
   preflight_ratio1_reuse_attention_metadata(
@@ -173,14 +125,14 @@ void preflight_ratio1_reuse_attention_sublayer(
       params.attention, work.attention,
       work.attention.hidden_bf16.first(shape.d),
       work.attention.current_kv_bf16.first(shape.head_dim), nullptr, shape,
-      max_precision, ranges, true, true);
-  ranges.add_write(work.pre.collapsed_bits, shape.d, kOverlap);
-  ranges.add_write(work.norm.normalized_bits, shape.d, kOverlap);
-  ranges.add_write(work.norm.weighted_bits, shape.d, kOverlap);
-  ranges.add_write(work.post.expanded_bits, length, kOverlap);
-  ranges.add_write(work.post.mixed_bits, length, kOverlap);
-  ranges.add_write(work.post.merged_bits, length, kOverlap);
-  ranges.add_write(work.collapsed_bf16, shape.d, kOverlap);
+      max_precision);
+  capacity(work.pre.collapsed_bits, shape.d);
+  capacity(work.norm.normalized_bits, shape.d);
+  capacity(work.norm.weighted_bits, shape.d);
+  capacity(work.post.expanded_bits, length);
+  capacity(work.post.mixed_bits, length);
+  capacity(work.post.merged_bits, length);
+  capacity(work.collapsed_bf16, shape.d);
 }
 
 void validate_ratio1_reuse_attention_sublayer_contents(
@@ -259,11 +211,9 @@ Ratio1ReuseAttentionSublayerResult evaluate_ratio1_reuse_attention_sublayer_step
   (void)validate_ratio1_reuse_attention_sublayer_metadata(
       residual, incoming_pre, position, snapshot, params, work, out, observed,
       shape);
-  RangeCollector ranges;
   preflight_ratio1_reuse_attention_sublayer(
-      residual, incoming_pre, position, snapshot, shared, selection, params,
-      work, out.residual_bf16, out.current_kv_bf16, observed, shape,
-      max_precision, ranges, true);
+      position, snapshot, shared, selection, params, work, out.residual_bf16,
+      shape, max_precision);
   validate_ratio1_reuse_attention_sublayer_contents(
       residual, incoming_pre, position, snapshot, shared, selection, params,
       work, shape, max_precision);

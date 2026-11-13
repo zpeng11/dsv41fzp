@@ -6,12 +6,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <stdexcept>
 
-// P0060 ratio-1 Reuse consumption. Every descriptor, external payload domain
-// and storage relation is preflighted before the first caller write; only the
+// P0060 ratio-1 Reuse consumption. Every descriptor and external payload domain
+// is preflighted before the first caller write; only the
 // selected main rows are validated and decoded, and the shared projection and
 // consumption core is identical to ratio-1 Full's.
 namespace df::attn {
@@ -19,7 +18,6 @@ namespace {
 
 using detail::AttentionCoreCounts;
 using detail::AttentionCoreWorkspace;
-using detail::RangeCollector;
 using detail::Ratio1ReuseAttentionShape;
 using detail::Ratio1ReuseAttentionTrace;
 
@@ -29,7 +27,6 @@ constexpr unsigned kMaximumPrecision = 12288;
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)detail::checked_byte_range(values, message);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -123,53 +120,30 @@ void metadata(std::span<const std::uint16_t> input, std::uint32_t position,
       core, params.projection, params.output_projection, params.sink);
 }
 
-void register_trace(const Ratio1ReuseAttentionTrace* trace,
-                    const Counts& size, RangeCollector& ranges) {
+void check_trace_capacity(const Ratio1ReuseAttentionTrace* trace,
+                          const Counts& size) {
   constexpr const char* kCapacity =
       "ratio1 reuse attention trace capacity is too small";
-  constexpr const char* kOverlap =
-      "ratio1 reuse attention storage ranges overlap";
   require_capacity(trace->rotated_q_bf16, size.core.q_count, kCapacity);
   require_capacity(trace->candidates_bf16, size.candidate_values, kCapacity);
   require_capacity(trace->indices, size.core.slots, kCapacity);
   require_capacity(trace->attention_bf16, size.core.q_count, kCapacity);
   require_capacity(trace->inverse_bf16, size.core.q_count, kCapacity);
-  ranges.add_observation(trace->rotated_q_bf16, size.core.q_count, kOverlap);
-  ranges.add_observation(trace->candidates_bf16, size.candidate_values,
-                         kOverlap);
-  ranges.add_observation(trace->indices, size.core.slots, kOverlap);
-  ranges.add_observation(trace->attention_bf16, size.core.q_count, kOverlap);
-  ranges.add_observation(trace->inverse_bf16, size.core.q_count, kOverlap);
 }
 
-void register_storage(std::span<const std::uint16_t> input,
-                      Ratio1ReuseSelection selection,
-                      const Ratio1ReuseAttentionHistory& history,
-                      const Ratio1ReuseAttentionParams& params,
-                      const Ratio1ReuseAttentionWorkspace& work,
-                      std::span<std::uint16_t> hidden_out,
-                      std::span<std::uint16_t> current_kv_out,
-                      const Ratio1ReuseAttentionTrace* trace,
-                      const Counts& size, RangeCollector& ranges,
-                      bool input_is_generated = false,
-                      bool outputs_are_workspace = false) {
+void check_capacity(const Ratio1ReuseAttentionWorkspace& work,
+                    std::span<std::uint16_t> hidden_out,
+                    std::span<std::uint16_t> current_kv_out,
+                    const Ratio1ReuseAttentionTrace* trace,
+                    const Counts& size) {
   constexpr const char* kWorkspace =
       "ratio1 reuse attention workspace capacity is too small";
-  ranges.add_read(history.swa_bf16, kWorkspace);
-  ranges.add_read(history.main_packed, kWorkspace);
-  ranges.add_read(history.main_scales, kWorkspace);
-  ranges.add_read(selection.selected, kWorkspace);
-  detail::register_attention_core_storage(
-      size.core, input_is_generated ? std::span<const std::uint16_t>{} : input,
-      params.projection, params.output_projection, params.sink,
-      core_workspace(work), hidden_out, current_kv_out, ranges,
-      outputs_are_workspace, kWorkspace);
-  if (input_is_generated) {
-    ranges.add_write(input, size.core.d, kWorkspace);
-  }
+  detail::check_attention_core_capacity(size.core, core_workspace(work),
+                                        hidden_out, current_kv_out,
+                                        kWorkspace);
 
   if (trace != nullptr) {
-    register_trace(trace, size, ranges);
+    check_trace_capacity(trace, size);
   }
 }
 
@@ -260,22 +234,6 @@ void run_uncommitted(std::span<const std::uint16_t> input,
 
 namespace detail {
 
-void check_ratio1_reuse_attention_range(std::uintptr_t begin,
-                                        std::size_t count,
-                                        std::size_t element_bytes) {
-  if (element_bytes == 0) {
-    throw std::invalid_argument(
-        "ratio1 reuse attention element size must be positive");
-  }
-  const std::size_t bytes = checked_product(
-      count, element_bytes,
-      "ratio1 reuse attention address range overflows size_t");
-  if (bytes > std::numeric_limits<std::uintptr_t>::max() - begin) {
-    throw std::invalid_argument(
-        "ratio1 reuse attention address range overflows uintptr_t");
-  }
-}
-
 void evaluate_ratio1_reuse_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
@@ -292,9 +250,7 @@ void evaluate_ratio1_reuse_attention(
   const Counts size = counts(shape, position, max_precision);
   metadata(input_bf16, position, selection, history, params, size);
 
-  RangeCollector ranges;
-  register_storage(input_bf16, selection, history, params, work, hidden_out,
-                   current_kv_out, observation, size, ranges);
+  check_capacity(work, hidden_out, current_kv_out, observation, size);
   contents(input_bf16, selection, history, params, size);
 
   run_uncommitted(input_bf16, position, selection, history, params, work, size,
@@ -309,13 +265,10 @@ void preflight_ratio1_reuse_attention_metadata(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool input_is_generated, bool outputs_are_workspace) {
+    unsigned max_precision) {
   const Counts size = counts(shape, position, max_precision);
   metadata(input_bf16, position, selection, history, params, size);
-  register_storage(input_bf16, selection, history, params, work, hidden_out,
-                   current_kv_out, trace, size, ranges, input_is_generated,
-                   outputs_are_workspace);
+  check_capacity(work, hidden_out, current_kv_out, trace, size);
 }
 
 void validate_ratio1_reuse_attention_contents(

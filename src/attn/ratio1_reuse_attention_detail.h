@@ -26,10 +26,6 @@ struct Ratio1ReuseAttentionTrace {
   std::span<std::uint16_t> attention_bf16, inverse_bf16;
 };
 
-void check_ratio1_reuse_attention_range(std::uintptr_t begin,
-                                        std::size_t count,
-                                        std::size_t element_bytes);
-
 void evaluate_ratio1_reuse_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     Ratio1ReuseAttentionHistory history, Ratio1ReuseSelection selection,
@@ -50,7 +46,7 @@ void trace_ratio1_reuse_attention(
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape,
     unsigned max_precision = 12288);
 
-// P0063 callers register all local-state roles before content validation and
+// P0063 callers check all component metadata before content validation and
 // retain the existing final workspace values until their own no-fail commit.
 void preflight_ratio1_reuse_attention_metadata(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
@@ -59,8 +55,7 @@ void preflight_ratio1_reuse_attention_metadata(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool input_is_generated = false, bool outputs_are_workspace = false);
+    unsigned max_precision);
 
 void validate_ratio1_reuse_attention_contents(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

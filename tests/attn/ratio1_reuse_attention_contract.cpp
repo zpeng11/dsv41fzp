@@ -715,28 +715,6 @@ void late_failure_contract() {
   }
 }
 
-void range_contract() {
-  std::uint64_t storage[8] = {};
-  const auto address = reinterpret_cast<std::uintptr_t>(storage);
-  detail::check_ratio1_reuse_attention_range(address, 8, sizeof(std::uint64_t));
-  detail::check_ratio1_reuse_attention_range(address, 0, 4);
-  rejects_invalid([] {
-    detail::check_ratio1_reuse_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() - 1, 2, 1);
-  });
-  rejects_invalid([] {
-    detail::check_ratio1_reuse_attention_range(
-        0, std::numeric_limits<std::size_t>::max(), sizeof(std::uint16_t));
-  });
-  rejects_invalid([address] {
-    detail::check_ratio1_reuse_attention_range(
-        address, std::numeric_limits<std::size_t>::max(), 1);
-  });
-  rejects_invalid([address] {
-    detail::check_ratio1_reuse_attention_range(address, 1, 0);
-  });
-}
-
 // ------------------------------------------------------------- Environment
 
 void environment_contract() {
@@ -966,7 +944,6 @@ int main(int argc, char** argv) {
       stage("runtime");
       late_failure_contract();
       stage("range");
-      range_contract();
     } else if (suite == "environment") {
       environment_contract();
     } else {

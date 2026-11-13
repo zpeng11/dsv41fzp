@@ -17,7 +17,6 @@ namespace {
 
 using Dims = detail::Ratio1IndexKShape;
 using Trace = detail::Ratio1IndexKTrace;
-using detail::RangeCollector;
 
 constexpr std::size_t kGroup = 32;
 constexpr std::size_t kRopeWidth = df::core::kRopeDim;
@@ -90,15 +89,6 @@ void metadata(std::span<const std::uint16_t> x,
               std::span<std::uint8_t> packed_out,
               std::span<std::uint8_t> scales_out, const Trace* trace,
               const Counts& size) {
-  const auto check_descriptor = [](auto values) {
-    (void)detail::checked_byte_range(
-        values, "ratio-1 index K storage range is invalid");
-  };
-  check_descriptor(x);
-  check_descriptor(params.wkv_weight_bf16);
-  check_descriptor(params.norm_weight_bf16);
-  check_descriptor(params.wk_weight_bf16);
-  check_descriptor(params.k_norm_weight_bf16);
   if (x.size() != size.dim ||
       params.wkv_weight_bf16.size() != size.projected_weight_count ||
       params.norm_weight_bf16.size() != size.head_dim ||
@@ -108,29 +98,6 @@ void metadata(std::span<const std::uint16_t> x,
         "ratio-1 index K parameter lengths do not match shape");
   }
 
-  check_descriptor(work.projection.accumulator_bits);
-  check_descriptor(work.index_projection.accumulator_bits);
-  check_descriptor(work.norm.normalized_bits);
-  check_descriptor(work.norm.weighted_bits);
-  check_descriptor(work.index_norm.normalized_bits);
-  check_descriptor(work.index_norm.weighted_bits);
-  check_descriptor(work.rope.rotated_bits);
-  check_descriptor(work.projected_bf16);
-  check_descriptor(work.latent_bf16);
-  check_descriptor(work.index_projected_bf16);
-  check_descriptor(work.index_normalized_bf16);
-  check_descriptor(work.index_rotated_bf16);
-  check_descriptor(work.packed);
-  check_descriptor(work.scales);
-  check_descriptor(packed_out);
-  check_descriptor(scales_out);
-  if (trace != nullptr) {
-    check_descriptor(trace->projected_bf16);
-    check_descriptor(trace->latent_bf16);
-    check_descriptor(trace->index_projected_bf16);
-    check_descriptor(trace->index_normalized_bf16);
-    check_descriptor(trace->index_rotated_bf16);
-  }
 
   if (work.projection.accumulator_bits.size() < size.head_dim ||
       work.index_projection.accumulator_bits.size() < size.index_head_dim ||
@@ -162,51 +129,6 @@ void metadata(std::span<const std::uint16_t> x,
        trace->index_rotated_bf16.size() < size.index_head_dim)) {
     throw std::invalid_argument(
         "ratio-1 index K trace capacity is too small");
-  }
-}
-
-void register_storage(std::span<const std::uint16_t> x,
-                      const Ratio1IndexKParams& params,
-                      const Ratio1IndexKWorkspace& work,
-                      std::span<std::uint8_t> packed_out,
-                      std::span<std::uint8_t> scales_out, const Trace* trace,
-                      const Counts& size, RangeCollector& ranges) {
-  constexpr const char* kOverlap = "ratio-1 index K storage ranges overlap";
-  ranges.add_read(x, kOverlap);
-  ranges.add_read(params.wkv_weight_bf16, kOverlap);
-  ranges.add_read(params.norm_weight_bf16, kOverlap);
-  ranges.add_read(params.wk_weight_bf16, kOverlap);
-  ranges.add_read(params.k_norm_weight_bf16, kOverlap);
-
-  ranges.add_write(work.projection.accumulator_bits, size.head_dim, kOverlap);
-  ranges.add_write(work.index_projection.accumulator_bits,
-                   size.index_head_dim, kOverlap);
-  ranges.add_write(work.norm.normalized_bits, size.head_dim, kOverlap);
-  ranges.add_write(work.norm.weighted_bits, size.head_dim, kOverlap);
-  ranges.add_write(work.index_norm.normalized_bits, size.index_head_dim,
-                   kOverlap);
-  ranges.add_write(work.index_norm.weighted_bits, size.index_head_dim,
-                   kOverlap);
-  ranges.add_write(work.rope.rotated_bits, kRopeWidth, kOverlap);
-  ranges.add_write(work.projected_bf16, size.head_dim, kOverlap);
-  ranges.add_write(work.latent_bf16, size.head_dim, kOverlap);
-  ranges.add_write(work.index_projected_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.index_normalized_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.index_rotated_bf16, size.index_head_dim, kOverlap);
-  ranges.add_write(work.packed, size.packed_count, kOverlap);
-  ranges.add_write(work.scales, size.scale_count, kOverlap);
-
-  ranges.add_output(packed_out, size.packed_count, false, kOverlap);
-  ranges.add_output(scales_out, size.scale_count, false, kOverlap);
-  if (trace != nullptr) {
-    ranges.add_observation(trace->projected_bf16, size.head_dim, kOverlap);
-    ranges.add_observation(trace->latent_bf16, size.head_dim, kOverlap);
-    ranges.add_observation(trace->index_projected_bf16, size.index_head_dim,
-                           kOverlap);
-    ranges.add_observation(trace->index_normalized_bf16, size.index_head_dim,
-                           kOverlap);
-    ranges.add_observation(trace->index_rotated_bf16, size.index_head_dim,
-                           kOverlap);
   }
 }
 
@@ -329,9 +251,6 @@ Ratio1IndexKRow evaluate(std::span<const std::uint16_t> x,
   const Counts size = counts(shape, position);
   metadata(x, params_snapshot, work_snapshot, packed_out, scales_out,
            observation, size);
-  RangeCollector ranges;
-  register_storage(x, params_snapshot, work_snapshot, packed_out, scales_out,
-                   observation, size, ranges);
   contents(x, params_snapshot);
   return run(x, position, params_snapshot, work_snapshot, packed_out,
              scales_out, observation, size, max_precision);

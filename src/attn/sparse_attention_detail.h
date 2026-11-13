@@ -16,8 +16,6 @@ struct Shape {
 inline constexpr Shape kModelShape{
     kAttentionHeads, kAttentionHeadDim, kAttentionKvRows, kAttentionSlots, kScaleBits};
 
-void check_sparse_attention_range(std::uintptr_t begin, std::size_t count,
-                                  std::size_t element_bytes);
 void evaluate_sparse_attention(std::span<const std::uint16_t> q,
                                std::span<const std::uint16_t> kv, std::size_t kv_rows,
                                std::span<const std::int32_t> indices,

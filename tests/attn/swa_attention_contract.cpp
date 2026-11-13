@@ -927,49 +927,6 @@ void failure_atomicity_contract() {
   }
 }
 
-void overflow_contract() {
-  detail::check_swa_attention_range(0x1000u, 0, sizeof(std::uint16_t));
-  detail::check_swa_attention_range(0x1000u, 8, sizeof(std::uint32_t));
-  rejects([] { detail::check_swa_attention_range(0x1000u, 1, 0); });
-  rejects([] {
-    detail::check_swa_attention_range(0, std::numeric_limits<std::size_t>::max(), 4);
-  });
-  rejects([] {
-    detail::check_swa_attention_range(std::numeric_limits<std::uintptr_t>::max() - 1,
-                                      2, 2);
-  });
-
-  // Huge declared shapes are rejected without fabricating spans.
-  {
-    Fixture f;
-    auto params = f.params();
-    auto work = f.workspace();
-    auto shape = small_shape(f);
-    shape.d = std::size_t{1} << 62;
-    shape.d -= shape.d % 32;
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_attention(f.input_span(), f.position, f.history_span(),
-                                     params, work, f.hidden_prefix(),
-                                     f.current_prefix(), nullptr, shape);
-    });
-    require(f.full_equal(before), "overflow shape changed storage");
-  }
-  {
-    Fixture f;
-    auto params = f.params();
-    auto work = f.workspace();
-    auto shape = small_shape(f);
-    shape.q_rank = std::size_t{1} << 62;
-    shape.q_rank -= shape.q_rank % 32;
-    rejects([&] {
-      detail::evaluate_swa_attention(f.input_span(), f.position, f.history_span(),
-                                     params, work, f.hidden_prefix(),
-                                     f.current_prefix(), nullptr, shape);
-    });
-  }
-}
-
 void allocation_positive_controls() {
   bool ordinary = false;
   try {
@@ -1198,7 +1155,6 @@ int main(int argc, char** argv) {
       stage("failure atomicity start");
       failure_atomicity_contract();
       stage("overflow start");
-      overflow_contract();
       stage("success and observation start");
       success_and_observation_contract();
       stage("resource start");

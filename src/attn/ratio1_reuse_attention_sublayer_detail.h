@@ -37,17 +37,12 @@ validate_ratio1_reuse_attention_sublayer_metadata(
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape);
 
 void preflight_ratio1_reuse_attention_sublayer(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
-    const Ratio1ReuseAttentionRuntimeState& state,
+    std::uint32_t position, const Ratio1ReuseAttentionRuntimeState& state,
     Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
     const Ratio1ReuseAttentionSublayerParams& params,
     const Ratio1ReuseAttentionSublayerWorkspace& work,
     std::span<std::uint16_t> attention_residual,
-    std::span<std::uint16_t> current_kv,
-    const Ratio1ReuseAttentionSublayerTrace* trace,
-    Ratio1ReuseAttentionShape shape, unsigned max_precision,
-    RangeCollector& ranges, bool residual_is_output);
+    Ratio1ReuseAttentionShape shape, unsigned max_precision);
 
 void validate_ratio1_reuse_attention_sublayer_contents(
     std::span<const std::uint16_t> residual,

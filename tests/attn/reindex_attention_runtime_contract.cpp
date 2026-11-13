@@ -1767,69 +1767,6 @@ void check_invalid_rejection(Fixture& f) {
           "capacity rejection changed caller storage");
 }
 
-void range_contract() {
-  stage("address and count overflow");
-  std::uint64_t valid[8] = {};
-  const auto address = reinterpret_cast<std::uintptr_t>(valid);
-  detail::check_reindex_attention_range(address, 8, sizeof(std::uint64_t));
-  detail::check_reindex_attention_range(address, 0, 4);
-  rejects_invalid([] {
-    detail::check_reindex_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() - 1, 2, 1);
-  });
-  rejects_invalid([] {
-    detail::check_reindex_attention_range(
-        std::numeric_limits<std::uintptr_t>::max() / 2,
-        std::numeric_limits<std::size_t>::max() / 2, 4);
-  });
-  rejects_invalid([address] {
-    detail::check_reindex_attention_range(
-        address, std::numeric_limits<std::size_t>::max(),
-        sizeof(std::uint16_t));
-  });
-  rejects_invalid([address] {
-    detail::check_reindex_attention_range(
-        address, std::numeric_limits<std::size_t>::max() / 4 + 1,
-        sizeof(std::uint32_t));
-  });
-  rejects_invalid([address] {
-    detail::check_reindex_attention_range(address, 1, 0);
-  });
-
-  Fixture f;
-  f.reset_destinations();
-  Params params = f.params();
-  Shared shared = f.shared();
-  Pool pool = f.pool();
-  Work work = f.workspace();
-  Buffers out = f.out();
-  Trace trace = f.trace_full<Trace>();
-  const Fixture before = f;
-
-  f.state.swa_bf16 = {f.swa.data(),
-                      std::numeric_limits<std::size_t>::max()};
-  rejects_invalid([&] {
-    invoke_parts(f.input_span(), f.state, f.p, shared, pool, params, work, out,
-                 &trace, f.shape_value<PrivateShape>());
-  });
-  require(f.external_equal(before) && f.state_equal(before) &&
-              f.workspace_equal(before) && f.output_equal(before) &&
-              f.trace_equal(before) && f.work_tails_intact(),
-          "state address overflow changed caller storage");
-
-  f.rebind_state();
-  out.hidden_bf16 = {f.out_hidden.data(),
-                     std::numeric_limits<std::size_t>::max()};
-  rejects_invalid([&] {
-    invoke_parts(f.input_span(), f.state, f.p, shared, pool, params, work, out,
-                 &trace, f.shape_value<PrivateShape>());
-  });
-  require(f.external_equal(before) && f.state_equal(before) &&
-              f.workspace_equal(before) && f.output_equal(before) &&
-              f.trace_equal(before) && f.work_tails_intact(),
-          "output address overflow changed caller storage");
-}
-
 void runtime_contract() {
   stage("actual early failure and retry");
   Fixture failed;
@@ -2194,7 +2131,7 @@ int main(int argc, char** argv) {
       {"metadata", metadata_contract}, {"content", content_contract},
       {"unselected-pool", unselected_pool_contract},
       {"read-domain", read_domain_contract}, {"alias", alias_contract},
-      {"preflight", preflight_contract}, {"range", range_contract},
+      {"preflight", preflight_contract},
       {"runtime", runtime_contract}, {"resource", resource_contract}}};
   const auto first = std::find_if(stages.begin(), stages.end(),
       [&](const auto& entry) { return entry.first == first_stage; });

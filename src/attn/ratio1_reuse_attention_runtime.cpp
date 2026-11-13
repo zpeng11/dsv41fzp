@@ -11,13 +11,11 @@
 #include <stdexcept>
 
 // P0063 local single-step commit. Every state, read, workspace and formal-output
-// role is checked before content or numerical work; the existing Reuse core
+// capacity is checked before content or numerical work; the existing Reuse core
 // retains its final values in the original workspace until no-fail commitment.
 namespace df::attn {
 namespace {
 
-constexpr const char* kOverlap =
-    "ratio1 reuse attention runtime storage ranges overlap";
 constexpr const char* kCapacity =
     "ratio1 reuse attention runtime capacity is too small";
 constexpr const char* kCount =
@@ -25,40 +23,6 @@ constexpr const char* kCount =
 
 std::size_t product(std::size_t left, std::size_t right) {
   return detail::checked_product(left, right, kCount);
-}
-
-void check_external_alias(std::span<const std::uint16_t> input,
-                          Ratio1ReuseAttentionSharedHistory shared,
-                          Ratio1ReuseSelection selection,
-                          const Ratio1ReuseAttentionParams& params,
-                          detail::ByteRange window, detail::ByteRange hidden,
-                          detail::ByteRange current) {
-  const auto check = [&](auto values) {
-    const detail::ByteRange read =
-        detail::checked_byte_range(values, kOverlap);
-    if (detail::overlaps(read, window) || detail::overlaps(read, hidden) ||
-        detail::overlaps(read, current)) {
-      throw std::invalid_argument(kOverlap);
-    }
-  };
-  check(input);
-  check(shared.main_packed);
-  check(shared.main_scales);
-  check(selection.selected);
-  const auto& projection = params.projection;
-  check(projection.q_norm_weight);
-  check(projection.kv_norm_weight);
-  check(projection.wq_a.w_codes);
-  check(projection.wq_a.scale_b);
-  check(projection.wq_b.w_codes);
-  check(projection.wq_b.scale_b);
-  check(projection.wkv.w_codes);
-  check(projection.wkv.scale_b);
-  const auto& output = params.output_projection;
-  check(output.wo_a.weight_bf16);
-  check(output.wo_b.w_codes);
-  check(output.wo_b.scale_b);
-  check(params.sink);
 }
 
 void commit(Ratio1ReuseAttentionRuntimeState& state,
@@ -118,7 +82,6 @@ void evaluate_ratio1_reuse_attention_step(
       position, static_cast<std::size_t>(position) + 1);
   const std::size_t next_local = std::min(
       static_cast<std::size_t>(position) + 1, kRatio1ReuseAttentionWindow - 1);
-  const ByteRange window = checked_byte_range(snapshot.swa_bf16, kCapacity);
   if (snapshot.swa_bf16.size() < product(next_local, size.head_dim)) {
     throw std::invalid_argument(kCapacity);
   }
@@ -126,16 +89,9 @@ void evaluate_ratio1_reuse_attention_step(
       snapshot.swa_bf16.first(product(size.local_rows, size.head_dim)),
       shared.main_packed, shared.main_scales};
 
-  RangeCollector ranges;
-  ranges.add_protected(
-      std::span<const Ratio1ReuseAttentionRuntimeState>(&state, 1), kOverlap);
-  ranges.add_state_full(snapshot.swa_bf16, kOverlap);
-  check_external_alias(input_bf16, shared, selection, params, window,
-                       checked_byte_range(hidden_out, kOverlap),
-                       checked_byte_range(current_kv_out, kOverlap));
   preflight_ratio1_reuse_attention_metadata(
       input_bf16, position, history, selection, params, work, hidden_out,
-      current_kv_out, nullptr, shape, max_precision, ranges);
+      current_kv_out, nullptr, shape, max_precision);
   validate_ratio1_reuse_attention_contents(
       input_bf16, position, history, selection, params, shape, max_precision);
   run_ratio1_reuse_attention_uncommitted(

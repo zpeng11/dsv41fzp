@@ -38,19 +38,16 @@ std::span<const std::int32_t> trace_reindex_indexer(
     ReindexIndexerTrace trace, ReindexIndexerShape shape = {},
     unsigned max_precision = 12288);
 
-// Split metadata/storage, content and run seams for callers that stage the
-// pooled selection in their own workspace. qr_generated marks a qr produced by
-// the same call: its storage is preflighted but its values are not treated as
-// external finite content. output_as_workspace registers the selected exit
-// prefix as a workspace write instead of a formal output.
+// Split metadata, content and run seams for callers that stage the pooled
+// selection in their own workspace. qr_generated marks a qr produced by the same
+// call: its values are not treated as external finite content.
 void preflight_reindex_indexer_rows_metadata(
     std::span<const std::uint16_t> x_bf16,
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
     FullIndexerHistory history, CandidatePool pool, FullIndexerParams params,
     ReindexIndexerWorkspace work, std::span<std::int32_t> selected_out,
     const ReindexIndexerTrace* trace, ReindexIndexerShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool output_as_workspace,
-    bool qr_generated);
+    unsigned max_precision);
 
 void validate_reindex_indexer_rows_contents(
     std::span<const std::uint16_t> x_bf16,
@@ -68,8 +65,8 @@ std::size_t run_reindex_indexer_core_rows(
     unsigned max_precision);
 
 // Selection over an already validated finite score prefix and a strictly
-// ascending nonnegative global-slot map. The helper validates lengths,
-// capacities and ranges before writing only the actual M prefix and returns M.
+// ascending nonnegative global-slot map. The helper validates lengths and
+// capacities before writing only the actual M prefix and returns M.
 std::size_t select_reindex_pool(std::span<const std::uint16_t> scores,
                                 std::span<const std::int32_t> slots,
                                 std::span<std::int32_t> selected);

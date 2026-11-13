@@ -28,15 +28,13 @@ CompressedKvLocation trace_compressed_kv(
     unsigned max_precision = 12288);
 
 // Split preflight and execution for the cross-step runtime. Metadata covers
-// shape, position, capacities and storage registration; contents validate only
-// material that already exists. On even positions the runtime passes
-// latent_ready=false and latent_is_external=false.
+// shape, position and capacities; contents validate only material that already
+// exists. On even positions the runtime passes latent_ready=false.
 void preflight_compressed_kv_metadata(
     std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace, bool latent_ready, bool latent_is_external);
+    unsigned max_precision, bool latent_ready);
 
 void validate_compressed_kv_contents(
     std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
@@ -48,8 +46,7 @@ CompressedKvLocation preflight_compressed_kv(
     std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
     CompressedKvParams params, CompressedKvWorkspace work, CompressedKvRows out,
     const CompressedKvTrace* trace, CompressedKvShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace, bool latent_ready, bool latent_is_external);
+    unsigned max_precision, bool latent_ready);
 
 CompressedKvLocation run_compressed_kv(
     std::span<const std::uint16_t> latent_bf16, std::uint32_t position,
