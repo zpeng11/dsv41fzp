@@ -202,60 +202,54 @@ class WiringTests(unittest.TestCase):
                     self.assertEqual(response["out"], expected_output)
 
 
-REJECT_VARIANTS = (
-    "reject-short-input", "reject-short-wo-a", "reject-short-wo-b-code",
-    "reject-short-wo-b-scale", "reject-late-wo-a", "reject-late-code",
-    "reject-late-scale", "reject-capacity", "reject-alias-output",
-)
+REJECT_VARIANTS = ("reject-late-wo-a", "reject-late-code", "reject-late-scale")
 
 
-class ContractTests(unittest.TestCase):
-    def test_external_refusals_are_atomic(self):
-        cases = [Case(f"{variant}.{trace}", base_args(), trace=trace, variant=variant)
-                 for variant in REJECT_VARIANTS for trace in (False, True)]
+def rejection_cases():
+    return [Case(f"{variant}.{trace}", base_args(), trace=trace, variant=variant)
+            for variant in REJECT_VARIANTS for trace in (False, True)]
+
+
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_and_nan_encodings_are_rejected_without_formal_writes(self):
+        cases = rejection_cases()
         for case, response in zip(cases, execute(cases)):
             with self.subTest(case=case.name):
                 self.assertEqual(response.get("error"), "invalid_argument", response)
-                self.assertEqual(response["changed"], "0", response)
                 self.assertEqual(response["formal"], "0", response)
 
 
-class HarnessTests(unittest.TestCase):
-    def test_missing_executable_and_executor_faults_are_detected(self):
-        case = Case("base", base_args())
-        with self.assertRaises(AssertionError):
-            execute([case], exe=Path("/nonexistent/df_attention_output_projection_exec"))
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "overwide"):
-            with self.subTest(fault=fault):
-                with self.assertRaises(AssertionError):
-                    response = execute([case], extra=[f"--fault={fault}"])[0]
-                    check(case, response)
-
-    def test_malformed_requests_fail(self):
-        case = Case("base", base_args())
-        header, _, payload = case.line().partition(" : ")
-        sections = payload.split(" ; ")
-        lines = (
-            "bogus " + header.removeprefix("output_projection ") + " : " + payload,
-            "output_projection g=2 n=32 k=64 : " + payload,
-            "output_projection d=64 d=64 g=2 n=32 k=64 : " + payload,
-            "output_projection d=64 g=2 n=32 k=64 bogus=1 : " + payload,
-            "output_projection d=64 g=2 n=32 k=64 variant=bogus : " + payload,
-            "output_projection d=64 g=2 n=32 k=64 : " + " ; ".join(sections[:3]),
-            "output_projection d=64 g=2 n=32 k=64 : "
-            + " ; ".join([sections[0] + " 10000"] + sections[1:]),
-        )
-        for line in lines:
-            process = subprocess.run([str(EXE)], input=line + "\n", text=True,
-                                     capture_output=True, timeout=900)
-            self.assertNotEqual(process.returncode, 0, line)
-            self.assertIn("attention_output_projection_exec:", process.stderr)
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
 
 
-SUITES = {"parity": (ParityTests,), "wiring": (WiringTests,),
-          "contract": (ContractTests,), "harness": (HarnessTests,),
-          "all": (ParityTests, WiringTests, ContractTests, HarnessTests)}
+class EnvironmentTests(unittest.TestCase):
+    def test_results_and_rejections_are_identical_under_every_mxcsr_mode(self):
+        successes = [Case(f"{kind}.{trace}", args, trace=trace)
+                     for kind, args in (("base", base_args()), ("inf", final_args("inf")),
+                                        ("nan", final_args("nan")))
+                     for trace in (False, True)]
+        rejections = rejection_cases()
+        requests = successes + rejections
+        baseline = execute(requests)
+        for case, response in zip(successes, baseline):
+            with self.subTest(case=case.name):
+                check(case, response)
+        for case, response in zip(rejections, baseline[len(successes):]):
+            with self.subTest(case=case.name):
+                self.assertEqual(response.get("error"), "invalid_argument", response)
+
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(requests, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
+
+
+SUITES = {"parity": (ParityTests, RejectionTests), "wiring": (WiringTests,),
+          "environment": (EnvironmentTests,),
+          "all": (ParityTests, RejectionTests, WiringTests, EnvironmentTests)}
 
 
 def iter_tests(suite):

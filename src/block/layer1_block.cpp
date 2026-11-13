@@ -3,7 +3,6 @@
 #include "../attn/engram_detail.h"
 #include "../attn/swa_sublayer_detail.h"
 #include "../core/ffn_detail.h"
-#include "../core/full_moe_detail.h"
 #include "layer1_block_detail.h"
 #include "swa_block_detail.h"
 
@@ -15,8 +14,8 @@
 #include <stdexcept>
 
 // P0046 fixed layer.1 single-token Engram prefix plus the pure SWA Block core.
-// The union metadata, capacity, address and storage preflight covers both
-// components before any external content is read. All external contents are
+// The union metadata, capacity and Attention/Engram storage preflight covers
+// both components before any external content is read. All external contents are
 // validated before Engram runs; the generated residual is then checked finite
 // before the reused Block commit chain writes the formal results.
 namespace df::block {
@@ -39,7 +38,7 @@ constexpr std::size_t kFormalOutputCount = 2;
 
 static_assert(df::attn::detail::kEngramCopies == df::core::kMhcCopies,
               "Engram copies must equal the fixed residual copy count");
-static_assert(kUnionWriteCount == 96,
+static_assert(kUnionWriteCount == 63,
               "layer.1 preflight must cover both components and the Engram seam");
 
 struct Range {
@@ -49,7 +48,6 @@ struct Range {
 template <class T>
 Range range(std::span<T> values) {
   const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  df::core::detail::check_scratch_range(begin, values.size(), sizeof(T));
   if (!values.empty() && values.data() == nullptr) {
     throw std::invalid_argument("layer.1 nonempty span is null");
   }
@@ -129,8 +127,8 @@ Preflight validate_metadata(
 }
 
 // Storage phase: internal component separation is delegated to the accepted
-// sublayer/FFN checks, then the 96 effective workspace prefixes, external reads,
-// complete observations and formal outputs are checked across components. The
+// Engram and Attention checks, then the 63 effective workspace prefixes, external
+// reads, complete observations and formal outputs are checked across them. The
 // Engram residual is a producer/consumer handoff, not an external read against
 // its own write.
 void validate_storage(
@@ -164,7 +162,7 @@ void validate_storage(
           staging, incoming_pre, history, params.block.attention,
           work.block.attention, preflight.block.attention);
   const SwaBlockWrites block_writes = detail::swa_block_writes(
-      attention_inventory, work.block, params.block, preflight.block);
+      attention_inventory, work.block, preflight.block);
 
   const Range handoff = range(staging);
   if (attention_inventory.reads[0].begin != handoff.begin ||
@@ -241,10 +239,6 @@ void validate_storage(
        ++index) {
     visit_read(convert(attention_inventory.reads[index]));
   }
-  std::array<std::uint32_t, df::core::kMhcCopies> future_pre{};
-  df::core::detail::for_each_ffn_parameter_read(
-      std::span<const std::uint32_t>(future_pre), params.block.ffn,
-      [&](auto values) { visit_read(range(values)); });
 }
 
 // Every borrowed external payload is validated before Engram evaluates. The

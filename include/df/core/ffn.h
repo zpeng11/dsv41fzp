@@ -8,11 +8,11 @@
 #include <optional>
 #include <span>
 
-// Single-token FFN composition under docs/FFN.md section 5 (P0037). Descriptors are
-// copied by value and borrowed payloads stay stable for the call. The union preflight
-// validates every external parameter before numerical evaluation; runtime failure may
-// change effective workspace prefixes only, while output is committed by hc_post after
-// every earlier stage succeeds. The successful numerical path allocates no storage.
+// Single-token FFN composition under docs/FFN.md section 5 (P0037). Shapes and
+// capacities are preconditions checked by the df::block entries; each stage checks
+// the encodings it consumes, so a failure may change workspace prefixes only, while
+// output is written by hc_post after every earlier stage succeeds. The successful
+// numerical path allocates no storage.
 namespace df::core {
 
 struct FfnParams {

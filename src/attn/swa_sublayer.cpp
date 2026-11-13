@@ -49,13 +49,8 @@ Counts counts(detail::SwaAttentionShape shape, std::uint32_t position,
     throw std::invalid_argument("SWA sublayer groups must divide the attention width");
   }
   const std::size_t group_k = q_count / shape.groups;
-  const df::core::detail::Bf16GroupedCounts grouped =
-      df::core::detail::check_bf16_grouped_counts(shape.groups, shape.o_rank, group_k);
   const std::size_t middle = df::core::detail::check_attention_output_projection_shape(
       {shape.d, shape.groups, shape.o_rank, group_k});
-  if (grouped.input_count != q_count || grouped.output_count != middle) {
-    throw std::invalid_argument("SWA sublayer output projection shape is inconsistent");
-  }
   if (shape.d > kStatisticLimit / df::core::kMhcCopies) {
     throw std::invalid_argument("SWA sublayer D must keep H*D at most 2**24");
   }
@@ -241,10 +236,7 @@ void validate_metadata(std::span<const std::uint16_t> residual,
       output.wo_a.k != size.group_k) {
     throw std::invalid_argument("SWA sublayer wo_a does not match the shape");
   }
-  const df::core::detail::Bf16GroupedCounts grouped =
-      df::core::detail::check_bf16_grouped_counts(output.wo_a.g, output.wo_a.n,
-                                                  output.wo_a.k);
-  if (output.wo_a.weight_bf16.size() != grouped.weight_count) {
+  if (output.wo_a.weight_bf16.size() != product(size.middle, size.group_k)) {
     throw std::invalid_argument("SWA sublayer wo_a payload length does not match the shape");
   }
   if (output.wo_b.n != size.d || output.wo_b.k != size.middle) {

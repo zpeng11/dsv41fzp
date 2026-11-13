@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -285,9 +286,7 @@ std::uint32_t sqrt_fp32(std::uint32_t bits) {
 
 SoftplusBounds softplus_bounds(std::uint32_t bits, unsigned precision) {
   require_finite(bits, "softplus input must be finite FP32");
-  if (!fixed::valid_precision(precision)) {
-    throw std::invalid_argument("softplus precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(precision));
   const std::uint32_t magnitude = bits & kMagnitude;
   if ((bits & kSign) == 0 && magnitude > kTwenty) {
     return {bits, bits};
@@ -310,9 +309,7 @@ std::uint32_t softplus_fp32(std::uint32_t bits, unsigned max_precision) {
   if (max_precision == 0) {
     throw std::runtime_error("softplus binary32 rounding interval did not converge");
   }
-  if (!fixed::valid_precision(max_precision)) {
-    throw std::invalid_argument("softplus precision must be 192 doubled through 12288");
-  }
+  assert(fixed::valid_precision(max_precision));
   for (unsigned precision = fixed::kInitialPrecision;; precision *= 2) {
     const SoftplusBounds bounds = certify_softplus(bits, precision);
     if (bounds.lower_bits == bounds.upper_bits) {

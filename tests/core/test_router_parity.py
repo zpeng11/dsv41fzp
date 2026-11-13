@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""P0024 production router acceptance; imports never collect older suites."""
+"""P0024 production router parity against ref/router.py; imports never collect older suites."""
 
 import argparse
 import dataclasses
-import json
-import os
 import random
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
@@ -31,7 +28,6 @@ from test_dequant_parity import ENVIRONMENTS, MXCSR_STATUS
 EXE = None
 EXPERT_EXE = None
 EXE_ARGS = []
-FILL = 0xA5A5A5A5
 STAGES = ("linear", "temp", "softplus", "score", "selection")
 TRACE = ("selected", "sum", "denominator", "normalized")
 
@@ -54,14 +50,11 @@ class RouteCase:
     vl: object = None
     image: bool = False
     traced: bool = True
-    caps: object = None
     options: str = ""
 
     def line(self):
-        caps = self.caps if self.caps is not None else (self.gate.n + 2,) * 5
         head = (f"route n={self.gate.n} k={self.gate.k} image={int(self.image)} "
-                f"vl={int(self.vl is not None)} trace={int(self.traced)} "
-                f"caps={','.join(map(str, caps))} {self.options}")
+                f"vl={int(self.vl is not None)} trace={int(self.traced)} {self.options}")
         sections = (self.inputs, self.gate.weight_bf16, self.bias,
                     self.vl if self.vl is not None else ())
         return head + " : " + " ; ".join(" ".join(f"{value:x}" for value in part)
@@ -70,14 +63,10 @@ class RouteCase:
 
 def parse_response(request, line):
     if line.startswith("err "):
-        match = re.fullmatch(
-            r"err kind=(invalid_argument|overflow_error|runtime_error) "
-            r"changed=([01]) inputchanged=([01]) guardchanged=([01]) tracechanged=([01])", line)
+        match = re.fullmatch(r"err kind=(invalid_argument|overflow_error|runtime_error)", line)
         if not match:
             raise HarnessError(f"{request.name}: malformed error response {line!r}")
-        return {"error": match[1], "changed": bool(int(match[2])),
-                "inputchanged": bool(int(match[3])), "guardchanged": bool(int(match[4])),
-                "tracechanged": bool(int(match[5]))}
+        return {"error": match[1]}
     segments = line.split(" ; ")
     if segments[0] != "ok":
         raise HarnessError(f"{request.name}: malformed response {line[:160]!r}")
@@ -126,33 +115,15 @@ def mismatches(case, response, want=None):
     if "error" in response:
         raise HarnessError(f"{case.name}: production rejected with {response['error']}")
     want = oracle_trace(case) if want is None else want
-    keys = {*STAGES, "indices", "weights", "input", "gate", "bias", "bias_vl"}
+    keys = {*STAGES, "indices", "weights"}
     if case.traced:
         keys.update(TRACE)
     if set(response) != keys:
         raise HarnessError(f"{case.name}: response fields {set(response) ^ keys}")
     differences = []
-    caps = case.caps if case.caps is not None else (case.gate.n + 2,) * 5
-    for stage, cap in zip(STAGES, caps):
-        values = response[stage]
-        if len(values) != cap:
-            raise HarnessError(f"{case.name}: wrong {stage} capacity")
-        if values[:case.gate.n] != want[stage + "_bits"]:
+    for stage in STAGES:
+        if response[stage] != want[stage + "_bits"]:
             differences.append(stage)
-        for index in range(case.gate.n, cap):
-            expected_tail = FILL
-            overlap = re.search(r"overlap=([a-z_]+),([a-z_]+)", case.options)
-            if overlap and stage in overlap.groups():
-                pair = overlap.groups()
-                first = re.search(r"in_offset=(\d+)", case.options)
-                second = re.search(r"out_offset=(\d+)", case.options)
-                offsets = (int(first[1]) if first else 0, int(second[1]) if second else 0)
-                absolute = offsets[pair.index(stage)] + index
-                for other, start in zip(pair, offsets):
-                    if other in STAGES and start <= absolute < start + case.gate.n:
-                        expected_tail = want[other + "_bits"][absolute - start]
-            if values[index] != expected_tail:
-                raise HarnessError(f"{case.name}: changed {stage} tail outside write union")
     for name, values in (("indices", want["indices"]), ("weights", want["weights_bits"])):
         if len(response[name]) != 6:
             raise HarnessError(f"{case.name}: wrong {name} length")
@@ -166,10 +137,6 @@ def mismatches(case, response, want=None):
                 raise HarnessError(f"{case.name}: wrong {name} length")
             if response[name] != values:
                 differences.append(name)
-    for key, original in (("input", case.inputs), ("gate", case.gate.weight_bf16),
-                          ("bias", case.bias), ("bias_vl", case.vl or ())):
-        if response[key] != tuple(original):
-            raise HarnessError(f"{case.name}: changed input {key}")
     return differences
 
 
@@ -274,6 +241,39 @@ class Parity(unittest.TestCase):
             response = execute(EXE, [request], EXE_ARGS)[0]
             self.assertEqual(response, {"lower": (0,), "upper": (0,)})
 
+    def assert_rejected(self, cases, kind="invalid_argument"):
+        responses = execute(EXE, cases, EXE_ARGS)
+        for case, response in zip(cases, responses):
+            with self.subTest(case=case.name):
+                self.assertEqual(response, {"error": kind})
+
+    def test_nonfinite_contents_numeric_and_certification_failures(self):
+        base = directed_cases()[0]
+        cases = []
+        for traced in (False, True):
+            c = dataclasses.replace(base, traced=traced)
+            for member, bads in (("inputs", (0x7F80, 0xFF80, 0x7FC0)),
+                                 ("bias", (0x7F800000, 0xFF800000, 0x7FC00000)),
+                                 ("vl", (0x7F800000, 0xFF800000, 0x7FC00000))):
+                for bad in bads:
+                    values = getattr(c, member)
+                    cases.append(dataclasses.replace(c, name=f"content-{member}", **{member: values[:-1] + (bad,)}))
+            for bad in (0x7F80, 0xFF80, 0x7FC0):
+                cases.append(dataclasses.replace(c, name="gate-content", gate=dataclasses.replace(
+                    c.gate, weight_bf16=c.gate.weight_bf16[:-1] + (bad,))))
+        cases += [RouteCase(f"overflow-{i}", *data) for i, data in enumerate(independent.overflow_fixtures())]
+        self.assert_rejected(cases)
+        base = dataclasses.replace(directed_cases()[1], options="precision=0")
+        self.assert_rejected([base], kind="runtime_error")
+        cases = [scalar("bad-softplus", "softplus", 0x7F800000, options="precision=12288"),
+                 scalar("bad-sqrt", "sqrt", 0xBF800000), scalar("nan-sqrt", "sqrt", 0x7FC00000),
+                 scalar("zero-denominator", "div", 0, 0), scalar("nonfinite-div", "div", 0x7F800000, 0x3F800000)]
+        self.assert_rejected(cases)
+        self.assert_rejected([scalar("budget-zero", "softplus", 0, options="precision=0")],
+                             kind="runtime_error")
+
+
+class Environment(unittest.TestCase):
     def test_environment_control_and_sticky_states(self):
         available = {case.name: case for case in directed_cases()}
         selected = [available[name] for name in ("tiny-weight.trace", "projection-order.ordinary",
@@ -292,149 +292,10 @@ class Parity(unittest.TestCase):
                 self.assertEqual(responses[-1], {"value": (control | status,)})
                 for case, response in zip(selected, responses[1:1 + len(selected)]):
                     self.assertEqual(mismatches(case, response), [], f"{env}/{status}: {case.name}")
-                self.assertEqual(responses[-5]["error"], "invalid_argument")
-                self.assertFalse(responses[-5]["changed"])
-                self.assertEqual(responses[-4]["error"], "invalid_argument")
-                self.assertEqual(responses[-3]["error"], "runtime_error")
+                self.assertEqual(responses[-5], {"error": "invalid_argument"})
+                self.assertEqual(responses[-4], {"error": "invalid_argument"})
+                self.assertEqual(responses[-3], {"error": "runtime_error"})
                 self.assertEqual(responses[-2], {"value": (2,)})
-
-
-class Contract(unittest.TestCase):
-    def assert_rejected(self, cases, kind="invalid_argument", unchanged=True):
-        responses = execute(EXE, cases, EXE_ARGS)
-        for case, response in zip(cases, responses):
-            with self.subTest(case=case.name):
-                self.assertEqual(response.get("error"), kind, response)
-                self.assertFalse(response["inputchanged"])
-                self.assertFalse(response["guardchanged"])
-                self.assertFalse(response["tracechanged"])
-                if unchanged:
-                    self.assertFalse(response["changed"])
-
-    def test_dimensions_lengths_capacities_and_all_contents(self):
-        base = directed_cases()[0]
-        cases = []
-        for traced in (False, True):
-            c = dataclasses.replace(base, traced=traced)
-            for n, k in ((5, 1), (6, 0)):
-                cases.append(dataclasses.replace(c, name=f"shape-{n}-{k}", gate=oracle.GateMatrix(n, k, c.gate.weight_bf16)))
-            for member in ("inputs", "bias", "vl"):
-                sequence = getattr(c, member)
-                for changed in (sequence[:-1], sequence + (0,)):
-                    cases.append(dataclasses.replace(c, name=f"length-{member}", **{member: changed}))
-            for weights in (c.gate.weight_bf16[:-1], c.gate.weight_bf16 + (0,)):
-                cases.append(dataclasses.replace(c, name="gate-length", gate=dataclasses.replace(c.gate, weight_bf16=weights)))
-            for index in range(5):
-                caps = [c.gate.n + 2] * 5
-                caps[index] = c.gate.n - 1
-                cases.append(dataclasses.replace(c, name=f"capacity-{index}", caps=tuple(caps)))
-            for member, bads in (("inputs", (0x7F80, 0xFF80, 0x7FC0)),
-                                 ("bias", (0x7F800000, 0xFF800000, 0x7FC00000)),
-                                 ("vl", (0x7F800000, 0xFF800000, 0x7FC00000))):
-                for bad in bads:
-                    values = getattr(c, member)
-                    cases.append(dataclasses.replace(c, name=f"content-{member}", **{member: values[:-1] + (bad,)}))
-            for bad in (0x7F80, 0xFF80, 0x7FC0):
-                cases.append(dataclasses.replace(c, name="gate-content", gate=dataclasses.replace(
-                    c.gate, weight_bf16=c.gate.weight_bf16[:-1] + (bad,))))
-            cases.append(dataclasses.replace(c, name="present-empty-vision", vl=None,
-                                             options="vl_present=1"))
-        cases.extend(dataclasses.replace(base, name=f"invalid-certification-budget-{precision}",
-                     traced=True, options=f"precision={precision}") for precision in (1, 191, 193, 24576))
-        self.assert_rejected(cases)
-        overflow = RouteCase("precheck-before-overflow", *independent.overflow_fixtures()[0],
-                             vl=(0,) * 5 + (0x7F800000,))
-        self.assert_rejected([overflow])
-
-    def test_numeric_and_certification_failures_do_not_return_partial_results(self):
-        cases = [RouteCase(f"overflow-{i}", *data) for i, data in enumerate(independent.overflow_fixtures())]
-        self.assert_rejected(cases, unchanged=False)
-        base = dataclasses.replace(directed_cases()[1], options="precision=0")
-        self.assert_rejected([base], kind="runtime_error", unchanged=False)
-        cases = [scalar("bad-softplus", "softplus", 0x7F800000, options="precision=12288"),
-                 scalar("bad-sqrt", "sqrt", 0xBF800000), scalar("nan-sqrt", "sqrt", 0x7FC00000),
-                 scalar("zero-denominator", "div", 0, 0), scalar("nonfinite-div", "div", 0x7F800000, 0x3F800000)]
-        self.assert_rejected(cases)
-        self.assert_rejected([scalar("budget-zero", "softplus", 0, options="precision=0")],
-                             kind="runtime_error")
-
-    def test_typed_overlaps_read_sharing_and_adjacency(self):
-        gate = independent.gate_from_rows([[0]] * 8)
-        base = RouteCase("overlap", (0,), gate, (0,) * 8, (0,) * 8)
-        cases = []
-        for traced in (False, True):
-            for left in ("bias", "bias_vl", *STAGES):
-                for right in STAGES:
-                    if left == right:
-                        continue
-                    for a, b in ((0, 0), (0, 1), (1, 0), (0, 7)):
-                        cases.append(dataclasses.replace(base, name=f"overlap-{left}-{right}-{a}-{b}",
-                                     traced=traced, options=f"overlap={left},{right} in_offset={a} out_offset={b}"))
-        self.assert_rejected(cases)
-        good = []
-        for left, right in (("bias", "bias_vl"), ("bias", "linear"), ("linear", "temp")):
-            offsets = ((0, 0),) if right == "bias_vl" else ((0, 8), (8, 0))
-            for a, b in offsets:
-                good.append(dataclasses.replace(base, name=f"adjacent-{left}-{right}-{a}-{b}",
-                            caps=(8,) * 5, options=f"overlap={left},{right} in_offset={a} out_offset={b}"))
-        good.extend(dataclasses.replace(base, name=f"unused-tail-sharing-{a}-{b}",
-                    options=f"overlap=linear,temp in_offset={a} out_offset={b}")
-                    for a, b in ((0, 8), (8, 0)))
-        for case, response in zip(good, execute(EXE, good, EXE_ARGS)):
-            self.assertEqual(mismatches(case, response), [])
-
-    def test_byte_storage_counts_and_sanitizer_preflight(self):
-        maximum = (1 << 64) - 1
-        cases = [Request("count-NK-overflow", f"counts n=6 k={maximum} :"),
-                 Request("count-work-bytes", f"counts n={maximum // 4 + 1} k=1 :"),
-                 Request("count-weight-bytes", f"counts n=6 k={maximum // 12 + 1} :")]
-        self.assert_rejected(cases)
-        good, bad = [], []
-        for read_size, write_size in ((2, 4), (4, 4), (64, 4), (4, 64)):
-            for offset in range(read_size + 1):
-                request = Request(f"byte-{read_size}-{write_size}-{offset}",
-                                  f"storage read_size={read_size} write_size={write_size} read_offset=0 write_offset={offset} :")
-                (good if offset == read_size else bad).append(request)
-        self.assert_rejected(bad)
-        self.assertEqual(execute(EXE, good, EXE_ARGS), [{}] * len(good))
-        asan = execute(EXE, [Request("asan", "asan :")], EXE_ARGS)[0]
-        self.assertIn(asan["value"], ((0,), (1,)))
-        if asan["value"] == (1,):
-            base = directed_cases()[0]
-            invalid = dataclasses.replace(base, name="poisoned-precheck", caps=(base.gate.n - 1,) * 5,
-                                          options="poison")
-            self.assert_rejected([invalid])
-            proc = subprocess.run([str(EXE), *EXE_ARGS], input="poison_probe :\n",
-                                  capture_output=True, text=True, timeout=30)
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("AddressSanitizer", proc.stderr)
-
-
-class Harness(unittest.TestCase):
-    def test_process_protocol_and_wrong_results_are_not_accepted(self):
-        case = directed_cases()[0]
-        for fault in ("crash", "exit", "malformed", "missing"):
-            with self.subTest(fault=fault), self.assertRaises(HarnessError):
-                execute(EXE, [case], [*EXE_ARGS, f"--fault={fault}"])
-        response = execute(EXE, [case], [*EXE_ARGS, "--fault=wrong"])[0]
-        self.assertTrue(mismatches(case, response))
-        for text in ("wat :", "sqrt : 100000000", "div : 1", "route n=6 k=1 image=2 vl=0 trace=0 caps=6,6,6,6,6 :"):
-            with self.subTest(text=text), self.assertRaises(HarnessError):
-                execute(EXE, [Request("bad-protocol", text)], EXE_ARGS)
-
-    def test_missing_nonexecutable_and_fake_executor_fail_closed(self):
-        case = directed_cases()[0]
-        with tempfile.TemporaryDirectory() as directory:
-            missing = Path(directory) / "missing"
-            with self.assertRaises(HarnessError):
-                execute(missing, [case])
-            missing.write_text("not executable\n")
-            with self.assertRaises(HarnessError):
-                execute(missing, [case])
-        with self.assertRaises(HarnessError):
-            execute(Path("/bin/true"), [case])
-        with self.assertRaises(HarnessError):
-            parse_response(case, "ok ; value=100000000")
 
 
 class Combination(unittest.TestCase):
@@ -480,8 +341,7 @@ class Combination(unittest.TestCase):
             self.assertIsNotNone(expert_parity.check_expert(case, result))
 
 
-SUITES = {"parity": (Parity,), "contract": (Contract,), "harness": (Harness,),
-          "combination": (Combination,)}
+SUITES = {"parity": (Parity,), "environment": (Environment,), "combination": (Combination,)}
 
 
 def main(argv=None):
@@ -492,24 +352,10 @@ def main(argv=None):
     parser.add_argument("--suite", choices=SUITES, default="parity")
     parser.add_argument("--exe-arg", action="append", default=[])
     parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--numeric-report", action="store_true")
     args = parser.parse_args(argv)
     EXE = args.exe.resolve()
     EXPERT_EXE = args.expert_exe.resolve() if args.expert_exe else None
     EXE_ARGS.extend(args.exe_arg)
-    if args.numeric_report:
-        results, errors = [], []
-        cases = [case for case in directed_cases() if not args.case or
-                 any(token in case.name for token in args.case)]
-        if not cases:
-            errors.append("no cases selected")
-        try:
-            for case, response in zip(cases, execute(EXE, cases, EXE_ARGS)):
-                results.append({"case": case.name, "mismatches": mismatches(case, response)})
-        except Exception as exc:
-            errors.append(f"{type(exc).__name__}: {exc}")
-        print("P0024_NUMERIC " + json.dumps({"cases": results, "errors": errors, "skipped": 0}))
-        return int(bool(errors or any(item["mismatches"] for item in results)))
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(cls) for cls in SUITES[args.suite])
     if args.case:

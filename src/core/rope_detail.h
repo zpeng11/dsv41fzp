@@ -31,18 +31,17 @@ struct RopeFactors {
 
 const std::array<std::uint32_t, kRopePairs>& rope_frequencies(RopeProfile profile);
 
-// Validates the position/profile/certification-budget union before generating
-// factors. A budget between 1 and 12288 is accepted so bounded certification
-// can be exercised; nonconvergence is reported by the sine/cosine core.
+// A position below kRopeContext, a valid profile and a certification budget
+// between 1 and 12288 are preconditions. A budget below 192 exercises bounded
+// certification; nonconvergence is reported by the sine/cosine core.
 RopeFactors make_rope_factors(std::uint32_t position, RopeProfile profile,
                               unsigned max_precision = 12288);
 
-// Forward rotation of one row whose last kRopeDim channels form the tail.
-// The caller supplies exactly preflighted prefixes and owns storage/alias
-// separation between input, scratch and output. This helper rechecks the full
-// row's finite domain before any write, requires row and scratch capacity for
-// one tail and output capacity for the complete row, and commits the output
-// only after every rotated value succeeds.
+// Forward rotation of one row whose last kRopeDim channels form the tail. A row
+// of at least kRopeDim elements, scratch for one tail and output capacity for
+// the complete row are preconditions. The full row's finite domain is checked
+// before any write, and the output is written only after every rotated value
+// succeeds.
 void rotate_rope_row(std::span<const std::uint16_t> input,
                      const RopeFactors& factors,
                      std::span<std::uint32_t> rotated_bits,
@@ -50,11 +49,6 @@ void rotate_rope_row(std::span<const std::uint16_t> input,
 
 RopeSinCos rope_sincos(std::uint32_t phase_bits, unsigned max_precision = 12288);
 RopeSinCosBounds rope_sincos_bounds(std::uint32_t phase_bits, unsigned precision);
-void check_rope_range(std::uintptr_t begin, std::size_t count, std::size_t element_bytes);
-void check_rope_storage(std::span<const std::span<const std::byte>> reads,
-                        std::span<std::byte> workspace, std::size_t workspace_write_bytes,
-                        std::span<const std::span<std::byte>> outputs,
-                        std::span<const std::size_t> output_write_bytes);
 
 void trace_rope_qkv(std::uint32_t position, RopeProfile profile,
                     std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,

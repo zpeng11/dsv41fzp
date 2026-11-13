@@ -147,7 +147,7 @@ constexpr std::array<std::string_view, 9> kExternalVariants = {{
     "bad-hc-fn", "bad-hc-scale", "bad-hc-base", "bad-norm", "bad-history",
 }};
 
-constexpr std::array<std::string_view, 34> kExternalVariants2 = {{
+constexpr std::array<std::string_view, 33> kExternalVariants2 = {{
     "bad-main-scale", "bad-index-scale", "bad-sink", "bad-weight",
     "bad-kv-weight", "bad-ffn-norm", "bad-ffn-gate", "bad-ffn-bias",
     "bad-ffn-expert", "bad-ffn-shared", "short-state-main",
@@ -155,7 +155,7 @@ constexpr std::array<std::string_view, 34> kExternalVariants2 = {{
     "short-blocks", "short-collapsed", "short-normalized", "short-norm",
     "short-hc-fn", "short-ffn-norm", "short-ffn-gate", "short-ffn-bias",
     "short-ffn-expert", "short-ffn-shared", "alias-state", "alias-work",
-    "alias-out", "alias-nested", "alias-ffn-work", "alias-ffn-out",
+    "alias-out", "alias-nested", "alias-ffn-out",
     "short-seam-residual", "short-seam-pre", "bad-capacity",
 }};
 
@@ -654,8 +654,6 @@ void inject_descriptors(const Request& request,
     out.current_kv_bf16 = out.residual_bf16.first(out.current_kv_bf16.size());
   } else if (variant == "alias-nested") {
     out.selected = work.attention.attention.staged.selected;
-  } else if (variant == "alias-ffn-work") {
-    work.ffn.pre.collapsed_bits = work.ffn.norm.normalized_bits;
   } else if (variant == "alias-ffn-out") {
     out.residual_bf16 = work.attention_residual_bf16;
   }

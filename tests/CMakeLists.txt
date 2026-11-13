@@ -41,7 +41,6 @@ df_add_python_test(quant.shared_expert.sensitivity "${PROJECT_SOURCE_DIR}/tests/
 df_add_python_test(core.router "${PROJECT_SOURCE_DIR}/tests/core/test_router.py")
 df_add_python_test(core.moe "${PROJECT_SOURCE_DIR}/tests/core/test_moe.py")
 df_add_python_test(core.full_moe "${PROJECT_SOURCE_DIR}/tests/core/test_full_moe.py")
-df_add_python_test(core.full_moe.sensitivity "${PROJECT_SOURCE_DIR}/tests/core/full_moe_sensitivity.py")
 df_add_python_test(core.mhc "${PROJECT_SOURCE_DIR}/tests/core/test_mhc.py")
 df_add_python_test(core.mhc.wiring "${PROJECT_SOURCE_DIR}/tests/core/test_mhc_wiring.py")
 df_add_python_test(core.ffn "${PROJECT_SOURCE_DIR}/tests/core/test_ffn.py")

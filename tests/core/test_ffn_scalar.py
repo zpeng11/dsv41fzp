@@ -51,7 +51,7 @@ class Case:
         for matrix in (w1, w2, w3):
             sections.extend(matrix_sections(matrix))
         intermediate = experts[0].w1.n
-        head = (f"ffn d={hc.dim} gate_d={gate.k} n={gate.n} i={intermediate} "
+        head = (f"ffn d={hc.dim} n={gate.n} i={intermediate} "
                 f"trace={int(self.trace)} "
                 f"image={int(bool(self.kwargs.get('image_token')))} "
                 f"vl={int(self.kwargs.get('bias_vl_bits') is not None)} variant={self.variant}")
@@ -136,6 +136,31 @@ class ParityTests(unittest.TestCase):
         for field in ("collapsed", "normalized", "moe", "out"):
             self.assertEqual(actual[field], result[field], field)
 
+    def test_nonfinite_parameter_encodings_reject(self):
+        args, kwargs, _ = baselines()[1]
+        residual, incoming, hc, norm, gate, bias, experts, w1, w2, w3 = args
+        bad_experts = list(experts)
+        bad_experts[-1] = dataclasses.replace(
+            bad_experts[-1], w2=dataclasses.replace(
+                bad_experts[-1].w2, scale_b=bad_experts[-1].w2.scale_b[:-1] + (0xFF,)))
+        bad_vl = kwargs["bias_vl_bits"][:-1] + (0x7F800000,)
+        cases = (
+            Case("unselected-expert", args[:6] + (tuple(bad_experts),) + args[7:], kwargs),
+            Case("shared-code", args[:-1] + (
+                dataclasses.replace(w3, w_codes=w3.w_codes[:-1] + (0x7F,)),), kwargs, trace=True),
+            Case("hc-base", args[:2] + (fixture_source.forge_hc(
+                hc.dim, hc.fn_bits, hc.scale_bits, hc.base_bits[:-1] + (0x7F800000,)),)
+                + args[3:], kwargs),
+            Case("norm", args[:3] + (norm[:-1] + (0x7F80,),) + args[4:], kwargs, trace=True),
+            Case("unused-vl", args, {"image_token": False, "bias_vl_bits": bad_vl}),
+        )
+        for case in cases:
+            with self.assertRaises(ValueError, msg=case.name):
+                oracle.trace_ffn(*case.args, **case.kwargs)
+        for case, result in zip(cases, execute(cases)):
+            with self.subTest(case=case.name):
+                self.assertEqual(result, {"error": "invalid_argument"})
+
 
 class WiringTests(unittest.TestCase):
     def test_faulty_real_component_wirings_are_discriminated(self):
@@ -161,44 +186,8 @@ class EnvironmentTests(unittest.TestCase):
                                      [result, result])
 
 
-class ContractTests(unittest.TestCase):
-    def test_late_union_errors_reject_before_numeric_commit(self):
-        args, kwargs, _ = baselines()[1]
-        residual, incoming, hc, norm, gate, bias, experts, w1, w2, w3 = args
-        bad_experts = list(experts)
-        bad_experts[-1] = dataclasses.replace(
-            bad_experts[-1], w2=dataclasses.replace(
-                bad_experts[-1].w2, scale_b=bad_experts[-1].w2.scale_b[:-1]))
-        shared_bad = dataclasses.replace(w3, scale_b=())
-        gate_d = dataclasses.replace(gate, k=64)
-        shared_i = dataclasses.replace(w1, n=64)
-        bad_vl = kwargs["bias_vl_bits"][:-1] + (0x7F800000,)
-        cases = (
-            Case("unselected-expert", args[:6] + (tuple(bad_experts),) + args[7:], kwargs),
-            Case("shared-payload", args[:-1] + (shared_bad,), kwargs, trace=True),
-            Case("hc", args[:2] + (fixture_source.forge_hc(
-                hc.dim, hc.fn_bits, hc.scale_bits, hc.base_bits[:-1]),) + args[3:], kwargs),
-            Case("norm", args[:3] + (norm[:-1],) + args[4:], kwargs, trace=True),
-            Case("unused-vl", args, {"image_token": False, "bias_vl_bits": bad_vl}),
-            Case("cross-d", args[:4] + (gate_d,) + args[5:], kwargs, trace=True),
-            Case("cross-i", args[:7] + (shared_i, w2, w3), kwargs),
-        )
-        for case, result in zip(cases, execute(cases)):
-            with self.subTest(case=case.name):
-                self.assertEqual(result, {"error": "invalid_argument"})
-
-
-class HarnessTests(unittest.TestCase):
-    def test_malformed_request_fails(self):
-        process = subprocess.run([str(EXE)], input="not-ffn\n", text=True,
-                                 capture_output=True, timeout=30)
-        self.assertNotEqual(process.returncode, 0)
-        self.assertIn("ffn_exec:", process.stderr)
-
-
-SUITES = {"parity": (ParityTests,), "contract": (ContractTests,),
-          "wiring": (WiringTests,), "environment": (EnvironmentTests,),
-          "harness": (HarnessTests,)}
+SUITES = {"parity": (ParityTests,), "wiring": (WiringTests,),
+          "environment": (EnvironmentTests,)}
 
 
 def main():

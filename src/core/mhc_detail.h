@@ -29,8 +29,8 @@ struct HcMixesTrace {
   SplitSinkhornTrace split;
 };
 
-// Observation descriptors are snapshotted before preflight; only successful
-// calls commit their effective span prefixes. A reduced private budget exercises
+// Each observation span holds at least its stage width; only successful calls
+// write the effective span prefixes. A reduced private budget exercises
 // certification failure through the same core used by the public entries.
 void trace_rms_norm(std::span<const std::uint16_t> x,
                     std::span<const std::uint16_t> weight, RmsNormWorkspace work,
@@ -60,6 +60,5 @@ std::uint32_t mhc_exp(std::uint32_t bits, unsigned max_precision = 12288);
 std::uint32_t mhc_sigmoid(std::uint32_t bits, unsigned max_precision = 12288);
 MhcBounds mhc_exp_bounds(std::uint32_t bits, unsigned precision);
 MhcBounds mhc_sigmoid_bounds(std::uint32_t bits, unsigned precision);
-void check_mhc_range(std::uintptr_t address, std::size_t count, std::size_t width);
 
 }  // namespace df::core::detail

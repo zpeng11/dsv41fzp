@@ -10,28 +10,15 @@
 
 namespace df::core::detail {
 
-// D, H and group counts reported by the routed parameter precheck (P0032), so a
-// combining caller can compare them with another branch without reading any payload.
-struct RoutedCounts {
-  std::size_t d;
-  std::size_t h;
-  std::size_t input_groups;
-  std::size_t hidden_groups;
-};
-
-// The routed parameter and content prechecks behind the union preflight of the full
-// MoE entry. Both delegate to the same validation used by routed itself, write no
-// storage, and leave the old entry behavior unchanged.
-RoutedCounts validate_routed_parameters(
-    std::span<const std::uint16_t> input, GateMatrix gate, std::span<const std::uint32_t> bias,
-    std::span<const RoutedExpert> experts, RoutedWorkspace work, std::span<std::uint32_t> out,
-    const std::optional<std::span<const std::uint32_t>>& bias_vl = std::nullopt);
-
+// Content checks of the routed branch: router encodings plus every expert of the
+// global table, selected or not. An empty input skips only the input check.
 void validate_routed_contents(
     std::span<const std::uint16_t> input, GateMatrix gate, std::span<const std::uint32_t> bias,
     std::span<const RoutedExpert> experts,
     const std::optional<std::span<const std::uint32_t>>& bias_vl = std::nullopt);
 
+// partial_sums_bits holds at least 6*D elements; slot s receives the FP32 partial
+// sum after the s-th expert in ascending global index order.
 struct RoutedTrace {
   RouteResult route;
   std::array<std::size_t, kRouterTopK> expert_indices;
@@ -48,8 +35,7 @@ void accumulate_expert_output(std::span<const std::uint16_t> expert_output,
 void trace_routed(std::span<const std::uint16_t> input, GateMatrix gate,
                   std::span<const std::uint32_t> bias,
                   std::span<const RoutedExpert> experts, RoutedWorkspace work,
-                  std::span<std::uint32_t> out, RoutedTrace& trace,
-                  std::span<std::uint32_t> trace_work, bool image_token = false,
+                  std::span<std::uint32_t> out, RoutedTrace& trace, bool image_token = false,
                   std::optional<std::span<const std::uint32_t>> bias_vl = std::nullopt);
 
 }  // namespace df::core::detail

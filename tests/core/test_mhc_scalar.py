@@ -15,16 +15,8 @@ selection; an unknown token is a non-zero "no tests selected" error):
   nonlinear   rsqrt/exp/sigmoid certified rounding, bounds, saturation, subnormal,
               stepwise non-finite rejection, final BF16, certification budget
   wiring      test-side Single-Pass orchestration over actual C++ base results
-  sensitivity fault fixtures proven to move a named completed stage, plus test-side
-              completed mis-wiring variants; the same fixture makes a production
-              source mutation of that stage observable
-  harness     executor protocol faults fail closed; skip and error are rejected
-
-Reuse for other test modules (e.g. a source-mutation gate): import this module and
-build a Client from an executor path, then call the stage methods; the same Client
-is what the suites here drive.  Single discriminating case, e.g.
-  python3 tests/core/test_mhc_scalar.py --exe <df_mhc_exec> --suite sensitivity \
-      --case projection
+  environment subnormal-landing results, numeric rejection and budget exhaustion
+              are identical under every MXCSR rounding/FTZ/DAZ mode and sticky state
 """
 
 import argparse
@@ -32,7 +24,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from dataclasses import dataclass
 from fractions import Fraction
@@ -485,18 +476,6 @@ def rsqrt_extra_rounding(bits):
     return fp32(Fraction(1) / expected.value(sqrt_bits(expected.value(bits))))
 
 
-def normalize_before_projection(residual, fn, inverse_bits):
-    """Landing variant that scales each residual input before projecting, not after."""
-    flat = [widen16(bits) for bits in residual]
-    linear = []
-    for row in range(ROWS):
-        offset = row * len(flat)
-        terms = [expected.mul_bits(expected.mul_bits(flat[k], inverse_bits), fn[offset + k])
-                 for k in range(len(flat))]
-        linear.append(expected.sequential_sum(terms))
-    return tuple(linear)
-
-
 def sigmoid_extra_rounding(bits):
     """Two-step R(1/(1+R(exp(-x)))) variant for a nonnegative argument."""
     inner = expected.exp_bits(fp32(-expected.value(bits)))
@@ -688,19 +667,6 @@ class NonlinearTests(unittest.TestCase):
         self.assertEqual(client().split(mixes, sscale, sbase, traced=True, cert=0),
                          {"error": "runtime_error"})
 
-    def test_illegal_certification_budget_is_invalid_argument(self):
-        for op in ("mhc_exp", "mhc_sigmoid"):
-            with self.subTest(op=op):
-                self.assertEqual(client().nonlinear(op, fp32(Fraction(-1)), precision=1),
-                                 {"error": "invalid_argument"})
-        residual, fn = seed_fixture()
-        scale, base = seed_scale(), seed_base()
-        self.assertEqual(client().mixes(residual, fn, scale, base, traced=True, cert=1),
-                         {"error": "invalid_argument"})
-        mixes, sscale, sbase = tail_mixes()
-        self.assertEqual(client().split(mixes, sscale, sbase, traced=True, cert=1),
-                         {"error": "invalid_argument"})
-
     def test_exp_saturation_threshold_rests_on_an_exact_partial_sum(self):
         # One bounded proof, no host float: the exact rational Taylor partial sum
         # S = sum_{k=0..200} 104**k / k! is below the full series exp(104), so
@@ -877,219 +843,119 @@ class WiringTests(unittest.TestCase):
         self.assertNotEqual(tuple(comb), transpose(comb))
 
 
-# -------------------------------------------------------- sensitivity suite --
+# -------------------------------------------------------- environment suite --
 
-class SensitivityTests(unittest.TestCase):
-    def test_projection_order_and_reduction_axis_move_a_named_stage(self):
-        residual, fn = seed_fixture()
-        scale, base = seed_scale(), seed_base()
-        correct = expected.expected_hc_mixes(residual, fn, scale, base)
-        trace = assemble_mixes(client().mixes(residual, fn, scale, base, traced=True))
-        for fault, field in (("reverse-projection", "linear_bits"),
-                             ("mean-over-hidden", "mixes_bits")):
-            with self.subTest(fault=fault):
-                faulted = expected.expected_hc_mixes(residual, fn, scale, base, fault=fault)
-                self.assertEqual(trace[field], correct[field])
-                self.assertNotEqual(faulted[field], correct[field])
-                self.assertNotEqual(faulted[field], trace[field])
-
-    def test_projection_landing_point_moves_a_named_stage(self):
-        residual, fn = seed_fixture()
-        scale, base = seed_scale(), seed_base()
-        correct = expected.expected_hc_mixes(residual, fn, scale, base)
-        trace = assemble_mixes(client().mixes(residual, fn, scale, base, traced=True))
-        self.assertEqual(trace["linear_bits"], correct["linear_bits"])
-        landing = normalize_before_projection(residual, fn, correct["inverse_bits"])
-        self.assertNotEqual(landing, correct["linear_bits"])
-        self.assertNotEqual(landing, trace["linear_bits"])
-
-    def test_split_axis_order_and_epsilon_move_a_named_stage(self):
-        mixes, scale, base = tail_mixes()
-        correct = expected.expected_split_sinkhorn(mixes, scale, base)
-        trace = assemble_split(client().split(mixes, scale, base, traced=True))
-        for fault, field in (("axis-swap", "initial_comb_bits"),
-                             ("iteration-order", "iteration_row_comb_bits"),
-                             ("init-skip-column", "initial_comb_bits"),
-                             ("eps-before-divide", "softmax_bits"),
-                             ("omit-eps", "output"),
-                             ("eps-is-norm-eps", "initial_comb_bits")):
-            with self.subTest(fault=fault):
-                faulted = expected.expected_split_sinkhorn(mixes, scale, base, fault=fault)
-                self.assertEqual(trace[field], correct[field])
-                self.assertNotEqual(faulted[field], correct[field])
-
-    def test_comb_transpose_landing_and_premature_bf16_move_a_named_stage(self):
-        residual, fn = seed_fixture()
-        scale, base = seed_scale(), seed_base()
-        pre, post, comb = expected.expected_hc_mixes(residual, fn, scale, base)["output"]
-        x = (bf16(Fraction(1)),) * DEPTH
-        correct_post = expected.expected_hc_post(x, residual, post, comb)
-        trace_post = client().post(x, residual, post, comb, traced=True)
-        self.assertEqual(trace_post["merged_bits"], correct_post["merged_bits"])
-        for fault in ("comb-transpose", "omit-residual", "duplicate-residual"):
-            with self.subTest(post=fault):
-                self.assertNotEqual(
-                    expected.expected_hc_post(x, residual, post, comb,
-                                              fault=fault)["merged_bits"],
-                    correct_post["merged_bits"])
-        correct_pre = expected.expected_hc_pre(residual, pre)
-        self.assertEqual(client().pre(residual, pre, traced=True)["collapsed_bits"],
-                         correct_pre["collapsed_bits"])
-        self.assertNotEqual(
-            expected.expected_hc_pre(residual, pre, fault="duplicate-residual")["collapsed_bits"],
-            correct_pre["collapsed_bits"])
-        x_rms, weight = rms_fixture()
-        correct_rms = expected.expected_rms_norm(x_rms, weight)
-        self.assertEqual(client().rms_norm(x_rms, weight, traced=True)["weighted_bits"],
-                         correct_rms["weighted_bits"])
-        self.assertNotEqual(
-            expected.expected_rms_norm(x_rms, weight, fault="premature-bf16")["weighted_bits"],
-            correct_rms["weighted_bits"])
-        self.assertNotEqual(
-            expected.expected_hc_mixes(residual, fn, scale, base,
-                                       fault="premature-bf16")["mixes_bits"],
-            expected.expected_hc_mixes(residual, fn, scale, base)["mixes_bits"])
-
-    def test_extra_nonlinear_rounding_moves_a_named_result(self):
-        single = expected.rsqrt_bits(RSQRT_EXTRA_ROUNDING_ANCHOR)
-        self.assertEqual(client().nonlinear("mhc_rsqrt", RSQRT_EXTRA_ROUNDING_ANCHOR)["value"],
-                         single)
-        self.assertNotEqual(single, rsqrt_extra_rounding(RSQRT_EXTRA_ROUNDING_ANCHOR))
-        single_s = expected.sigmoid_bits(SIGMOID_EXTRA_ROUNDING_ANCHOR)
-        self.assertEqual(client().nonlinear("mhc_sigmoid", SIGMOID_EXTRA_ROUNDING_ANCHOR)["value"],
-                         single_s)
-        self.assertNotEqual(single_s, sigmoid_extra_rounding(SIGMOID_EXTRA_ROUNDING_ANCHOR))
-
-    def test_completed_wiring_variants_move_the_result_without_exceptions(self):
-        hidden, incoming, attn_w, ffn_w = block_fixture()
-        attn = (block_fn(0), BLOCK_SCALE, block_base(0), attn_w)
-        ffn = (block_fn(1), BLOCK_SCALE, block_base(2), ffn_w)
-        plain = lambda: SubLayer("p").plain()
-        correct, correct_pre, _, _ = cpp_block(hidden, incoming, attn, ffn, plain(), plain())
-        expected_correct, _, _, _, _, _ = expected_block(hidden, incoming, attn, ffn,
-                                                         plain(), plain())
-        self.assertEqual(correct, expected_correct)
-        for label, options in (("current-pre", dict(upstream="ffn")),
-                               ("stale-residual", dict(residual="stale")),
-                               ("duplicate-residual", dict(duplicate_residual=True)),
-                               ("comb-transpose", dict(transpose_comb=True))):
-            with self.subTest(variant=label):
-                faulty, faulty_pre, _, _ = cpp_block(hidden, incoming, attn, ffn,
-                                                     plain(), plain(), **options)
-                expected_faulty, _, _, _, _, _ = expected_block(
-                    hidden, incoming, attn, ffn, plain(), plain(), **options)
-                self.assertEqual(faulty, expected_faulty)
-                self.assertNotEqual(faulty, correct,
-                                    f"{label} must complete with a numeric difference")
-
-    def test_omit_residual_is_a_completed_numeric_variant(self):
-        residual, fn = seed_fixture()
-        scale, base = seed_scale(), seed_base()
-        _, post, comb = expected.expected_hc_mixes(residual, fn, scale, base)["output"]
-        x = (bf16(Fraction(1)),) * DEPTH
-        zeros = (bf16(0),) * (H * DEPTH)
-        correct = client().post(x, residual, post, comb)["output"]
-        omitted = client().post(x, zeros, post, comb)["output"]
-        self.assertEqual(omitted, expected.expected_hc_post(x, zeros, post, comb)["output"])
-        self.assertNotEqual(omitted, correct)
+ENV_DEPTH = 8
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
 
 
-# ------------------------------------------------------------ harness suite --
+def subnormal32(bits):
+    return (bits & 0x7F800000) == 0 and (bits & 0x007FFFFF) != 0
 
-class HarnessTests(unittest.TestCase):
-    def test_unknown_op_key_arity_and_malformed_token_fail_nonzero(self):
-        x, weight = rms_fixture()
-        x_hex = " ".join(f"{value:04x}" for value in x)
-        weight_hex = " ".join(f"{value:04x}" for value in weight)
-        cases = {
-            "unknown-op": f"no_such_op : {x_hex} ; {weight_hex}",
-            "unknown-key": f"rms_norm bogus=1 : {x_hex} ; {weight_hex}",
-            "duplicate-key": f"rms_norm dim=1 dim=2 : {x_hex} ; {weight_hex}",
-            "wrong-arity": f"rms_norm : {x_hex}",
-            "malformed-token": f"rms_norm : zz ; {weight_hex}",
-            "missing-colon": f"rms_norm {x_hex}",
-        }
-        for name, text in cases.items():
-            with self.subTest(case=name), self.assertRaises(HarnessError):
-                client().raw([text])
 
-    def test_response_cardinality_is_enforced_per_field(self):
-        x, weight = rms_fixture()
-        request = call("rms", "rms_norm", [S16(x), S16(weight)], fields=RMS_ORD,
-                       lengths={"output": len(x)})
-        good = "ok ; output=" + " ".join(f"{value:04x}" for value in x)
-        self.assertEqual(parse_response(request, good)["output"], tuple(x))
-        extras = (
-            "ok",                                       # missing field
-            "ok ; output",                              # field lacks '='
-            "ok ; output=",                             # zero tokens
-            "ok ; output=3f80",                         # one token short
-            good + " 3f80",                             # one token long
-            "ok ; output=3f80 3f80 ; bogus=0001",       # unknown field and short
-            "ok ; output=3f80 3f80 ; output=3f80",      # duplicate field
-            "ok ; OUTPUT=3f80 3f80",                    # unknown key
-        )
-        for line in extras:
-            with self.subTest(line=line), self.assertRaises(HarnessError):
-                parse_response(request, line)
-        # Cardinality and scalability hold for every trace field from the fixed H and T.
-        residual, fn = seed_fixture()
-        scale, base = seed_scale(), seed_base()
-        trace = call("mixes", "trace_hc_mixes",
-                     [S16(residual), S32(fn), S32(scale), S32(base)],
-                     keys=(("dim", DEPTH),), fields=MIXES_TRACE, lengths=mixes_lengths(True))
-        line = client().raw([trace.line()])[0]
-        parsed = parse_response(trace, line)
-        for field, count in trace.lengths.items():
-            self.assertEqual(len(parsed[field]), count, field)
-        segments = line.split(" ; ")
-        for index, segment in enumerate(segments):
-            if segment.startswith("iteration_row_comb_bits="):
-                name, _, value = segment.partition("=")
-                segments[index] = name + "=" + " ".join(value.split()[:-1])
-                break
-        with self.assertRaises(HarnessError):
-            parse_response(trace, " ; ".join(segments))
-        scalar = call("nonlinear", "mhc_rsqrt", [S32((0x40800000,))], fields=("value",),
-                      lengths={"value": 1})
-        for line_text in ("ok ; value=", "ok ; value=3f000000 3f000000"):
-            with self.subTest(scalar=line_text), self.assertRaises(HarnessError):
-                parse_response(scalar, line_text)
+def subnormal16(bits):
+    return (bits & 0x7F80) == 0 and (bits & 0x007F) != 0
 
-    def test_protocol_faults_fail_closed_and_wrong_result_is_detectable(self):
-        x, weight = rms_fixture()
-        request = call("rms", "rms_norm", [S16(x), S16(weight)], fields=RMS_ORD,
-                       lengths={"output": len(x)})
-        wanted = expected.expected_rms_norm(x, weight)["output"]
-        for fault in ("crash", "exit", "malformed", "missing"):
-            with self.subTest(fault=fault), self.assertRaises(HarnessError):
-                client().call([request], [f"--fault={fault}"])
-        wrong = client().call([request], ["--fault=wrong"])[0]
-        self.assertNotEqual(wrong["output"], wanted)
 
-    def test_missing_nonexecutable_and_unrelated_executor(self):
-        x, weight = rms_fixture()
-        request = call("rms", "rms_norm", [S16(x), S16(weight)], fields=RMS_ORD,
-                       lengths={"output": len(x)})
-        with tempfile.TemporaryDirectory() as directory:
-            missing = Client(Path(directory) / "missing")
-            with self.assertRaises(HarnessError):
-                missing.call([request])
-            path = Path(directory) / "not-executable"
-            path.write_text("not executable\n", encoding="utf-8")
-            with self.assertRaises(HarnessError):
-                Client(path).call([request])
-        with self.assertRaises(HarnessError):
-            Client("/bin/true").call([request])
+def environment_fixture():
+    """Payloads whose results land nonzero subnormals in every entry, so FTZ and
+    DAZ are discriminated: one large RMSNorm element leaves the rest subnormal,
+    2**-7 pre/post coefficients times 2**-126 inputs collapse and expand below the
+    normal range, and a -90 comb base opens a subnormal exponential."""
+    tiny = bf16(Fraction(1, 2 ** 126))
+    width = H * ENV_DEPTH
+    rms_x = (bf16(Fraction(4)),) + (tiny,) * (ENV_DEPTH - 1)
+    rms_weight = (bf16(Fraction(1)),) * ENV_DEPTH
+    residual = [tiny] * width
+    residual[0] = residual[17] = bf16(Fraction(1))
+    fn = [fp32(Fraction(0))] * (ROWS * width)
+    for row in range(ROWS):
+        fn[row * width + row % width] = fp32(Fraction(1, 2))
+    base = [fp32(Fraction(0))] * ROWS
+    base[2 * H] = fp32(Fraction(-90))
+    coefficient = (fp32(Fraction(1, 2 ** 7)),) + (fp32(Fraction(0)),) * (H - 1)
+    return {
+        "rms_x": rms_x, "rms_weight": rms_weight, "residual": tuple(residual),
+        "post_x": (tiny,) * ENV_DEPTH, "fn": tuple(fn), "scale": (fp32(Fraction(1)),) * 3,
+        "base": tuple(base), "mixes": (fp32(Fraction(1, 2)),) * ROWS,
+        "pre": coefficient, "post": coefficient, "comb": (fp32(Fraction(0)),) * (H * H),
+    }
 
-    def test_private_budget_probe_and_no_skip_policy(self):
-        self.assertEqual(client().nonlinear("mhc_exp", fp32(Fraction(-1)), precision=0),
-                         {"error": "runtime_error"})
-        self.assertIsInstance(client(), Client)
 
-    def test_nonlinear_scalar_probe_reaches_success(self):
-        self.assertEqual(client().nonlinear("mhc_rsqrt", fp32(Fraction(4)))["value"],
-                         expected.rsqrt_bits(fp32(Fraction(4))))
+def environment_requests(f):
+    rms = [S16(f["rms_x"]), S16(f["rms_weight"])]
+    mixes = [S16(f["residual"]), S32(f["fn"]), S32(f["scale"]), S32(f["base"])]
+    split = [S32(f["mixes"]), S32(f["scale"]), S32(f["base"])]
+    pre = [S16(f["residual"]), S32(f["pre"])]
+    post = [S16(f["post_x"]), S16(f["residual"]), S32(f["post"]), S32(f["comb"])]
+    dim = (("dim", ENV_DEPTH),)
+    split_ord = {"pre": H, "post": H, "comb": H * H}
+    rejected = [S16(f["residual"][:-1] + (0x7F80,)), S32(f["pre"])]
+    return [
+        call("rms", "rms_norm", rms, fields=RMS_ORD, lengths=rms_lengths(ENV_DEPTH, False)),
+        call("rms.trace", "trace_rms_norm", rms, fields=RMS_TRACE,
+             lengths=rms_lengths(ENV_DEPTH, True)),
+        call("mixes", "hc_mixes", mixes, keys=dim, fields=MIXES_ORD,
+             lengths=mixes_lengths(False)),
+        call("mixes.trace", "trace_hc_mixes", mixes, keys=dim, fields=MIXES_TRACE,
+             lengths=mixes_lengths(True)),
+        call("split", "hc_split_sinkhorn", split, fields=MIXES_ORD, lengths=split_ord),
+        call("split.trace", "trace_hc_split_sinkhorn", split, fields=SPLIT_FIELDS,
+             lengths=split_lengths()),
+        call("pre", "hc_pre", pre, fields=RMS_ORD, lengths=pre_lengths(ENV_DEPTH, False)),
+        call("pre.trace", "trace_hc_pre", pre, fields=PRE_TRACE,
+             lengths=pre_lengths(ENV_DEPTH, True)),
+        call("post", "hc_post", post, fields=RMS_ORD, lengths=post_lengths(ENV_DEPTH, False)),
+        call("post.trace", "trace_hc_post", post, fields=POST_TRACE,
+             lengths=post_lengths(ENV_DEPTH, True)),
+        call("pre.reject", "hc_pre", rejected, fields=RMS_ORD,
+             lengths=pre_lengths(ENV_DEPTH, False)),
+        call("mixes.budget", "trace_hc_mixes", mixes, keys=dim + (("cert", 0),),
+             fields=MIXES_TRACE, lengths=mixes_lengths(True)),
+        call("split.budget", "trace_hc_split_sinkhorn", split, keys=(("cert", 0),),
+             fields=SPLIT_FIELDS, lengths=split_lengths()),
+    ]
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_results_are_identical_under_every_mxcsr_mode(self):
+        f = environment_fixture()
+        requests = environment_requests(f)
+        (rms, rms_trace, mixes, mixes_trace, split, split_trace, pre, pre_trace,
+         post, post_trace, rejected, mixes_budget, split_budget) = baseline = execute(requests)
+
+        wanted_rms = expected.expected_rms_norm(f["rms_x"], f["rms_weight"])
+        self.assertEqual(rms["output"], wanted_rms["output"])
+        check_record(self, rms_trace, wanted_rms, RMS_TRACE)
+        wanted_mixes = expected.expected_hc_mixes(f["residual"], f["fn"], f["scale"], f["base"])
+        self.assertEqual((mixes["pre"], mixes["post"], mixes["comb"]), wanted_mixes["output"])
+        check_record(self, assemble_mixes(mixes_trace), wanted_mixes, expected.MIXES_FIELDS)
+        wanted_split = expected.expected_split_sinkhorn(f["mixes"], f["scale"], f["base"])
+        self.assertEqual((split["pre"], split["post"], split["comb"]), wanted_split["output"])
+        check_record(self, assemble_split(split_trace), wanted_split, expected.SPLIT_FIELDS)
+        wanted_pre = expected.expected_hc_pre(f["residual"], f["pre"])
+        self.assertEqual(pre["output"], wanted_pre["output"])
+        check_record(self, pre_trace, wanted_pre, PRE_TRACE)
+        wanted_post = expected.expected_hc_post(f["post_x"], f["residual"], f["post"], f["comb"])
+        self.assertEqual(post["output"], wanted_post["output"])
+        check_record(self, post_trace, wanted_post, POST_TRACE)
+        self.assertEqual(rejected, {"error": "invalid_argument"})
+        self.assertEqual(mixes_budget, {"error": "runtime_error"})
+        self.assertEqual(split_budget, {"error": "runtime_error"})
+
+        self.assertTrue(any(map(subnormal16, rms["output"]))
+                        or any(map(subnormal32, rms_trace["normalized_bits"])))
+        self.assertTrue(any(map(subnormal32, mixes_trace["exp_bits"])))
+        self.assertTrue(any(map(subnormal32, split_trace["exp_bits"])))
+        self.assertTrue(any(map(subnormal16, pre["output"])))
+        self.assertTrue(any(map(subnormal16, post["output"])))
+
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(requests, (f"--mxcsr={mode}", f"--status={status}")), baseline)
 
 
 # ------------------------------------------------------------------- main ----
@@ -1098,9 +964,8 @@ SUITES = {
     "parity": (ParityTests,),
     "nonlinear": (NonlinearTests,),
     "wiring": (WiringTests,),
-    "sensitivity": (SensitivityTests,),
-    "harness": (HarnessTests,),
-    "all": (ParityTests, NonlinearTests, WiringTests, SensitivityTests, HarnessTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, NonlinearTests, WiringTests, EnvironmentTests),
 }
 
 

@@ -12,17 +12,11 @@
 // BF16 bits. Both branches consume the same stable read-only input and keep separate
 // workspaces; FullMoEWorkspace adds the D-element routed FP32 bits, the shared BF16
 // output and the joined FP32 bits. Out holds at least D BF16 elements and only that
-// prefix is committed.
+// prefix is written.
 //
-// Both branches' metadata, capacities, counts and address ranges are checked before
-// any numerical payload is read, and every supplied parameter of both branches is
-// validated before either branch is evaluated. Effective workspace write prefixes are
-// pairwise disjoint and disjoint from all read-only material, from the complete out
-// span and from the complete observation spans; formal write prefixes are disjoint
-// from all read-only material, and formal output spans are disjoint from each other.
-// Descriptors are snapshotted by value and payloads must stay stable for the call.
-// Parameter rejection throws std::invalid_argument and leaves all storage unchanged;
-// a runtime numerical rejection may change workspace prefixes only. The successful
+// Shapes follow the routed and shared-expert preconditions with one common D and H;
+// the three new work spans hold at least D elements. Each branch checks the encodings
+// it consumes; a rejection may change workspace prefixes only. The successful
 // numerical path allocates no storage and the integer path never reads or changes the
 // floating-point environment.
 namespace df::core {

@@ -8,10 +8,11 @@
 #include <span>
 
 // Single-token routed branch under docs/FFN.md section 4 (P0026), combining
-// the production router and FP4 experts. All caller-owned parameters are validated
-// before numeric writes. Workspace prefixes may change after a runtime numeric
-// failure, but out is committed only after every selected expert succeeds. The
-// numeric path allocates no storage.
+// the production router and FP4 experts. Shapes follow the router and expert
+// preconditions with one expert per gate row and D = gate.k; out, expert_output and
+// accumulator hold at least D elements. Every expert's encodings are checked before
+// routing; a numeric failure may change workspace prefixes, and out is written only
+// after every selected expert succeeds. The numeric path allocates no storage.
 namespace df::core {
 
 struct RoutedExpert {

@@ -94,7 +94,7 @@ EXTERNAL_VARIANTS = (
     "short-blocks", "short-collapsed", "short-normalized", "short-norm",
     "short-hc-fn", "short-ffn-norm", "short-ffn-gate", "short-ffn-bias",
     "short-ffn-expert", "short-ffn-shared", "alias-state", "alias-work",
-    "alias-out", "alias-nested", "alias-ffn-work", "alias-ffn-out",
+    "alias-out", "alias-nested", "alias-ffn-out",
     "short-seam-residual", "short-seam-pre", "bad-capacity",
 )
 

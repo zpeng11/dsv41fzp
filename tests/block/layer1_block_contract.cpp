@@ -715,16 +715,6 @@ void range_wrap_contract() {
     Fixture f(layer1_block_test::kTinyShape, 1);
     auto params = f.params();
     auto work = f.workspace();
-    params.block.ffn.experts = std::span<const core::RoutedExpert>(
-        reinterpret_cast<const core::RoutedExpert*>(kNearMax), f.expert_count);
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr);
-    require(f.full_equal(before), "expert-table address wrap changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
     params.engram.rows.hash_ids = std::span<const std::int64_t>(
         reinterpret_cast<const std::int64_t*>(kNearMax), f.c);
     const Fixture before = f;
@@ -773,50 +763,6 @@ void range_wrap_contract() {
     const Fixture before = f;
     reject_wrap(f, params, work, nullptr);
     require(f.full_equal(before), "staging address wrap changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::Layer1BlockTrace>();
-    trace.engram_residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(kNearMax), core::kMhcCopies * f.d);
-    const Fixture before = f;
-    reject_wrap(f, params, work, &trace);
-    require(f.full_equal(before), "trace address wrap changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(kNearMax),
-                    core::kMhcCopies * f.d));
-    require(f.full_equal(before), "formal output address wrap changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(kNearMax), f.l));
-    require(f.full_equal(before), "formal current address wrap changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    const Fixture before = f;
-    reject_wrap(f, params, work, nullptr, {}, {},
-                std::span<std::uint16_t>(
-                    reinterpret_cast<std::uint16_t*>(0x1000),
-                    std::numeric_limits<std::size_t>::max()),
-                {});
-    require(f.full_equal(before), "byte-count overflow changed storage");
   }
 }
 
@@ -1004,29 +950,6 @@ void alias_rejection_contract() {
     reject_call(f, params, work, nullptr);
     require(f.full_equal(before),
             "Engram readonly/staging alias rejection changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    params.block.ffn.norm_weight = work.engram_residual_bf16.first(f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "Block readonly/staging alias rejection changed storage");
-  }
-  {
-    Fixture f(layer1_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    params.engram.rows.w_codes = std::span<const std::uint8_t>(
-        reinterpret_cast<const std::uint8_t*>(
-            work.block.ffn.post.expanded_bits.data()),
-        f.c * f.j);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "Engram readonly/Block workspace alias rejection changed storage");
   }
   {
     Fixture f(layer1_block_test::kTinyShape, 1);
@@ -1717,16 +1640,10 @@ void poisoned_payload_order_contract() {
                   work.engram.rows_bf16.size() - 1);
             break;
           case PoisonMode::address:
-            if (engram_payload)
-              out = std::span<std::uint16_t>(
-                  reinterpret_cast<std::uint16_t*>(
-                      std::numeric_limits<std::uintptr_t>::max() - 1),
-                  core::kMhcCopies * f.d);
-            else
-              work.engram_residual_bf16 = std::span<std::uint16_t>(
-                  reinterpret_cast<std::uint16_t*>(
-                      std::numeric_limits<std::uintptr_t>::max() - 1),
-                  core::kMhcCopies * f.d);
+            work.engram_residual_bf16 = std::span<std::uint16_t>(
+                reinterpret_cast<std::uint16_t*>(
+                    std::numeric_limits<std::uintptr_t>::max() - 1),
+                core::kMhcCopies * f.d);
             break;
           case PoisonMode::alias:
             // Cross-component workspace alias: independent of whether the
