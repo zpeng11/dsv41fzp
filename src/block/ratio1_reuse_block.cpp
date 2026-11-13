@@ -1,6 +1,5 @@
 #include "df/block/ratio1_reuse_block.h"
 
-#include "../attn/attn_preflight.h"
 #include "../attn/ratio1_reuse_attention_detail.h"
 #include "../attn/ratio1_reuse_attention_runtime_detail.h"
 #include "../attn/ratio1_reuse_attention_sublayer_detail.h"
@@ -15,7 +14,7 @@
 #include <stdexcept>
 
 // P0067 single-token ratio-1 Reuse complete block. Both half-layer shapes and
-// capacities and the Attention caller ranges are checked before any payload is
+// capacities and the Attention history window are checked before any payload is
 // inspected, then all external payloads are checked before evaluation.
 // Attention runs uncommitted into the block's only new temporary; FFN writes the
 // formal final residual last, and only then are the state advance and current-KV
@@ -23,11 +22,8 @@
 namespace df::block {
 namespace {
 
-using Range = df::attn::detail::ByteRange;
-using Collector = df::attn::detail::RangeCollector;
 using Shape = df::attn::detail::Ratio1ReuseAttentionShape;
 
-constexpr const char* kOverlap = "ratio1 reuse block storage ranges overlap";
 constexpr const char* kCapacity = "ratio1 reuse block capacity is too small";
 constexpr const char* kShape = "ratio1 reuse block shape does not match the model";
 constexpr const char* kExperts =
@@ -36,13 +32,7 @@ constexpr const char* kIntermediate =
     "ratio1 reuse block expert intermediate dimension must equal I";
 
 template <class T>
-Range range(std::span<T> values) {
-  return df::attn::detail::checked_byte_range(values, kOverlap);
-}
-
-template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument(kCapacity);
   }
@@ -102,32 +92,18 @@ Counts validate_metadata(std::span<const std::uint16_t> residual,
   return {attention.d, attention.length, shape.head_dim};
 }
 
-// The Reuse sublayer enumerates its external reads, workspace prefixes, state
-// and current-KV output into the same collector, which also rejects shape,
-// position, capacity and runtime-internal separation. This adds the final
-// residual and observations.
-void validate_storage(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+// The Reuse sublayer preflight checks the Attention component shapes, the
+// history window and the sublayer workspace capacities.
+void check_attention(
+    std::uint32_t position,
     const df::attn::Ratio1ReuseAttentionRuntimeState& state,
     df::attn::Ratio1ReuseAttentionSharedHistory shared,
     df::attn::Ratio1ReuseSelection selection, const Ratio1ReuseBlockParams& params,
-    const Ratio1ReuseBlockWorkspace& work, const Ratio1ReuseBlockBuffers& out,
-    const detail::Ratio1ReuseBlockTrace* trace, const Counts& counts, Shape shape,
+    const Ratio1ReuseBlockWorkspace& work, const Counts& counts, Shape shape,
     unsigned max_precision) {
-  Collector ranges;
   df::attn::detail::preflight_ratio1_reuse_attention_sublayer(
-      residual, incoming_pre, position, state, shared, selection,
-      params.attention, work.attention,
-      work.attention_residual_bf16.first(counts.length), out.current_kv_bf16,
-      nullptr, shape, max_precision, ranges, false);
-  ranges.add(Collector::kStrictOutputFull, range(out.residual_bf16), kOverlap);
-  if (trace != nullptr) {
-    ranges.add(Collector::kStrictObservationFull,
-               range(trace->attention_residual_bf16), kOverlap);
-    ranges.add(Collector::kStrictObservationFull,
-               range(trace->attention_pre_bits), kOverlap);
-  }
+      position, state, shared, selection, params.attention, work.attention,
+      work.attention_residual_bf16.first(counts.length), shape, max_precision);
 }
 
 Ratio1ReuseBlockResult evaluate(
@@ -151,9 +127,8 @@ Ratio1ReuseBlockResult evaluate(
   const Counts counts = validate_metadata(
       residual, incoming_pre, position, state, params_snapshot, work_snapshot,
       out_snapshot, observation, shape, intermediate, expert_count);
-  validate_storage(residual, incoming_pre, position, state, shared, selection,
-                   params_snapshot, work_snapshot, out_snapshot, observation,
-                   counts, shape, max_precision);
+  check_attention(position, state, shared, selection, params_snapshot,
+                  work_snapshot, counts, shape, max_precision);
 
   df::attn::detail::validate_ratio1_reuse_attention_sublayer_contents(
       residual, incoming_pre, position, state, shared, selection,

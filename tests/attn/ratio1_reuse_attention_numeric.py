@@ -3,8 +3,7 @@
 
 Numeric truth comes only from the reviewed ``ref/ratio1_reuse_attention.py``
 core.  One trace is evaluated and cached per immutable material; the ordinary
-response, the observing response and every ``--exe`` executable project the
-same cached trace.  The independent expectation suite is never executed here.
+and the observing response project the same cached trace.  The independent expectation suite is never executed here.
 Payload construction reuses the accepted P0060 Python fixture and never imports
 production code.
 """
@@ -41,8 +40,7 @@ SENT_I32 = 0x5A5A5A5A
 ERROR_KINDS = ("invalid_argument", "runtime_error", "overflow_error")
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) "
-    r"state=([01]) workspace=([01]) formal=([01]) trace=([01]) tail=([01])$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
 OK_PREFIX = f"{VERSION} ok"
 
 OUTPUT_FIELDS = ("hidden", "current_kv")
@@ -130,16 +128,12 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
-    position_override: object = None
 
     def line(self):
         material = self.material
-        position = (material.position if self.position_override is None
-                    else self.position_override)
         header = (
             f"{VERSION} op=reuse shape={material.token()} "
-            f"position={position} trace={int(self.trace)} "
+            f"position={material.position} trace={int(self.trace)} "
             f"variant={self.variant} budget={material.budget}")
         payload = " ; ".join(
             f"{name}={hexline(values, width)}"
@@ -276,21 +270,10 @@ def reuse_trace(material):
     return _CACHE[key]
 
 
-def _error_expected(case):
-    return {
-        "error": case.expected_error,
-        "state": 0,
-        "workspace": 0 if case.external else 1,
-        "formal": 0,
-        "trace": 0,
-        "tail": 1,
-    }
-
-
 def expected_case(case):
     """Project the cached reference trace onto one ordinary/trace response."""
     if case.expected_error is not None:
-        return _error_expected(case)
+        return {"error": case.expected_error}
     reference = reuse_trace(case.material)
     if "error" in reference:
         raise AssertionError(
@@ -330,23 +313,8 @@ def expected_counts(case):
 def parse(case, line):
     match = ERROR_RE.fullmatch(line)
     if match is not None:
-        return {
-            "error": match.group(1),
-            "state": int(match.group(2)),
-            "workspace": int(match.group(3)),
-            "formal": int(match.group(4)),
-            "trace": int(match.group(5)),
-            "tail": int(match.group(6)),
-        }
-    if line.endswith(" ; tail=1"):
-        tail = 1
-        body = line[:-len(" ; tail=1")]
-    elif line.endswith(" ; tail=0"):
-        tail = 0
-        body = line[:-len(" ; tail=0")]
-    else:
-        raise AssertionError(f"{case.name}: response lacks a tail flag")
-    segments = body.split(" ; ")
+        return {"error": match.group(1)}
+    segments = line.split(" ; ")
     if not segments or segments[0] != OK_PREFIX:
         raise AssertionError(f"{case.name}: malformed response {line!r}")
     names = list(OUTPUT_FIELDS)
@@ -372,7 +340,6 @@ def parse(case, line):
             raise AssertionError(
                 f"{case.name}: {name} count {len(values)} != {counts[name]}")
         result[name] = values
-    result["tail"] = tail
     return result
 
 

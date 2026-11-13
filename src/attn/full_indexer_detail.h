@@ -37,42 +37,16 @@ std::size_t trace_full_indexer(
     FullIndexerTrace trace, FullIndexerShape shape = {},
     unsigned max_precision = 12288);
 
-// Split preflight and execution over a committed prefix plus an optional
-// generated tail row. tail_generated marks a row produced by this runtime step;
-// its contents are validated by the numerical consumer instead of preflight.
-void preflight_full_indexer_view_metadata(
+// Ratio-2 evaluation over a committed prefix plus an optional generated tail
+// row. tail_generated marks a row produced by this runtime step; its contents
+// are checked by the numerical consumer. An internal qr (qr_is_external=false)
+// is not rechecked. Returns the number of selected slots written to out.
+std::size_t evaluate_full_indexer_view(
     std::span<const std::uint16_t> x_bf16,
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool out_is_workspace,
-    bool qr_is_external);
-
-void validate_full_indexer_view_contents(
-    std::span<const std::uint16_t> x_bf16,
-    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
-    FullIndexerHistoryView history, FullIndexerParams params,
-    FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, bool qr_is_external);
-
-void preflight_full_indexer_view(
-    std::span<const std::uint16_t> x_bf16,
-    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
-    FullIndexerHistoryView history, FullIndexerParams params,
-    FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision, RangeCollector& ranges, bool out_is_workspace,
-    bool qr_is_external);
-
-std::size_t run_full_indexer_view(
-    std::span<const std::uint16_t> x_bf16,
-    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
-    FullIndexerHistoryView history, FullIndexerParams params,
-    FullIndexerWorkspace work, std::span<std::int32_t> out,
-    const FullIndexerTrace* trace, FullIndexerShape shape,
-    unsigned max_precision);
+    FullIndexerShape shape, unsigned max_precision, bool qr_is_external);
 
 // P0055 ratio-1 seams. visible_rows replaces the ratio-2 row derivation while
 // keeping the same score arithmetic, capacities and failure boundary. The run
@@ -84,8 +58,7 @@ void preflight_full_indexer_rows_metadata(
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
     const FullIndexerTrace* trace, FullIndexerShape shape,
-    std::size_t visible_rows, unsigned max_precision, RangeCollector& ranges,
-    bool out_is_workspace, bool qr_is_external);
+    std::size_t visible_rows, unsigned max_precision);
 
 void validate_full_indexer_rows_contents(
     std::span<const std::uint16_t> x_bf16,

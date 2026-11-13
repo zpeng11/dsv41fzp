@@ -11,8 +11,7 @@
 #include <span>
 
 // P0058 single-token ratio-1 Full attention under docs/ATTENTION.md.
-// Histories, workspace and all formal buffers are caller-owned. The four result
-// roles commit together after every potentially failing numerical stage.
+// Histories, workspace and all formal buffers are caller-owned.
 namespace df::attn {
 
 inline constexpr std::size_t kRatio1AttentionDim = 5120;

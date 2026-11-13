@@ -1,4 +1,6 @@
 // P0041 production sparse-attention executor. Test protocol only.
+// --mxcsr=<mode> and --status=<hex flags> set the floating-point environment for
+// every request; a request that changes MXCSR exits non-zero.
 
 #include "df/attn/sparse_attention.h"
 #include "sparse_attention_detail.h"
@@ -28,8 +30,6 @@ constexpr std::string_view kVersion = "sparse-attention-v1";
 constexpr std::size_t kPad = 3;
 constexpr std::uint16_t kFill16 = 0xA55Au;
 constexpr std::uint32_t kFill32 = 0xA55AA55Au;
-constexpr std::int32_t kFillI32 = 0x25252525;
-constexpr std::size_t kMaxRequestBytes = 4096;
 
 [[noreturn]] void die(std::string_view message) {
   std::cerr << "sparse_attention_exec: " << message << '\n';
@@ -127,13 +127,12 @@ Request parse(std::string_view line) {
     if (!have_profile || !have_trace || !have_variant || have_bits)
       die("evaluate requires profile, trace and variant");
     if (!have_precision) request.precision = 12288;
-    constexpr std::array<std::string_view, 4> profiles = {
-        "multiblock", "weights", "empty", "full"};
+    constexpr std::array<std::string_view, 5> profiles = {
+        "multiblock", "weights", "empty", "subnormal", "full"};
     if (std::find(profiles.begin(), profiles.end(), request.profile) == profiles.end())
       die("unknown profile");
-    constexpr std::array<std::string_view, 7> variants = {
-        "correct", "bad-index", "bad-q", "bad-selected-kv", "short-score",
-        "alias-out-kv", "runtime-overflow"};
+    constexpr std::array<std::string_view, 4> variants = {
+        "correct", "bad-q", "bad-selected-kv", "runtime-overflow"};
     if (std::find(variants.begin(), variants.end(), request.variant) == variants.end())
       die("unknown variant");
   } else if (request.operation == Operation::kExp) {
@@ -183,6 +182,15 @@ ShapeStorage fixture(std::string_view profile) {
     f.q = {0x3F80, 0xBF80, 0, 0};
     f.indices.assign(65, -1);
     f.sink = {0x42B00000u};
+  } else if (profile == "subnormal") {
+    f.shape = {2, 4, 8, 130, 0x3F000000u};
+    f.rows = 3;
+    f.q.assign(8, 0);
+    f.kv = {0x0002, 0x8002, 0x3F00, 0xBF80,
+            0xBF80, 0x3F00, 0x4000, 0x3F80,
+            0x4000, 0xBF00, 0xBF80, 0x3E80};
+    f.indices = {0};
+    f.sink = {0x00000000u, 0x00000000u};
   } else {
     f.shape = detail::kModelShape;
     f.rows = 2;
@@ -259,24 +267,6 @@ struct Storage {
             .normalized_bits = trace_normalized, .sink_exp_bits = trace_sink_exp,
             .normalizer_bits = trace_normalizer};
   }
-
-  bool tails_intact() const {
-    const auto tail = [](const auto& values, auto fill) {
-      return std::all_of(values.end() - static_cast<std::ptrdiff_t>(kPad), values.end(),
-                         [fill](auto value) { return value == fill; });
-    };
-    return tail(score, kFill32) && tail(exponential, kFill32) && tail(weight, kFill16) &&
-           tail(maximum, kFill32) && tail(rescale, kFill32) && tail(block_sum, kFill32) &&
-           tail(running_sum, kFill32) && tail(numerator, kFill32) &&
-           tail(normalized, kFill32) && tail(sink_exp, kFill32) &&
-           tail(normalizer, kFill32) && tail(output, kFill16) &&
-           tail(trace_score, kFill32) && tail(trace_exponential, kFill32) &&
-           tail(trace_weight, kFill16) && tail(trace_maximum, kFill32) &&
-           tail(trace_rescale, kFill32) && tail(trace_block_sum, kFill32) &&
-           tail(trace_running_sum, kFill32) && tail(trace_numerator, kFill32) &&
-           tail(trace_normalized, kFill32) && tail(trace_sink_exp, kFill32) &&
-           tail(trace_normalizer, kFill32);
-  }
 };
 
 template <class T>
@@ -294,30 +284,10 @@ void segment(std::string& result, std::string_view name, std::span<const T> valu
   }
 }
 
-std::string error_response(std::string_view kind, bool workspace_changed, bool formal_changed) {
+std::string error_response(std::string_view kind) {
   std::string result(kVersion);
   result += " err "; result += kind;
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
   return result;
-}
-
-bool work_same(const Storage& a, const Storage& b) {
-  return a.score == b.score && a.exponential == b.exponential && a.weight == b.weight &&
-         a.maximum == b.maximum && a.rescale == b.rescale && a.block_sum == b.block_sum &&
-         a.running_sum == b.running_sum && a.numerator == b.numerator &&
-         a.normalized == b.normalized && a.sink_exp == b.sink_exp &&
-         a.normalizer == b.normalizer;
-}
-
-bool formal_same(const Storage& a, const Storage& b) {
-  return a.output == b.output && a.trace_score == b.trace_score &&
-         a.trace_exponential == b.trace_exponential && a.trace_weight == b.trace_weight &&
-         a.trace_maximum == b.trace_maximum && a.trace_rescale == b.trace_rescale &&
-         a.trace_block_sum == b.trace_block_sum &&
-         a.trace_running_sum == b.trace_running_sum &&
-         a.trace_numerator == b.trace_numerator && a.trace_normalized == b.trace_normalized &&
-         a.trace_sink_exp == b.trace_sink_exp && a.trace_normalizer == b.trace_normalizer;
 }
 
 std::string run_evaluate(const Request& request) {
@@ -331,20 +301,12 @@ std::string run_evaluate(const Request& request) {
   auto output = std::span<std::uint16_t>(storage.output);
   auto trace = storage.trace();
 
-  if (request.variant == "bad-index") input.indices.back() = static_cast<std::int32_t>(input.rows);
-  else if (request.variant == "bad-q") input.q.back() = 0x7F80u;
+  if (request.variant == "bad-q") input.q.back() = 0x7F80u;
   else if (request.variant == "bad-selected-kv") {
     if (input.kv.empty()) die("bad-selected-kv needs KV");
     input.kv.back() = 0x7FC1u;
     input.indices.assign(1, static_cast<std::int32_t>(input.rows - 1));
     indices = input.indices;
-  } else if (request.variant == "short-score") {
-    if (work.score_bits.empty()) die("short-score needs slots");
-    work.score_bits = work.score_bits.first(input.shape.heads * input.indices.size() - 1);
-  } else if (request.variant == "alias-out-kv") {
-    input.kv.resize(input.shape.heads * input.shape.head_dim, 0);
-    kv = std::span<const std::uint16_t>(input.kv).first(input.rows * input.shape.head_dim);
-    output = {input.kv.data(), input.shape.heads * input.shape.head_dim};
   } else if (request.variant == "runtime-overflow") {
     if (input.shape.heads < 2 || input.rows == 0) die("overflow needs two heads and KV");
     std::fill(input.q.begin(), input.q.end(), 0);
@@ -366,11 +328,6 @@ std::string run_evaluate(const Request& request) {
     sink = input.sink;
   }
 
-  const auto q_before = input.q;
-  const auto kv_before = input.kv;
-  const auto indices_before = input.indices;
-  const auto sink_before = input.sink;
-  const Storage before = storage;
   try {
     if (request.profile == "full" && !request.trace) {
       attn::sparse_attention(q, kv, input.rows, indices, sink, work, output);
@@ -383,28 +340,13 @@ std::string run_evaluate(const Request& request) {
                                         request.precision);
     }
   } catch (const std::invalid_argument&) {
-    if (input.q != q_before || input.kv != kv_before || input.indices != indices_before ||
-        input.sink != sink_before || !storage.tails_intact())
-      die("invalid_argument changed protected storage");
-    return error_response("invalid_argument", !work_same(storage, before),
-                          !formal_same(storage, before));
+    return error_response("invalid_argument");
   } catch (const std::overflow_error&) {
-    if (input.q != q_before || input.kv != kv_before || input.indices != indices_before ||
-        input.sink != sink_before || !storage.tails_intact())
-      die("overflow_error changed protected storage");
-    return error_response("overflow_error", !work_same(storage, before),
-                          !formal_same(storage, before));
+    return error_response("overflow_error");
   } catch (const std::runtime_error&) {
-    if (input.q != q_before || input.kv != kv_before || input.indices != indices_before ||
-        input.sink != sink_before || !storage.tails_intact())
-      die("runtime_error changed protected storage");
-    return error_response("runtime_error", !work_same(storage, before),
-                          !formal_same(storage, before));
+    return error_response("runtime_error");
   }
   if (request.variant != "correct") die("rejection variant unexpectedly succeeded");
-  if (input.q != q_before || input.kv != kv_before || input.indices != indices_before ||
-      input.sink != sink_before || !storage.tails_intact())
-    die("successful call changed protected storage");
 
   const std::size_t slots = input.indices.size();
   const std::size_t blocks = (slots + attn::kAttentionBlock - 1) / attn::kAttentionBlock;
@@ -450,57 +392,54 @@ std::string run(const Request& request) {
     }
     return result;
   } catch (const std::invalid_argument&) {
-    return error_response("invalid_argument", false, false);
+    return error_response("invalid_argument");
   } catch (const std::overflow_error&) {
-    return error_response("overflow_error", false, false);
+    return error_response("overflow_error");
   } catch (const std::runtime_error&) {
-    return error_response("runtime_error", false, false);
+    return error_response("runtime_error");
   }
 }
 
-std::string corrupt(std::string response) {
-  const auto marker = response.find("output=");
-  if (marker != std::string::npos && marker + 7 < response.size())
-    response[marker + 7] = response[marker + 7] == '0' ? '1' : '0';
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument = argv[i];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const auto value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
   }
-  constexpr std::array<std::string_view, 8> faults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra", "missing"};
-  if (std::find(faults.begin(), faults.end(), fault) == faults.end()) die("unknown fault");
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
-    if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
-    const unsigned before = _mm_getcsr();
-    std::string response = run(parse(line));
-    if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "not-the-protocol";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (!(fault == "drop" && std::cin.peek() == EOF)) std::cout << response << '\n';
-    if (fault == "exit") { std::cout.flush(); std::exit(3); }
-    ++served;
+    const std::string response = run(parse(line));
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

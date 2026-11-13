@@ -6,8 +6,8 @@
 #include <cstdint>
 #include <span>
 
-// P0061 caller-owned ratio-1 Full state. The current dual row, window and
-// existing formal results commit together under docs/ATTENTION.md.
+// P0061 caller-owned ratio-1 Full state under docs/ATTENTION.md. A step appends
+// the current dual row, slides the window and writes the formal results.
 namespace df::attn {
 
 struct Ratio1AttentionRuntimeState {

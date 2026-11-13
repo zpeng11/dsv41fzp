@@ -6,7 +6,7 @@ Correct expectations come only from the reviewed ``ref/swa_sublayer.py``
 expectations call that same reviewed composition while replacing exactly one
 seam (incoming pre, residual set, RMSNorm, SWA hidden, current KV); the
 executor's own arithmetic is never the expectation.  One cached oracle run per
-profile feeds ordinary, trace and every repeated ``--exe``.
+profile feeds ordinary and trace cases.
 
 Private reduced matrix shape: D=32, Q rank=32, A=64, L=512, G=64, O=1.  The
 model's heads, head_dim, window and RoPE width stay real.
@@ -14,15 +14,11 @@ model's heads, head_dim, window and RoPE width stay real.
 Entry points:
     python3 tests/attn/test_swa_sublayer_scalar.py --exe <path>
     python3 tests/attn/test_swa_sublayer_scalar.py --exe <path> --suite parity
-    python3 tests/attn/test_swa_sublayer_scalar.py --exe <path> --suite contract
-    python3 tests/attn/test_swa_sublayer_scalar.py --exe <path> --suite harness
-    python3 tests/attn/test_swa_sublayer_scalar.py --exe <a> --exe <b> --suite all
+    python3 tests/attn/test_swa_sublayer_scalar.py --exe <path> --suite environment
 """
 
 import argparse
-import contextlib
 import dataclasses
-import io
 import re
 import subprocess
 import sys
@@ -43,9 +39,8 @@ for _entry in (ROOT, ROOT / "tests" / "quant", ROOT / "tests" / "core",
 import mhc_expected  # noqa: E402
 from ref import swa_sublayer as impl  # noqa: E402
 
-EXES = []
+EXE = None
 VERSION = "swa-sublayer-v1"
-MARKER = "P0043_SWA_SUBLAYER_SCALAR_CASES"
 SHAPE = (32, 32, 64, 512, 64, 1)
 PROFILES = {"p0": 0, "p1": 1, "p65": 65, "p127": 127, "p128": 128}
 WINDOW = 128
@@ -74,9 +69,6 @@ FIELDS = ("next_pre", "out", "current", "post", "comb", "collapsed",
           "normalized", "swa_hidden")
 WRONG_VARIANTS = ("wrong-pre", "wrong-residual", "skip-norm",
                   "wrong-current", "collapsed-as-hidden")
-EXTERNAL_VARIANTS = ("bad-residual", "bad-incoming", "bad-hc-fn", "bad-norm",
-                     "bad-history", "bad-sink", "bad-precision", "bad-capacity")
-RUNTIME_VARIANTS = ("runtime-collapsed", "runtime-hidden")
 ERROR_KINDS = ("invalid_argument", "runtime_error", "overflow_error")
 
 
@@ -256,13 +248,9 @@ def expected_lengths(case):
 def parse(case, line):
     if line.startswith(f"{VERSION} err "):
         parts = line.split()
-        if (len(parts) != 5 or parts[:2] != [VERSION, "err"]
-                or parts[2] not in ERROR_KINDS
-                or not re.fullmatch(r"workspace=[01]", parts[3])
-                or not re.fullmatch(r"formal=[01]", parts[4])):
+        if len(parts) != 3 or parts[2] not in ERROR_KINDS:
             raise AssertionError(f"{case.name}: malformed error response {line!r}")
-        return {"error": parts[2], "workspace": int(parts[3][-1]),
-                "formal": int(parts[4][-1])}
+        return {"error": parts[2]}
     segments = line.split(" ; ")
     if not segments or segments[0] != f"{VERSION} ok":
         raise AssertionError(f"{case.name}: malformed response {line!r}")
@@ -287,42 +275,22 @@ def parse(case, line):
     return result
 
 
-def response_equal(first, second):
-    if set(first) != set(second):
-        return False
-    for name, value in first.items():
-        if value != second[name]:
-            return False
-    return True
-
-
-def execute(cases, extra=(), exe=None):
-    binaries = [Path(exe)] if exe is not None else list(EXES)
-    if not binaries:
-        raise AssertionError("no executor configured")
-    runs = []
-    for binary in binaries:
-        try:
-            process = subprocess.run(
-                [str(binary), *extra],
-                input="".join(case.line() + "\n" for case in cases),
-                text=True, capture_output=True, timeout=1800,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise AssertionError(f"cannot run executor {binary}: {error}") from error
-        if process.returncode or process.stderr:
-            raise AssertionError(
-                f"executor failed {process.returncode}: {process.stderr[-2000:]}")
-        lines = process.stdout.splitlines()
-        if len(lines) != len(cases):
-            raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
-        runs.append([parse(case, line) for case, line in zip(cases, lines)])
-    for index, case in enumerate(cases):
-        first = runs[0][index]
-        for other in runs[1:]:
-            if not response_equal(first, other[index]):
-                raise AssertionError(f"{case.name}: executables disagree")
-    return runs[0]
+def execute(cases, extra=()):
+    try:
+        process = subprocess.run(
+            [str(EXE), *extra],
+            input="".join(case.line() + "\n" for case in cases),
+            text=True, capture_output=True, timeout=1800,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AssertionError(f"cannot run executor {EXE}: {error}") from error
+    if process.returncode or process.stderr:
+        raise AssertionError(
+            f"executor failed {process.returncode}: {process.stderr[-2000:]}")
+    lines = process.stdout.splitlines()
+    if len(lines) != len(cases):
+        raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
+    return [parse(case, line) for case, line in zip(cases, lines)]
 
 
 _CASE_CACHE = {}
@@ -330,16 +298,14 @@ _CASE_CACHE = {}
 
 def run_cached(cases):
     """Per-case cache: a filtered run still executes its own correct baseline."""
-    exe_key = tuple(str(path) for path in EXES)
     missing = []
     for case in cases:
-        if (case, exe_key) not in _CASE_CACHE and case not in missing:
+        if case not in _CASE_CACHE and case not in missing:
             missing.append(case)
     if missing:
-        responses = execute(missing)
-        for case, response in zip(missing, responses):
-            _CASE_CACHE[(case, exe_key)] = response
-    return [_CASE_CACHE[(case, exe_key)] for case in cases]
+        for case, response in zip(missing, execute(missing)):
+            _CASE_CACHE[case] = response
+    return [_CASE_CACHE[case] for case in cases]
 
 
 def compare(test, label, actual, wanted):
@@ -388,12 +354,11 @@ ERROR_CASES = (
     Case("bad-norm", "p1", True, "bad-norm"),
     Case("bad-history", "p1", True, "bad-history"),
     Case("bad-sink", "p0", True, "bad-sink"),
-    Case("bad-precision", "p0", True, "bad-precision", precision=100),
-    Case("bad-capacity", "p0", True, "bad-capacity"),
     Case("runtime-collapsed", "p1", True, "runtime-collapsed"),
     Case("runtime-hidden", "p1", True, "runtime-hidden"),
     Case("cert-exhaust", "p1", True, "cert-exhaust", precision=0),
 )
+ERRORS = ("invalid_argument",) * 8 + ("runtime_error",)
 
 
 class ParityTests(unittest.TestCase):
@@ -450,111 +415,44 @@ class ParityTests(unittest.TestCase):
                             tuple(oracle("p1").normalized_bf16))
 
 
-class ContractTests(unittest.TestCase):
-    def test_external_rejections_are_atomic_and_runtime_failures_only_change_workspace(self):
-        responses = run_cached(ERROR_CASES)
-        by_name = {case.name: response for case, response in zip(ERROR_CASES, responses)}
-        for name in ("bad-residual", "bad-incoming", "bad-hc-fn", "bad-norm",
-                     "bad-history", "bad-sink", "bad-precision", "bad-capacity"):
-            response = by_name[name]
-            self.assertEqual(response.get("error"), "invalid_argument", response)
-            self.assertEqual(response.get("workspace"), 0, response)
-            self.assertEqual(response.get("formal"), 0, response)
-        for name in RUNTIME_VARIANTS:
-            response = by_name[name]
-            self.assertIn(response.get("error"), ERROR_KINDS, response)
-            self.assertEqual(response.get("workspace"), 1, response)
-            self.assertEqual(response.get("formal"), 0, response)
-            self.assertNotIn("out", response)
-            self.assertNotIn("current", response)
-        cert = by_name["cert-exhaust"]
-        self.assertIn(cert.get("error"), ("runtime_error", "overflow_error"), cert)
-        self.assertEqual(cert.get("formal"), 0, cert)
-        self.assertNotIn("out", cert)
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_materials_generated_overflow_and_exhausted_budget_reject(self):
+        for case, response, error in zip(ERROR_CASES, run_cached(ERROR_CASES), ERRORS):
+            with self.subTest(case=case.name):
+                self.assertEqual(response, {"error": error})
 
 
-class ControlTests(unittest.TestCase):
-    """Runner-only probes: they never execute a query."""
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
+ENVIRONMENT_CASES = (
+    Case("p0.ordinary", "p0", False),
+    Case("p1.trace", "p1", True),
+    ERROR_CASES[5],
+    ERROR_CASES[7],
+    ERROR_CASES[8],
+)
 
-    def test_control_marker_one(self):
-        pass
 
-    def test_control_marker_two(self):
-        pass
-
-
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke(arguments):
-        global EXES
-        saved = list(EXES)
-        stdout, stderr = io.StringIO(), io.StringIO()
-        try:
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = main(arguments)
-        finally:
-            EXES = saved
-        return code, stdout.getvalue(), stderr.getvalue()
-
-    def test_missing_executable_faults_and_malformed_protocol_are_detected(self):
-        sample = Case("sample", "p0", True)
-        with self.assertRaises(AssertionError):
-            execute([sample], exe=Path("/nonexistent/df_swa_sublayer_exec"))
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "short"):
-            with self.subTest(fault=fault), self.assertRaises(AssertionError):
-                response = execute([sample], extra=[f"--fault={fault}"],
-                                   exe=EXES[0])[0]
-                check_case(self, sample, response,
-                           reference_fields(oracle(sample.profile)))
-        malformed = (
-            "swa-sublayer-v0 op=evaluate profile=p0 trace=0 variant=correct",
-            "swa-sublayer-v1",
-            "swa-sublayer-v1 op=bogus profile=p0 trace=0 variant=correct",
-            "swa-sublayer-v1 op=evaluate profile=p0 trace=0",
-            "swa-sublayer-v1 op=evaluate profile=p0 profile=p1 trace=0 variant=correct",
-            "swa-sublayer-v1 op=evaluate profile=bad trace=0 variant=correct",
-            "swa-sublayer-v1 op=evaluate profile=p0 trace=2 variant=correct",
-            "swa-sublayer-v1 op=evaluate profile=p0 trace=0 variant=bad",
-            "swa-sublayer-v1 op=evaluate profile=p0 trace=0 variant=correct extra=1",
-            "swa-sublayer-v1 op=evaluate profile=p0 trace=x variant=correct",
-            "swa-sublayer-v1 op=evaluate profile=p0 trace=0 variant=correct precision=abc",
-        )
-        for line in malformed:
-            with self.subTest(line=line):
-                process = subprocess.run([str(EXES[0])], input=line + "\n",
-                                         text=True, capture_output=True, timeout=60)
-                self.assertNotEqual(process.returncode, 0, line)
-                self.assertIn("swa_sublayer_exec:", process.stderr)
-
-    def test_no_match_error_skip_and_repeated_filters_are_nonzero_or_counted(self):
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "parity", "--case", "no-such-case"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        for control in ("error", "skip"):
-            code, _, _ = self.invoke(["--control", control])
-            self.assertEqual(code, 1)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--exe", str(EXES[-1]), "--suite", "harness",
-            "--case", "control_marker_one"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "harness", "--case", "control_marker"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 2", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "all", "--case", "control_marker_one"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
+class EnvironmentTests(unittest.TestCase):
+    def test_results_are_identical_under_every_mxcsr_mode(self):
+        baseline = execute(ENVIRONMENT_CASES)
+        for case, response in zip(ENVIRONMENT_CASES[:2], baseline):
+            check_case(self, case, response, reference_fields(oracle(case.profile)))
+        for case, response, error in zip(ENVIRONMENT_CASES[2:], baseline[2:],
+                                         (ERRORS[5], ERRORS[7], ERRORS[8])):
+            self.assertEqual(response, {"error": error}, case.name)
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(ENVIRONMENT_CASES, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
 
 
 SUITES = {
-    "parity": (ParityTests,),
-    "contract": (ContractTests,),
-    "harness": (HarnessTests, ControlTests),
-    "all": (ParityTests, ContractTests, HarnessTests, ControlTests),
+    "parity": (ParityTests, RejectionTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, RejectionTests, EnvironmentTests),
 }
 
 
@@ -566,7 +464,15 @@ def iter_tests(suite):
             yield item
 
 
-def gather(arguments):
+def main(argv=None):
+    global EXE
+    parser = argparse.ArgumentParser(
+        description="P0043 production SWA-sublayer scalar acceptance")
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
+    parser.add_argument("--case", action="append", default=[])
+    arguments = parser.parse_args(argv)
+    EXE = arguments.exe
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
                                for case in SUITES[arguments.suite])
@@ -574,33 +480,8 @@ def gather(arguments):
         suite = unittest.TestSuite(
             test for test in iter_tests(suite)
             if any(text in test.id() for text in arguments.case))
-    return suite
-
-
-def main(argv=None):
-    global EXES
-    parser = argparse.ArgumentParser(
-        description="P0043 production SWA-sublayer scalar acceptance")
-    parser.add_argument("--exe", action="append", default=[], type=Path)
-    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--control", choices=("error", "skip"), help=argparse.SUPPRESS)
-    arguments = parser.parse_args(argv)
-    EXES = list(arguments.exe)
-    if arguments.control:
-        class RunnerControl(unittest.TestCase):
-            def runTest(self):
-                if arguments.control == "skip":
-                    self.skipTest("P0043 skip control")
-                raise RuntimeError("P0043 error control")
-        suite = unittest.TestSuite([RunnerControl()])
-    else:
-        if not EXES:
-            parser.error("--exe is required")
-        suite = gather(arguments)
-    count = suite.countTestCases()
-    print(f"{MARKER} {count}", flush=True)
-    if count == 0:
+    if suite.countTestCases() == 0:
+        print("no tests selected", file=sys.stderr)
         return 2
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and not result.skipped else 1

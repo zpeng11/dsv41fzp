@@ -27,9 +27,6 @@ struct Ratio1AttentionTrace {
   std::span<std::uint16_t> attention_bf16, inverse_bf16;
 };
 
-void check_ratio1_attention_range(std::uintptr_t begin, std::size_t count,
-                                std::size_t element_bytes);
-
 Ratio1AttentionResult evaluate_ratio1_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     Ratio1AttentionHistory history, Ratio1AttentionParams params,
@@ -46,29 +43,22 @@ Ratio1AttentionResult trace_ratio1_attention(
     Ratio1AttentionShape shape = kRatio1AttentionModelShape,
     unsigned max_precision = 12288);
 
-// Split preflight and execution over a committed prefix plus an optional
-// generated tail row. The view changes only row addressing; the candidate
-// selection, block pool and numerical stages stay identical. outputs_are_workspace
-// registers the staged formal prefixes as workspace writes.
-void preflight_ratio1_attention_view_metadata(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    CompressedAttentionHistoryView history, Ratio1AttentionParams params,
-    Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
-    const Ratio1AttentionTrace* trace, Ratio1AttentionShape shape,
-    unsigned max_precision, RangeCollector& ranges,
-    bool outputs_are_workspace);
-
-void validate_ratio1_attention_view_contents(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    CompressedAttentionHistoryView history, Ratio1AttentionParams params,
-    Ratio1AttentionShape shape, unsigned max_precision);
-
+// Evaluation over a committed prefix plus an optional generated tail row. The
+// view changes only row addressing; the candidate selection, block pool and
+// numerical stages stay identical.
 Ratio1AttentionResult run_ratio1_attention_view(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressedAttentionHistoryView history, Ratio1AttentionParams params,
     Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
-    const Ratio1AttentionTrace* trace,
     Ratio1AttentionShape shape = kRatio1AttentionModelShape,
     unsigned max_precision = 12288);
+
+// Shape and capacity checks of one view, reached only from the Block entry's
+// runtime preflight.
+void preflight_ratio1_attention_view_metadata(
+    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
+    CompressedAttentionHistoryView history, Ratio1AttentionParams params,
+    Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
+    Ratio1AttentionShape shape, unsigned max_precision);
 
 }  // namespace df::attn::detail

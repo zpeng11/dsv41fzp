@@ -64,8 +64,7 @@ PAYLOAD_NAMES = (
 ERROR_KINDS = ("invalid_argument", "runtime_error", "overflow_error")
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) "
-    r"workspace=([01]) formal=([01]) trace=([01])$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
 OK_PREFIX = f"{VERSION} ok"
 
 
@@ -206,7 +205,6 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
 
     def line(self):
         m = self.material
@@ -343,12 +341,7 @@ def trace_reference(material_value):
 def expected_case(case):
     """Project the cached trace onto one ordinary or trace wire expectation."""
     if case.expected_error is not None:
-        return {
-            "error": case.expected_error,
-            "workspace": 0 if case.external else None,
-            "formal": 0,
-            "trace": 0,
-        }
+        return {"error": case.expected_error}
     reference = trace_reference(case.material)
     if "error" in reference:
         raise AssertionError(
@@ -396,12 +389,7 @@ def parse(case, line):
     """Parse one executor line, checking field order, width and count."""
     match = ERROR_RE.fullmatch(line)
     if match is not None:
-        return {
-            "error": match.group(1),
-            "workspace": int(match.group(2)),
-            "formal": int(match.group(3)),
-            "trace": int(match.group(4)),
-        }
+        return {"error": match.group(1)}
     segments = line.split(" ; ")
     if not segments or segments[0] != OK_PREFIX:
         raise AssertionError(f"{case.name}: malformed response {line!r}")

@@ -52,9 +52,6 @@ struct AttentionCoreWorkspace {
   std::span<std::uint16_t> hidden_bf16;
 };
 
-void require_attention_core_capacity(const AttentionCoreCounts& size,
-                                     const AttentionCoreWorkspace& work);
-
 void validate_attention_core_metadata(
     const AttentionCoreCounts& size,
     const df::core::AttentionProjectionParams& projection,
@@ -66,17 +63,17 @@ void validate_attention_core_contents(
     const df::core::AttentionOutputProjectionParams& output_projection,
     std::span<const std::uint32_t> sink);
 
-// Callers add their own history, selection and trace ranges.
-void register_attention_core_storage(
-    const AttentionCoreCounts& size, std::span<const std::uint16_t> input,
-    const df::core::AttentionProjectionParams& projection,
-    const df::core::AttentionOutputProjectionParams& output_projection,
-    std::span<const std::uint32_t> sink, const AttentionCoreWorkspace& work,
-    std::span<std::uint16_t> hidden_out,
-    std::span<std::uint16_t> current_kv_out, RangeCollector& ranges,
-    bool outputs_are_workspace, const char* message);
+void check_attention_core_capacity(const AttentionCoreCounts& size,
+                                   const AttentionCoreWorkspace& work,
+                                   std::span<std::uint16_t> hidden_out,
+                                   std::span<std::uint16_t> current_kv_out,
+                                   const char* message);
 
-// An empty qr span selects the normal projection; both branches keep qr.
+// The stages take counts from attention_core_counts_rows and workspace views of
+// at least those counts. Each stage checks the encodings it consumes; the
+// metadata, contents and capacity checks above serve callers that validate a
+// whole composition up front. An empty qr span selects the normal projection;
+// both branches keep qr.
 void run_projection_stage(std::span<const std::uint16_t> input,
                           std::uint32_t position,
                           const df::core::AttentionProjectionParams& params,

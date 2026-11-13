@@ -54,8 +54,7 @@ SENT_I32 = 0x5A5A5A5A
 ERROR_KINDS = ("invalid_argument", "runtime_error", "overflow_error")
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) "
-    r"state=([01]) workspace=([01]) formal=([01]) trace=([01]) tail=([01])$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
 OK_PREFIX = f"{VERSION} ok"
 
 REUSE_OUTPUT_FIELDS = ("hidden", "current_kv")
@@ -332,7 +331,6 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
     position_override: object = None
 
     def line(self):
@@ -496,14 +494,7 @@ def publish_trace(material):
 
 
 def _error_expected(case):
-    return {
-        "error": case.expected_error,
-        "state": 0,
-        "workspace": 0 if case.external else None,
-        "formal": 0,
-        "trace": 0,
-        "tail": 1,
-    }
+    return {"error": case.expected_error}
 
 
 def expected_case(case):
@@ -595,14 +586,7 @@ def expected_counts(case):
 def parse(case, line):
     match = ERROR_RE.fullmatch(line)
     if match is not None:
-        return {
-            "error": match.group(1),
-            "state": int(match.group(2)),
-            "workspace": int(match.group(3)),
-            "formal": int(match.group(4)),
-            "trace": int(match.group(5)),
-            "tail": int(match.group(6)),
-        }
+        return {"error": match.group(1)}
     if line.endswith(" ; tail=1"):
         tail = 1
         body = line[:-len(" ; tail=1")]

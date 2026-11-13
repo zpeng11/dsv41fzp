@@ -40,8 +40,12 @@ struct CompressorStep {
   bool completed;
 };
 
-// Runs one ratio-2 step. Descriptors are copied; borrowed payloads must remain
-// stable for the call. Even positions only save the pending projection; odd
+// Runs one ratio-2 step. A position below kCompressorContext equal to
+// state.next_position, payloads of the model shape and workspace and latent
+// capacities of at least L are preconditions. Nonfinite inputs, weights and
+// pending bits, nonzero pending bits at an even position and nonfinite generated
+// values throw std::invalid_argument; certification exhaustion throws
+// std::runtime_error. Even positions only save the pending projection; odd
 // positions pool the completed group and write the L-element latent prefix.
 CompressorStep compressor_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

@@ -2,7 +2,7 @@
 
 当前能力、在办工作与阻塞。覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。
 
-## 当前能力（引擎 0.1.71，CPU scalar，单序列单 token）
+## 当前能力（引擎 0.1.72，CPU scalar，单序列单 token）
 
 - 量化基础：FP4/FP8 格式、反量化、分组点积、动态激活量化，均有 ref 与 scalar。
 - FFN：router、FP4 routed 专家、FP8 shared 专家、完整 MoE 与 mHC/RMSNorm 残差子层，已通过真实 checkpoint 对照。
@@ -16,6 +16,5 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0073 — src/attn 内部边界收敛](p0073-attn-internal-boundary.md) | active | 分支 `p0073-attn-internal-boundary` 上分 4 批推进 |
-| [P0070 — 编译选项检查器覆盖与 ASan 预载子测试](p0070-build-check-gaps.md) | draft | ASan 子测试已随 P0071 删除，剩编译选项检查器缺口；待确认范围 |
+| [P0070 — 编译选项检查器覆盖与 ASan 预载子测试](p0070-build-check-gaps.md) | draft | ASan 子测试已随 P0071 删除；编译选项检查器已随 P0073 删除目标同步收敛，剩余缺口待确认范围 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |

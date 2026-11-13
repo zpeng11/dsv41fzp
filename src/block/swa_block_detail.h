@@ -31,22 +31,11 @@ struct SwaBlockTrace {
   std::span<std::uint32_t> attention_pre_bits;
 };
 
-// Effective counts and Attention-side workspace write inventory used by a
-// composing caller's union preflight. Unused workspace tails and formal outputs
-// are excluded.
+// Effective counts used by a composing caller's union preflight.
 struct SwaBlockCounts {
   df::attn::detail::SwaSublayerCounts attention;
   df::core::detail::FfnShape ffn;
 };
-
-inline constexpr std::size_t kSwaBlockWriteCount =
-    df::attn::detail::kSwaSublayerWriteCount + 2;
-
-struct SwaBlockRange {
-  std::uintptr_t begin, end;
-};
-
-using SwaBlockWrites = std::array<SwaBlockRange, kSwaBlockWriteCount>;
 
 SwaBlockCounts validate_swa_block_metadata(
     std::span<const std::uint16_t> residual,
@@ -56,17 +45,8 @@ SwaBlockCounts validate_swa_block_metadata(
     std::span<std::uint16_t> current_kv_out, const SwaBlockTrace* trace,
     SwaBlockShape shape = kSwaBlockModelShape, unsigned max_precision = 12288);
 
-SwaBlockWrites swa_block_writes(
-    const df::attn::detail::SwaSublayerInventory& attention_inventory,
-    const SwaBlockWorkspace& work, const SwaBlockCounts& counts);
-
-void validate_swa_block_storage(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre,
-    std::span<const std::uint16_t> history, const SwaBlockParams& params,
-    const SwaBlockWorkspace& work, std::span<std::uint16_t> out,
-    std::span<std::uint16_t> current_kv_out, const SwaBlockTrace* trace,
-    const SwaBlockCounts& counts);
+void check_swa_block_capacity(const SwaBlockWorkspace& work,
+                              const SwaBlockCounts& counts);
 
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_block(
     std::span<const std::uint16_t> residual,

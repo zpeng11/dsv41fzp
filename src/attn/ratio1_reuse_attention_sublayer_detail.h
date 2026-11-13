@@ -10,10 +10,9 @@
 #include <span>
 
 // P0066 private same-core shape, observation and certification boundary.
-// P0067 adds the metadata/contents/uncommitted/commit split used by the
-// complete Reuse Block union preflight. The split is additive: the ordinary
-// and observed entries keep their previous order and rejected-argument
-// behavior.
+// The metadata, preflight, contents, uncommitted and commit entries are the
+// complete Reuse Block's seams: it checks shapes and payloads first and commits
+// the window advance and current KV after its FFN half.
 namespace df::attn::detail {
 
 struct Ratio1ReuseAttentionSublayerTrace {
@@ -37,17 +36,12 @@ validate_ratio1_reuse_attention_sublayer_metadata(
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape);
 
 void preflight_ratio1_reuse_attention_sublayer(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
-    const Ratio1ReuseAttentionRuntimeState& state,
+    std::uint32_t position, const Ratio1ReuseAttentionRuntimeState& state,
     Ratio1ReuseAttentionSharedHistory shared, Ratio1ReuseSelection selection,
     const Ratio1ReuseAttentionSublayerParams& params,
     const Ratio1ReuseAttentionSublayerWorkspace& work,
     std::span<std::uint16_t> attention_residual,
-    std::span<std::uint16_t> current_kv,
-    const Ratio1ReuseAttentionSublayerTrace* trace,
-    Ratio1ReuseAttentionShape shape, unsigned max_precision,
-    RangeCollector& ranges, bool residual_is_output);
+    Ratio1ReuseAttentionShape shape, unsigned max_precision);
 
 void validate_ratio1_reuse_attention_sublayer_contents(
     std::span<const std::uint16_t> residual,
@@ -59,9 +53,8 @@ void validate_ratio1_reuse_attention_sublayer_contents(
     Ratio1ReuseAttentionShape shape,
     unsigned max_precision = 12288);
 
-// Runs the accepted numerical path through hc_post without committing the
-// runtime state or publishing current KV/observation copies. Preflighted by the
-// caller.
+// Runs the numerical path through hc_post without committing the runtime state
+// or publishing current KV/observation copies.
 void evaluate_ratio1_reuse_attention_sublayer_uncommitted(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
@@ -74,8 +67,7 @@ void evaluate_ratio1_reuse_attention_sublayer_uncommitted(
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape,
     unsigned max_precision = 12288);
 
-// Commits the state advance and copies the already-computed current KV. No
-// numeric failure is possible after this entry starts.
+// Commits the state advance and copies the already-computed current KV.
 void commit_ratio1_reuse_attention_sublayer(
     Ratio1ReuseAttentionRuntimeState& state,
     const Ratio1ReuseAttentionWorkspace& work,

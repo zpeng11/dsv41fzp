@@ -3,8 +3,8 @@
 
 Numeric truth comes only from the reviewed upper reference
 ``ref/ratio1_attention_runtime.py``.  One observed evaluation is cached per
-material and shared by the ordinary response, the observing response and every
-configured executable. The accepted fixture module supplies encoded materials;
+material and shared by the ordinary and the observing response. The accepted
+fixture module supplies encoded materials;
 its import closure includes independent expectation definitions, but no test-side
 expectation function or accepted suite is executed here.
 
@@ -16,7 +16,6 @@ checked by exact length, order and width.
 
 import dataclasses
 import functools
-import json
 import re
 import sys
 from pathlib import Path
@@ -69,23 +68,12 @@ WIDTHS = {
     "selected": 8, "pool_position": 0, "pool_visible": 0, "blocks": 8,
     "qr": 4,
 }
-FLAGS = (
-    "state_changed", "workspace_changed", "formal_changed", "trace_changed",
-    "readonly_changed", "tail_intact", "mxcsr_changed",
-)
-_FLAG_RE = " ".join(rf"{name}=([01])" for name in FLAGS)
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) " + _FLAG_RE + r"$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
 OK_RE = re.compile(
     rf"^{re.escape(VERSION)} ok n=(0|[1-9][0-9]*) "
-    rf"blocks=(0|[1-9][0-9]*) " + _FLAG_RE + r"$")
-
-SUMMARY_FIELDS = frozenset((
-    "marker", "suite", "cases", "passed", "success", "failures", "errors",
-    "skipped", "tests", "executables", "asan_executables", "asan_preload",
-    "artifacts", "protocol", "sources", "executable_identities", "duration",
-))
+    rf"blocks=(0|[1-9][0-9]*)$")
 
 
 def hexline(values, width):
@@ -97,31 +85,6 @@ def hexline(values, width):
             raise ValueError(
                 f"payload value {value!r} does not fit {width} hex digits")
     return "".join(f"{value:0{width}x}" for value in values)
-
-
-def strict_json_loads(text):
-    """Decode JSON while rejecting duplicate object keys."""
-    def hook(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"duplicate JSON key {key!r}")
-            result[key] = value
-        return result
-    return json.loads(text, object_pairs_hook=hook)
-
-
-def validate_summary(summary):
-    """Reject an unknown or duplicate summary field before using its values."""
-    if not isinstance(summary, dict):
-        raise ValueError("summary must be an object")
-    unknown = set(summary) - SUMMARY_FIELDS
-    if unknown:
-        raise ValueError("unknown summary fields: " + ", ".join(sorted(unknown)))
-    missing = SUMMARY_FIELDS - set(summary)
-    if missing:
-        raise ValueError("missing summary fields: " + ", ".join(sorted(missing)))
-    return summary
 
 
 def is_bf16_nan(bits):
@@ -222,14 +185,11 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
-    call_position: object = None
     note: str = ""
 
     @property
     def position(self):
-        return (self.material.position if self.call_position is None
-                else self.call_position)
+        return self.material.position
 
     @property
     def rejection(self):
@@ -431,13 +391,7 @@ def trace_reference(material_value):
 def expected_case(case):
     """Project the cached trace onto one ordinary or trace wire expectation."""
     if case.expected_error is not None:
-        return {
-            "error": case.expected_error,
-            "workspace_changed": 0 if case.external else None,
-            "state_changed": 0,
-            "formal_changed": 0,
-            "trace_changed": 0,
-        }
+        return {"error": case.expected_error}
     reference = trace_reference(case.material)
     if "error" in reference:
         raise AssertionError(
@@ -472,29 +426,21 @@ def expected_counts(material_value, trace):
     return counts
 
 
-def _flags(match, offset):
-    return {name: int(match.group(offset + index))
-            for index, name in enumerate(FLAGS)}
-
-
 def parse(case, line):
-    """Parse one executor line, checking header flags, order and width."""
+    """Parse one executor line, checking the header, order and width."""
     if not line or line.rstrip("\n") != line or "\r" in line:
         raise AssertionError(f"{case.name}: malformed response line")
     match = ERROR_RE.fullmatch(line)
     if match is not None:
         if " ; " in line:
             raise AssertionError(f"{case.name}: error response has a payload")
-        result = {"error": match.group(1)}
-        result.update(_flags(match, 2))
-        return result
+        return {"error": match.group(1)}
     segments = line.split(" ; ")
     match = OK_RE.fullmatch(segments[0])
     if match is None:
         raise AssertionError(f"{case.name}: malformed success header")
     result = {"n": int(match.group(1)),
               "block_count": int(match.group(2))}
-    result.update(_flags(match, 3))
     names = list(STATE_FIELDS) + list(OUTPUT_FIELDS)
     if case.trace:
         names += list(TRACE_FIELDS)
@@ -545,11 +491,11 @@ def field_equal(name, actual, expected):
 
 
 __all__ = (
-    "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "FLAGS", "HEAD2_SHAPE",
+    "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "HEAD2_SHAPE",
     "MODEL_SHAPE", "OUTPUT_FIELDS", "PAYLOAD_NAMES", "SCALAR_FIELDS", "SHAPE",
-    "STATE_FIELDS", "SUMMARY_FIELDS", "TOPK", "TOPK_BLOCKS", "TRACE_FIELDS",
+    "STATE_FIELDS", "TOPK", "TOPK_BLOCKS", "TRACE_FIELDS",
     "VERSION", "WIDE_SHAPE", "WINDOW", "empty_state", "expected_case",
     "expected_counts", "field_equal", "hexline", "is_bf16_nan", "material",
     "material_from_state", "parse", "replace", "state_from_response",
-    "strict_json_loads", "trace_reference", "validate_summary",
+    "trace_reference",
 )

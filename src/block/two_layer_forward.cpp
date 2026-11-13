@@ -14,73 +14,25 @@
 #include <stdexcept>
 
 // P0047 fixed layer.0 -> layer.1 single-token composition. The union metadata and
-// Attention/Engram storage phase covers both layers and the three new staging
-// spans before any payload byte is read; every external content is then
-// validated before layer.0 runs. Layer.1's future residual and pre take part
-// only as address and length.
+// capacity phase covers both layers and the three new staging spans before any
+// payload byte is read; every external content is then validated before layer.0
+// runs. Layer.1's future residual and pre take part only as length.
 // The ordinary and observing entries share this one core; copies occur only after
 // the complete numerical path succeeds.
 namespace df::block {
 namespace {
 
 using df::attn::detail::EngramCounts;
-using df::attn::detail::EngramInventory;
-using df::attn::detail::SwaSublayerInventory;
 using detail::SwaBlockCounts;
-
-constexpr std::size_t kLayer0StageCount = 2;
-constexpr std::size_t kLayer1StageCount = 1;
-constexpr std::size_t kEngramSeamCount = 1;
-constexpr std::size_t kUnionWriteCount =
-    detail::kSwaBlockWriteCount + kLayer0StageCount +
-    df::attn::detail::kEngramWriteCount + kEngramSeamCount +
-    detail::kSwaBlockWriteCount + kLayer1StageCount;
-constexpr std::size_t kFormalOutputCount = 3;
-constexpr std::size_t kTraceFieldCount = 2;
 
 static_assert(df::attn::detail::kEngramCopies == df::core::kMhcCopies,
               "Engram copies must equal the fixed residual copy count");
-static_assert(kUnionWriteCount == 123,
-              "two-layer preflight must cover both layers and the three stages");
-
-struct Range {
-  std::uintptr_t begin, end;
-};
-
-template <class T>
-Range range(std::span<T> values) {
-  const auto begin = reinterpret_cast<std::uintptr_t>(values.data());
-  if (!values.empty() && values.data() == nullptr) {
-    throw std::invalid_argument("two-layer nonempty span is null");
-  }
-  return {begin, begin + values.size() * sizeof(T)};
-}
 
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required) {
-  (void)range(values);
   if (values.size() < required) {
     throw std::invalid_argument("two-layer workspace, output or trace capacity is too small");
   }
-}
-
-void disjoint(Range left, Range right) {
-  if (left.begin != left.end && right.begin != right.end &&
-      left.begin < right.end && right.begin < left.end) {
-    throw std::invalid_argument("two-layer storage ranges overlap");
-  }
-}
-
-Range convert(detail::SwaBlockRange value) {
-  return {value.begin, value.end};
-}
-
-Range convert(df::attn::detail::EngramRange value) {
-  return {value.begin, value.end};
-}
-
-Range convert(df::attn::detail::SwaSublayerRange value) {
-  return {value.begin, value.end};
 }
 
 struct Preflight {
@@ -97,7 +49,7 @@ struct Preflight {
 // group, the shared shapes, the text-token constraint and every effective
 // capacity are checked before any external content byte is consumed. The layer.1
 // residual and pre spans are the actual future workspace and private fixed array;
-// only their lengths and addresses participate here.
+// only their lengths participate here.
 Preflight validate_metadata(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
@@ -157,140 +109,12 @@ Preflight validate_metadata(
           work.layer1_current_kv_bf16.first(layer1.attention.head_dim)};
 }
 
-// Storage phase: both component validators run on effective prefixes, then the
-// 123 write prefixes (both layers' Attention and Engram workspaces plus the
-// three new stages) are joined with every Attention and Engram read, formal
-// output and observation. The two generated handoffs are the only
-// producer/consumer aliases accepted.
-void validate_storage(
-    std::span<const std::uint16_t> residual,
-    std::span<const std::uint32_t> incoming_pre,
-    std::span<const std::uint16_t> layer0_history,
-    std::span<const std::uint16_t> layer1_history,
-    const TwoLayerForwardParams& params, const TwoLayerForwardWorkspace& work,
-    std::span<std::uint16_t> out,
-    std::span<std::uint16_t> layer0_current_kv_out,
-    std::span<std::uint16_t> layer1_current_kv_out,
-    const detail::TwoLayerForwardTrace* trace, const Preflight& preflight,
-    std::span<const std::uint32_t> layer1_pre) {
-  detail::validate_swa_block_storage(
-      residual, incoming_pre, layer0_history, params.layer0, work.layer0,
-      preflight.residual0, preflight.current0, nullptr, preflight.layer0);
-  df::attn::detail::validate_engram_storage(
-      preflight.residual0, params.layer1.engram, work.layer1.engram,
-      preflight.staging1, nullptr, preflight.engram);
-  detail::validate_swa_block_storage(
-      preflight.staging1, layer1_pre, layer1_history, params.layer1.block,
-      work.layer1.block, out, preflight.current1, nullptr, preflight.layer1);
-
-  const SwaSublayerInventory layer0_attention =
-      df::attn::detail::swa_sublayer_inventory(
-          residual, incoming_pre, layer0_history, params.layer0.attention,
-          work.layer0.attention, preflight.layer0.attention);
-  const SwaSublayerInventory layer1_attention =
-      df::attn::detail::swa_sublayer_inventory(
-          preflight.staging1, layer1_pre, layer1_history,
-          params.layer1.block.attention, work.layer1.block.attention,
-          preflight.layer1.attention);
-  const EngramInventory engram = df::attn::detail::engram_inventory(
-      preflight.residual0, params.layer1.engram, work.layer1.engram,
-      preflight.engram);
-
-  std::array<Range, kUnionWriteCount> writes{};
-  std::size_t write_count = 0;
-  const auto push_write = [&](Range value) {
-    if (write_count == writes.size()) {
-      throw std::logic_error("two-layer write inventory overflows");
-    }
-    writes[write_count++] = value;
-  };
-
-  const auto layer0_writes = detail::swa_block_writes(
-      layer0_attention, work.layer0, preflight.layer0);
-  for (const auto value : layer0_writes) {
-    push_write(convert(value));
-  }
-  push_write(range(preflight.residual0));
-  push_write(range(preflight.current0));
-  for (const auto value : engram.writes) {
-    push_write(convert(value));
-  }
-  push_write(range(preflight.staging1));
-  const auto layer1_writes = detail::swa_block_writes(
-      layer1_attention, work.layer1.block, preflight.layer1);
-  for (const auto value : layer1_writes) {
-    push_write(convert(value));
-  }
-  push_write(range(preflight.current1));
-  if (write_count != writes.size()) {
-    throw std::logic_error("two-layer write inventory is inconsistent");
-  }
-
-  std::array<Range, kFormalOutputCount + kTraceFieldCount> full{};
-  std::array<Range, kFormalOutputCount + kTraceFieldCount> prefixes{};
-  std::size_t full_count = 0;
-  full[full_count] = range(out);
-  prefixes[full_count++] =
-      range(out.first(preflight.layer1.attention.length));
-  full[full_count] = range(layer0_current_kv_out);
-  prefixes[full_count++] = range(
-      layer0_current_kv_out.first(preflight.layer0.attention.head_dim));
-  full[full_count] = range(layer1_current_kv_out);
-  prefixes[full_count++] = range(
-      layer1_current_kv_out.first(preflight.layer1.attention.head_dim));
-  if (trace != nullptr) {
-    full[full_count] = range(trace->layer0_residual_bf16);
-    prefixes[full_count++] = range(
-        trace->layer0_residual_bf16.first(preflight.layer0.attention.length));
-    full[full_count] = range(trace->layer0_next_pre_bits);
-    prefixes[full_count++] =
-        range(trace->layer0_next_pre_bits.first(df::core::kMhcCopies));
-  }
-
-  for (std::size_t index = 0; index < writes.size(); ++index) {
-    for (std::size_t output = 0; output < full_count; ++output) {
-      disjoint(writes[index], full[output]);
-    }
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(writes[index], writes[previous]);
-    }
-  }
-  for (std::size_t index = 0; index < full_count; ++index) {
-    for (std::size_t previous = 0; previous < index; ++previous) {
-      disjoint(full[index], full[previous]);
-    }
-  }
-
-  const Range layer0_residual = range(preflight.residual0);
-  if (engram.reads[0].begin != layer0_residual.begin ||
-      engram.reads[0].end != layer0_residual.end) {
-    throw std::logic_error("two-layer layer.0 residual is not the Engram input");
-  }
-  const Range staging = range(preflight.staging1);
-  if (layer1_attention.reads[0].begin != staging.begin ||
-      layer1_attention.reads[0].end != staging.end) {
-    throw std::logic_error(
-        "two-layer Engram residual is not the layer.1 Block input");
-  }
-
-  const auto visit_read = [&](Range read) {
-    for (const Range write : writes) {
-      disjoint(write, read);
-    }
-    for (std::size_t index = 0; index < full_count; ++index) {
-      disjoint(prefixes[index], read);
-    }
-  };
-
-  for (const auto value : layer0_attention.reads) {
-    visit_read(convert(value));
-  }
-  for (std::size_t index = 1; index < engram.reads.size(); ++index) {
-    visit_read(convert(engram.reads[index]));
-  }
-  for (std::size_t index = 1; index < layer1_attention.reads.size(); ++index) {
-    visit_read(convert(layer1_attention.reads[index]));
-  }
+// Both layers' Attention workspaces and block temporaries hold every effective
+// prefix the Attention sublayers write.
+void check_capacity(const TwoLayerForwardWorkspace& work,
+                    const Preflight& preflight) {
+  detail::check_swa_block_capacity(work.layer0, preflight.layer0);
+  detail::check_swa_block_capacity(work.layer1.block, preflight.layer1);
 }
 
 bool finite_bf16(std::uint16_t bits) noexcept {
@@ -351,10 +175,7 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
       layer1_current_kv_out, active_trace, shape,
       std::span<const std::uint32_t>(layer0_pre), layer0_swa_max_precision,
       engram_max_precision, layer1_swa_max_precision);
-  validate_storage(residual, incoming_pre, layer0_history, layer1_history,
-                   params_snapshot, work_snapshot, out,
-                   layer0_current_kv_out, layer1_current_kv_out, active_trace,
-                   preflight, std::span<const std::uint32_t>(layer0_pre));
+  check_capacity(work_snapshot, preflight);
   validate_contents(residual, incoming_pre, layer0_history, layer1_history,
                     params_snapshot);
 

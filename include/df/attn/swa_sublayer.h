@@ -8,9 +8,7 @@
 #include <span>
 
 // P0043 single-token pure SWA sublayer composition under docs/BLOCK.md.
-// Descriptors are copied; borrowed payloads stay stable for the call. The union
-// preflight validates every external material before any caller storage is written,
-// and all three formal results commit only after the whole numerical path succeeds.
+// Descriptors are copied; borrowed payloads stay stable for the call.
 namespace df::attn {
 
 struct SwaSublayerParams {

@@ -565,88 +565,20 @@ std::string run_evaluate(const Request& request) {
   return make_success(fixture, request, next_pre);
 }
 
-std::string corrupt(std::string response) {
-  const auto marker = response.find(" ; ");
-  if (marker == std::string_view::npos) return response;
-  const auto equal = response.find('=', marker);
-  if (equal != std::string_view::npos && equal + 1 < response.size())
-    response[equal + 1] = response[equal + 1] == '0' ? '1' : '0';
-  return response;
-}
-
-void public_probe() {
-  fixture_ns::Fixture fixture(fixture_ns::kPublicShape, 0, false, true);
-  fixture.make_shared_zero_weights();
-  fixture.reset_destinations();
-  const auto descriptors = fixture.expert_descriptors();
-  auto work = fixture.workspace();
-  const std::array<std::uint32_t, core::kMhcCopies> result =
-      df::block::layer1_block(residual_span(fixture), incoming_span(fixture), 0,
-                              history_span(fixture), fixture.params(), work,
-                              fixture.out_prefix(), fixture.current_prefix());
-  if (!fixture.expert_descriptors_unchanged(descriptors))
-    die("public call changed the routed-expert descriptor table");
-  std::string response(kVersion);
-  response += " public";
-  segment(response, "next_pre", std::span<const std::uint32_t>(result));
-  segment(response, "out",
-          std::span<const std::uint16_t>(fixture.out_prefix().data(),
-                                         core::kMhcCopies * fixture.d));
-  segment(response, "current",
-          std::span<const std::uint16_t>(fixture.current_prefix().data(),
-                                         fixture.l));
-  std::cout << response << '\n';
-}
-
 }  // namespace
 
-int main(int argc, char** argv) {
-  std::string fault = "none";
-  bool public_mode = false;
-  for (int index = 1; index < argc; ++index) {
-    const std::string_view argument = argv[index];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else if (argument == "--public-probe") public_mode = true;
-    else die("unknown argument");
-  }
-  constexpr std::array<std::string_view, 9> faults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra",
-      "missing", "short"};
-  if (std::find(faults.begin(), faults.end(), fault) == faults.end())
-    die("unknown fault");
-
+int main(int argc, char**) {
+  if (argc != 1) die("unknown argument");
   const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  if (public_mode) {
-    public_probe();
-    if (_mm_getcsr() != initial) die("process changed MXCSR");
-    return std::cout ? 0 : 2;
-  }
-
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
     const unsigned before = _mm_getcsr();
-    std::string response = run_evaluate(parse(line));
+    const std::string response = run_evaluate(parse(line));
     if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "not-the-protocol";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "short" && !response.empty()) response.pop_back();
-    if (!(fault == "drop" && std::cin.peek() == EOF))
-      std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    std::cout << response << '\n';
   }
   std::cout.flush();
   if (_mm_getcsr() != initial) die("process changed MXCSR");

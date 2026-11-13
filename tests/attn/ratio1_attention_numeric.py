@@ -4,9 +4,8 @@
 Numeric truth comes only from the reviewed upper reference
 ``ref.ratio1_attention._ratio1_attention(..., trace=True)``.  One trace
 evaluation is cached per material and projected onto both the ordinary and trace
-wire responses and every configured executor; no executor triggers a second
-numeric evaluation.  Material construction reuses only the accepted P0058
-reference fixture encodings, never its independent expectation module.
+wire responses.  Material construction reuses only the accepted P0058 reference
+fixture encodings, never its independent expectation module.
 
 The C++ executor owns the ``ratio1-attention-v1`` syntax; this module is the
 single Python place that knows it.  The four formal roles (hidden, current_kv,
@@ -61,18 +60,12 @@ WIDTHS = {
     "qr": 4, "rotated_q": 4, "candidates": 4, "indices": 8,
     "attention": 4, "inverse": 4,
 }
-FLAGS = (
-    "workspace_changed", "formal_changed", "trace_changed",
-    "readonly_changed", "tail_intact", "mxcsr_changed",
-)
-_ERROR_FLAGS = " ".join(rf"{name}=([01])" for name in FLAGS)
-_OK_FLAGS = " ".join(rf"{name}=([01])" for name in FLAGS)
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) " + _ERROR_FLAGS + r"$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
 OK_RE = re.compile(
     rf"^{re.escape(VERSION)} ok n=(0|[1-9][0-9]*) "
-    rf"blocks=(0|[1-9][0-9]*) " + _OK_FLAGS + r"$")
+    rf"blocks=(0|[1-9][0-9]*)$")
 
 
 def hexline(values, width):
@@ -178,14 +171,11 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
-    call_position: object = None
     note: str = ""
 
     @property
     def position(self):
-        return (self.material.position if self.call_position is None
-                else self.call_position)
+        return self.material.position
 
     @property
     def rejection(self):
@@ -373,12 +363,7 @@ def trace_reference(material_value):
 def expected_case(case):
     """Project the cached trace onto one ordinary or trace wire expectation."""
     if case.expected_error is not None:
-        return {
-            "error": case.expected_error,
-            "workspace_changed": 0 if case.external else None,
-            "formal_changed": 0,
-            "trace_changed": 0,
-        }
+        return {"error": case.expected_error}
     reference = trace_reference(case.material)
     if "error" in reference:
         raise AssertionError(
@@ -418,29 +403,21 @@ def expected_counts(material_value, trace):
     return counts
 
 
-def _flags(match, offset):
-    return {name: int(match.group(offset + index))
-            for index, name in enumerate(FLAGS)}
-
-
 def parse(case, line):
-    """Parse one executor line, checking header flags, field order and width."""
+    """Parse one executor line, checking the header, field order and width."""
     if not line or line.rstrip("\n") != line or "\r" in line:
         raise AssertionError(f"{case.name}: malformed response line")
     match = ERROR_RE.fullmatch(line)
     if match is not None:
         if " ; " in line:
             raise AssertionError(f"{case.name}: error response has a payload")
-        result = {"error": match.group(1)}
-        result.update(_flags(match, 2))
-        return result
+        return {"error": match.group(1)}
     segments = line.split(" ; ")
     match = OK_RE.fullmatch(segments[0])
     if match is None:
         raise AssertionError(f"{case.name}: malformed success header")
     result = {"n": int(match.group(1)),
               "block_count": int(match.group(2))}
-    result.update(_flags(match, 3))
     names = list(OUTPUT_FIELDS) + (list(TRACE_FIELDS) if case.trace else [])
     if len(segments) - 1 != len(names):
         raise AssertionError(f"{case.name}: response field count differs")
@@ -489,7 +466,7 @@ def field_equal(name, actual, expected):
 
 
 __all__ = (
-    "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "FLAGS", "MODEL_SHAPE",
+    "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "MODEL_SHAPE",
     "OUTPUT_FIELDS", "PAYLOAD_NAMES", "SCALAR_FIELDS", "SHAPE", "TOPK",
     "TOPK_BLOCKS", "TRACE_FIELDS", "VERSION", "WIDE_SHAPE", "WINDOW",
     "expected_case", "expected_counts", "extreme_material", "field_equal",

@@ -55,8 +55,6 @@ class Fixture {
   std::vector<std::uint32_t> w_index_rope, w_main_rope;
   std::vector<std::uint16_t> w_index_projected, w_index_normalized;
   std::vector<std::uint16_t> w_index_rotated, w_main_rotated;
-  std::vector<std::uint8_t> st_main_packed, st_main_scales;
-  std::vector<std::uint8_t> st_index_packed, st_index_scales;
 
   // Formal output, one padded buffer per field.
   std::vector<std::uint8_t> out_main_packed, out_main_scales;
@@ -90,13 +88,13 @@ class Fixture {
       field->resize(index_head_dim + kPad);
     for (auto* field : {&w_main_rotated, &tr_main_rotated})
       field->resize(head_dim + kPad);
-    for (auto* field : {&st_main_packed, &out_main_packed})
+    for (auto* field : {&out_main_packed})
       field->resize(main_packed_size() + kPad);
-    for (auto* field : {&st_main_scales, &out_main_scales})
+    for (auto* field : {&out_main_scales})
       field->resize(main_scale_size() + kPad);
-    for (auto* field : {&st_index_packed, &out_index_packed})
+    for (auto* field : {&out_index_packed})
       field->resize(index_packed_size() + kPad);
-    for (auto* field : {&st_index_scales, &out_index_scales})
+    for (auto* field : {&out_index_scales})
       field->resize(index_scale_size() + kPad);
     reset_destinations();
   }
@@ -130,15 +128,6 @@ class Fixture {
             std::span<std::uint8_t>(out_index_packed).first(index_packed_size()),
             std::span<std::uint8_t>(out_index_scales).first(index_scale_size())};
   }
-  attn::CompressedKvRows staged() {
-    return {st_main_packed, st_main_scales, st_index_packed, st_index_scales};
-  }
-  attn::CompressedKvRows staged_exact() {
-    return {std::span<std::uint8_t>(st_main_packed).first(main_packed_size()),
-            std::span<std::uint8_t>(st_main_scales).first(main_scale_size()),
-            std::span<std::uint8_t>(st_index_packed).first(index_packed_size()),
-            std::span<std::uint8_t>(st_index_scales).first(index_scale_size())};
-  }
 
   attn::CompressedKvWorkspace workspace() {
     attn::CompressedKvWorkspace result{};
@@ -151,7 +140,6 @@ class Fixture {
     result.index_normalized_bf16 = w_index_normalized;
     result.index_rotated_bf16 = w_index_rotated;
     result.main_rotated_bf16 = w_main_rotated;
-    result.staged = staged();
     return result;
   }
   attn::CompressedKvWorkspace workspace_exact() {
@@ -175,7 +163,6 @@ class Fixture {
         result.index_rotated_bf16.first(index);
     result.main_rotated_bf16 =
         result.main_rotated_bf16.first(head_dim);
-    result.staged = staged_exact();
     return result;
   }
 
@@ -254,9 +241,8 @@ class Fixture {
           &tr_index_rotated, &tr_main_rotated})
       std::fill(field->begin(), field->end(), kFill16);
     for (std::vector<std::uint8_t>* field :
-         {&st_main_packed, &st_main_scales, &st_index_packed,
-          &st_index_scales, &out_main_packed, &out_main_scales,
-          &out_index_packed, &out_index_scales})
+         {&out_main_packed, &out_main_scales, &out_index_packed,
+          &out_index_scales})
       std::fill(field->begin(), field->end(), kFill8);
   }
 
@@ -274,11 +260,7 @@ class Fixture {
            w_index_projected == other.w_index_projected &&
            w_index_normalized == other.w_index_normalized &&
            w_index_rotated == other.w_index_rotated &&
-           w_main_rotated == other.w_main_rotated &&
-           st_main_packed == other.st_main_packed &&
-           st_main_scales == other.st_main_scales &&
-           st_index_packed == other.st_index_packed &&
-           st_index_scales == other.st_index_scales;
+           w_main_rotated == other.w_main_rotated;
   }
   bool output_equal(const Fixture& other) const {
     return out_main_packed == other.out_main_packed &&
@@ -309,10 +291,6 @@ class Fixture {
            tail_is(w_index_normalized, index_head_dim) &&
            tail_is(w_index_rotated, index_head_dim) &&
            tail_is(w_main_rotated, head_dim) &&
-           tail_is(st_main_packed, main_packed_size()) &&
-           tail_is(st_main_scales, main_scale_size()) &&
-           tail_is(st_index_packed, index_packed_size()) &&
-           tail_is(st_index_scales, index_scale_size()) &&
            tail_is(out_main_packed, main_packed_size()) &&
            tail_is(out_main_scales, main_scale_size()) &&
            tail_is(out_index_packed, index_packed_size()) &&

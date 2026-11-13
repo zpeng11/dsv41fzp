@@ -14,8 +14,7 @@
 // P0059 single-token ratio-1 Reindex main attention under
 // docs/ATTENTION.md. The entry scores only the explicit source-layer
 // candidate pool, consumes the selected global main rows and returns the new
-// formal selection. Histories, pool and workspace are caller-owned; hidden,
-// current KV and selection commit together after every numerical stage.
+// formal selection. Histories, pool and workspace are caller-owned.
 namespace df::attn {
 
 inline constexpr std::size_t kReindexAttentionDim = 5120;

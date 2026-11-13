@@ -5,29 +5,21 @@ Correct expectations come only from the reviewed ``ref/engram.py``
 ``_evaluate(..., observe=True)`` at the fixed private SAME-core shape
 H=4, D=32, C=3, J=32, T=384006168.  The fixture generator is reused from the
 accepted ``tests/attn/test_engram.py``; that suite is not collected here.  One
-cached oracle run per profile feeds ordinary, trace and every repeated
-``--exe``.
+cached oracle run per profile feeds ordinary and trace cases.
 
 Entry points:
     python3 tests/attn/test_engram_scalar.py --exe <path> --suite parity
-    python3 tests/attn/test_engram_scalar.py --exe <path> --suite contract
-    python3 tests/attn/test_engram_scalar.py --exe <path> --suite harness
-    python3 tests/attn/test_engram_scalar.py --exe <a> --exe <b> --suite all
+    python3 tests/attn/test_engram_scalar.py --exe <path> --suite environment
 """
 
 import argparse
-import contextlib
 import dataclasses
-import io
-import os
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from functools import lru_cache
 from pathlib import Path
-from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,11 +31,8 @@ for _entry in (ROOT, ROOT / "tests" / "quant", ROOT / "tests" / "core",
 import test_engram as accepted  # noqa: E402
 from ref import engram as impl  # noqa: E402
 
-EXES = []
-ASAN_EXES = set()
-ASAN_PRELOAD = None
+EXE = None
 VERSION = "engram-v1"
-MARKER = "P0045_ENGRAM_SCALAR_CASES"
 MODEL_T = impl._MODEL.t
 SHAPE = impl._Shape(4, 32, 3, 32, MODEL_T)
 H, D, C, J = SHAPE.h, SHAPE.d, SHAPE.c, SHAPE.j
@@ -81,14 +70,12 @@ class Case:
     name: str
     material: Material
     trace: bool = True
-    variant: str = "correct"
     budget: int = 12288
     profile: str = ""
 
     def line(self):
         head = (f"{VERSION} op=evaluate shape=h{H}d{D}c{C}j{J} "
-                f"trace={int(self.trace)} variant={self.variant} "
-                f"budget={self.budget}")
+                f"trace={int(self.trace)} budget={self.budget}")
         sections = (
             ("residual", self.material.residual, 4),
             ("hash", self.material.hash_ids, 16),
@@ -186,13 +173,9 @@ def expected_lengths(case):
 def parse(case, line):
     if line.startswith(f"{VERSION} err "):
         parts = line.split()
-        if (len(parts) != 5 or parts[:2] != [VERSION, "err"]
-                or parts[2] not in ERROR_KINDS
-                or not re.fullmatch(r"workspace=[01]", parts[3])
-                or not re.fullmatch(r"formal=[01]", parts[4])):
+        if len(parts) != 3 or parts[2] not in ERROR_KINDS:
             raise AssertionError(f"{case.name}: malformed error response {line!r}")
-        return {"error": parts[2], "workspace": int(parts[3][-1]),
-                "formal": int(parts[4][-1])}
+        return {"error": parts[2]}
     segments = line.split(" ; ")
     if not segments or segments[0] != f"{VERSION} ok":
         raise AssertionError(f"{case.name}: malformed response {line!r}")
@@ -218,67 +201,36 @@ def parse(case, line):
     return result
 
 
-def response_equal(first, second):
-    if set(first) != set(second):
-        return False
-    return all(value == second[name] for name, value in first.items())
-
-
-def launch_env(binary):
-    """Add the sanitizer runtime only to explicitly marked executables."""
-    if ASAN_PRELOAD is None or Path(binary).resolve() not in ASAN_EXES:
-        return None
-    environment = dict(os.environ)
-    inherited = environment.get("LD_PRELOAD")
-    environment["LD_PRELOAD"] = (
-        str(ASAN_PRELOAD) + (":" + inherited if inherited else ""))
-    environment.setdefault("ASAN_OPTIONS", "detect_leaks=1")
-    environment.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
-    return environment
-
-
-def execute(cases, extra=(), exe=None, timeout=1800):
-    binaries = [Path(exe)] if exe is not None else list(EXES)
-    if not binaries:
-        raise AssertionError("no executor configured")
-    runs = []
-    for binary in binaries:
-        try:
-            process = subprocess.run(
-                [str(binary), *extra],
-                input="".join(case.line() + "\n" for case in cases),
-                text=True, capture_output=True, timeout=timeout,
-                env=launch_env(binary),
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise AssertionError(f"cannot run executor {binary}: {error}") from error
-        if process.returncode or process.stderr:
-            raise AssertionError(
-                f"executor failed {process.returncode}: {process.stderr[-2000:]}")
-        lines = process.stdout.splitlines()
-        if len(lines) != len(cases):
-            raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
-        runs.append([parse(case, line) for case, line in zip(cases, lines)])
-    for index, case in enumerate(cases):
-        for other in runs[1:]:
-            if not response_equal(runs[0][index], other[index]):
-                raise AssertionError(f"{case.name}: executables disagree")
-    return runs[0]
+def execute(cases, extra=(), timeout=1800):
+    try:
+        process = subprocess.run(
+            [str(EXE), *extra],
+            input="".join(case.line() + "\n" for case in cases),
+            text=True, capture_output=True, timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AssertionError(f"cannot run executor {EXE}: {error}") from error
+    if process.returncode or process.stderr:
+        raise AssertionError(
+            f"executor failed {process.returncode}: {process.stderr[-2000:]}")
+    lines = process.stdout.splitlines()
+    if len(lines) != len(cases):
+        raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
+    return [parse(case, line) for case, line in zip(cases, lines)]
 
 
 _CASE_CACHE = {}
 
 
 def run_cached(cases):
-    exe_key = tuple(str(path) for path in EXES)
     missing = []
     for case in cases:
-        if (case, exe_key) not in _CASE_CACHE and case not in missing:
+        if case not in _CASE_CACHE and case not in missing:
             missing.append(case)
     if missing:
         for case, response in zip(missing, execute(missing)):
-            _CASE_CACHE[(case, exe_key)] = response
-    return [_CASE_CACHE[(case, exe_key)] for case in cases]
+            _CASE_CACHE[case] = response
+    return [_CASE_CACHE[case] for case in cases]
 
 
 def compare(test, label, actual, wanted):
@@ -316,7 +268,7 @@ def at(values, index, value):
     return tuple(changed)
 
 
-def external_cases():
+def rejection_cases():
     base = fixture("standard")
     return (
         Case("bad-residual", dataclasses.replace(
@@ -331,8 +283,6 @@ def external_cases():
             base, wkv_codes=at(base.wkv_codes, 0, 0x7F))),
         Case("bad-wkvscale", dataclasses.replace(
             base, wkv_scales=at(base.wkv_scales, 0, 0xFF))),
-        Case("bad-hash", dataclasses.replace(
-            base, hash_ids=at(base.hash_ids, 0, MODEL_T))),
     )
 
 
@@ -350,6 +300,7 @@ def runtime_cases():
         Case("runtime-rows", rows),
         Case("runtime-kv", kv),
         Case("runtime-qk", qk),
+        Case("cert-exhaust", base, budget=0),
     )
 
 
@@ -408,161 +359,50 @@ class ParityTests(unittest.TestCase):
                             tuple(trace.kv_bf16[H * D:]))
 
 
-class ContractTests(unittest.TestCase):
-    def test_external_rejections_are_atomic(self):
-        cases = external_cases()
+RUNTIME_ERRORS = ("invalid_argument", "invalid_argument", "invalid_argument",
+                  "runtime_error")
+
+
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_and_nan_encodings_reject(self):
+        cases = rejection_cases()
         for case, response in zip(cases, run_cached(cases)):
             with self.subTest(case=case.name):
-                self.assertEqual(response.get("error"), "invalid_argument", response)
-                self.assertEqual(response.get("workspace"), 0, response)
-                self.assertEqual(response.get("formal"), 0, response)
-                self.assertNotIn("out", response)
+                self.assertEqual(response, {"error": "invalid_argument"})
 
-    def test_rows_kv_and_qk_runtime_failures_change_only_workspace(self):
+    def test_generated_overflow_and_exhausted_budget_reject(self):
         cases = runtime_cases()
-        for case, response in zip(cases, run_cached(cases)):
+        for case, response, error in zip(cases, run_cached(cases), RUNTIME_ERRORS):
             with self.subTest(case=case.name):
-                self.assertIn(response.get("error"), ERROR_KINDS, response)
-                self.assertEqual(response.get("workspace"), 1, response)
-                self.assertEqual(response.get("formal"), 0, response)
-                self.assertNotIn("out", response)
-                self.assertNotIn("rows_bf16", response)
+                self.assertEqual(response, {"error": error})
 
 
-class ControlTests(unittest.TestCase):
-    """Runner-only probes: they never execute a query."""
-
-    def test_control_marker_one(self):
-        pass
-
-    def test_control_marker_two(self):
-        pass
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
 
 
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke(arguments):
-        global EXES, ASAN_EXES, ASAN_PRELOAD
-        saved = (list(EXES), set(ASAN_EXES), ASAN_PRELOAD)
-        stdout, stderr = io.StringIO(), io.StringIO()
-        try:
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = main(arguments)
-        finally:
-            EXES, ASAN_EXES, ASAN_PRELOAD = saved
-        return code, stdout.getvalue(), stderr.getvalue()
-
-    def test_asan_preload_is_applied_only_to_marked_executable(self):
-        global ASAN_EXES, ASAN_PRELOAD
-        saved = (set(ASAN_EXES), ASAN_PRELOAD)
-        with tempfile.TemporaryDirectory() as directory:
-            library = Path(directory) / "libasan.so"
-            plain = Path(directory) / "plain"
-            marked = Path(directory) / "marked"
-            for path in (library, plain, marked):
-                path.write_text("")
-            try:
-                ASAN_PRELOAD = library
-                ASAN_EXES = {marked.resolve()}
-                self.assertIsNone(launch_env(plain))
-                with patch.dict(os.environ, {"LD_PRELOAD": "/existing.so"}):
-                    environment = launch_env(marked)
-            finally:
-                ASAN_EXES, ASAN_PRELOAD = saved
-        self.assertEqual(environment["LD_PRELOAD"],
-                         f"{library}:/existing.so")
-        self.assertIn("ASAN_OPTIONS", environment)
-        self.assertIn("UBSAN_OPTIONS", environment)
-
-    def test_asan_options_are_rejected_without_a_marked_executable(self):
-        with self.assertRaises(SystemExit):
-            self.invoke(["--exe", str(EXES[0]), "--asan-preload", "/tmp/libasan.so",
-                         "--suite", "harness", "--case", "control_marker_one"])
-        with self.assertRaises(SystemExit):
-            self.invoke(["--exe", str(EXES[0]), "--asan-exe", str(EXES[0]),
-                         "--suite", "harness", "--case", "control_marker_one"])
-
-    def test_missing_executable_faults_and_executor_faults_are_detected(self):
-        sample = Case("sample", fixture("standard"), True)
-        wanted = reference_fields(oracle("standard"))
-        with self.assertRaises(AssertionError):
-            execute([sample], exe=Path("/nonexistent/df_engram_exec"))
-        response = execute([sample], extra=["--fault=none"], exe=EXES[0])[0]
-        check_case(self, sample, response, wanted)
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "short"):
-            with self.subTest(fault=fault), self.assertRaises(AssertionError):
-                response = execute([sample], extra=[f"--fault={fault}"],
-                                   exe=EXES[0])[0]
-                check_case(self, sample, response, wanted)
-
-    def test_malformed_requests_are_nonzero_and_rejected(self):
-        sample = Case("sample", fixture("standard"), True)
-        line = sample.line()
-        header, _, payload = line.partition(" : ")
-        fields = payload.split(" ; ")
-
-        def joined(parts):
-            return header + " : " + " ; ".join(parts)
-
-        prefix, _, body = fields[0].partition("=")
-        bad_hex = f"{prefix}=z{body[1:]}"
-        hash_prefix, _, hash_body = fields[1].partition("=")
-        bad_hash_width = f"{hash_prefix}={hash_body[:-1]}"
-        malformed = (
-            line.replace(VERSION, "engram-v0", 1),
-            line.replace(" op=evaluate", "", 1),
-            line.replace(f"shape=h{H}d{D}c{C}j{J}",
-                         f"shape=h{H}d{D}c{C}j{J + 32}", 1),
-            line.replace(f"shape=h{H}d{D}c{C}j{J} ", "", 1),
-            line.replace("op=evaluate", "op=evaluate op=evaluate", 1),
-            line.replace("variant=correct", "variant=bogus", 1),
-            line.replace("trace=1", "trace=2", 1),
-            line.replace("budget=12288", "budget=12288 extra=1", 1),
-            line.replace("residual=", "resid=", 1),
-            joined(fields[:-1]),
-            joined(fields + [fields[-1]]),
-            joined([bad_hex] + fields[1:]),
-            joined([fields[0] + "0000"] + fields[1:]),
-            joined([fields[0][:-4]] + fields[1:]),
-            joined([fields[0], bad_hash_width] + fields[2:]),
-        )
-        for request in malformed:
-            with self.subTest(line=request[:60]):
-                process = subprocess.run([str(EXES[0])], input=request + "\n",
-                                         text=True, capture_output=True, timeout=60,
-                                         env=launch_env(EXES[0]))
-                self.assertNotEqual(process.returncode, 0, request[:200])
-                self.assertIn("engram_exec:", process.stderr)
-
-    def test_no_match_error_skip_and_repeated_filters_are_nonzero_or_counted(self):
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "parity", "--case", "no-such-case"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        for control in ("error", "skip"):
-            code, _, _ = self.invoke(["--control", control])
-            self.assertEqual(code, 1)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--exe", str(EXES[-1]), "--suite", "harness",
-            "--case", "control_marker_one"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "harness", "--case", "control_marker"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 2", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "all", "--case", "control_marker_one"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
+class EnvironmentTests(unittest.TestCase):
+    def test_results_are_identical_under_every_mxcsr_mode(self):
+        cases = (CORRECT_CASES[0], CORRECT_CASES[1], CORRECT_CASES[7],
+                 rejection_cases()[0]) + runtime_cases()
+        baseline = execute(cases)
+        for case, response in zip(cases[:3], baseline):
+            check_case(self, case, response, reference_fields(oracle(case.profile)))
+        self.assertEqual(baseline[3], {"error": "invalid_argument"})
+        for response, error in zip(baseline[4:], RUNTIME_ERRORS):
+            self.assertEqual(response, {"error": error})
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(cases, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
 
 
 SUITES = {
-    "parity": (ParityTests,),
-    "contract": (ContractTests,),
-    "harness": (HarnessTests, ControlTests),
-    "all": (ParityTests, ContractTests, HarnessTests, ControlTests),
+    "parity": (ParityTests, RejectionTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, RejectionTests, EnvironmentTests),
 }
 
 
@@ -574,7 +414,15 @@ def iter_tests(suite):
             yield item
 
 
-def gather(arguments):
+def main(argv=None):
+    global EXE
+    parser = argparse.ArgumentParser(
+        description="P0045 production Engram-consumption scalar acceptance")
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
+    parser.add_argument("--case", action="append", default=[])
+    arguments = parser.parse_args(argv)
+    EXE = arguments.exe
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
                                for case in SUITES[arguments.suite])
@@ -582,44 +430,8 @@ def gather(arguments):
         suite = unittest.TestSuite(
             test for test in iter_tests(suite)
             if any(text in test.id() for text in arguments.case))
-    return suite
-
-
-def main(argv=None):
-    global EXES, ASAN_EXES, ASAN_PRELOAD
-    parser = argparse.ArgumentParser(
-        description="P0045 production Engram-consumption scalar acceptance")
-    parser.add_argument("--exe", action="append", default=[], type=Path)
-    parser.add_argument("--asan-exe", action="append", default=[], type=Path)
-    parser.add_argument("--asan-preload", type=Path)
-    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--control", choices=("error", "skip"), help=argparse.SUPPRESS)
-    arguments = parser.parse_args(argv)
-    EXES = list(arguments.exe)
-    ASAN_EXES = {path.resolve() for path in arguments.asan_exe}
-    ASAN_PRELOAD = arguments.asan_preload
-    if bool(ASAN_EXES) != (ASAN_PRELOAD is not None):
-        parser.error("--asan-exe and --asan-preload must be used together")
-    if ASAN_PRELOAD is not None:
-        if not ASAN_PRELOAD.is_file():
-            parser.error("--asan-preload must name an existing library")
-        if not ASAN_EXES <= {path.resolve() for path in EXES}:
-            parser.error("every --asan-exe must also be passed as --exe")
-    if arguments.control:
-        class RunnerControl(unittest.TestCase):
-            def runTest(self):
-                if arguments.control == "skip":
-                    self.skipTest("P0045 skip control")
-                raise RuntimeError("P0045 error control")
-        suite = unittest.TestSuite([RunnerControl()])
-    else:
-        if not EXES:
-            parser.error("--exe is required")
-        suite = gather(arguments)
-    count = suite.countTestCases()
-    print(f"{MARKER} {count}", flush=True)
-    if count == 0:
+    if suite.countTestCases() == 0:
+        print("no tests selected", file=sys.stderr)
         return 2
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and not result.skipped else 1

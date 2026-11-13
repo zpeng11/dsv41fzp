@@ -1,4 +1,4 @@
-// P0044 SWA Block metadata, storage, failure, resource and environment
+// P0044 SWA Block metadata, capacity, failure, resource and environment
 // contract suite. Small private matrices keep the fixed model heads/head_dim;
 // the model-sized public path is exercised once by the public consumer.
 
@@ -12,24 +12,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <iostream>
-#include <limits>
 #include <new>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/mman.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <vector>
 #include <xmmintrin.h>
-
-#if defined(__SANITIZE_ADDRESS__)
-extern "C" void __asan_poison_memory_region(void const volatile*, size_t);
-#endif
 
 namespace {
 
@@ -472,252 +463,6 @@ void capacity_contract() {
     }
     require(f.full_equal(before), "capacity rejection changed caller storage");
   }
-
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    auto shape = small_shape(f);
-    shape.attention.d = std::size_t{1} << 62;
-    shape.attention.d -= shape.attention.d % 32;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr, shape);
-    });
-    // The parameter descriptors still carry I=32/E=9, so these are shape
-    // metadata mismatches rather than byte-count arithmetic overflows.
-    shape = small_shape(f);
-    shape.intermediate = std::size_t{1} << 62;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr, shape);
-    });
-    shape = small_shape(f);
-    shape.experts = std::size_t{1} << 62;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr, shape);
-    });
-  }
-}
-
-void range_wrap_contract() {
-  constexpr std::uintptr_t kNearMax =
-      std::numeric_limits<std::uintptr_t>::max() - 1;
-
-  // The Attention residual temporary wraps the address space and must be
-  // rejected before any payload is read.
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    auto params = f.params();
-    auto work = f.workspace();
-    work.attention_residual_bf16 = std::span<std::uint16_t>(
-        reinterpret_cast<std::uint16_t*>(kNearMax), core::kMhcCopies * f.d);
-    const Fixture before = f;
-    rejects([&] {
-      detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          params, work, f.out_prefix(), f.current_prefix(), nullptr,
-          small_shape(f));
-    });
-    require(f.full_equal(before), "workspace address wrap changed storage");
-  }
-}
-
-void alias_rejection_contract() {
-  const auto reject_call = [](Fixture& f, auto params, auto work,
-                              detail::SwaBlockTrace* trace,
-                              std::span<std::uint16_t> out = {},
-                              std::span<std::uint16_t> current = {},
-                              std::span<const std::uint16_t> residual = {},
-                              std::span<const std::uint32_t> incoming = {}) {
-    if (out.empty()) out = f.out_prefix();
-    if (current.empty()) current = f.current_prefix();
-    if (residual.empty()) residual = f.residual_span();
-    if (incoming.empty()) incoming = f.incoming_span();
-    rejects([&] {
-      detail::evaluate_swa_block(residual, incoming, f.position,
-                                 f.history_span(), params, work, out, current,
-                                 trace, small_shape(f));
-    });
-  };
-
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    std::vector<std::uint16_t> shared(f.out.size() + f.l, 0x3F80u);
-    const auto shared_before = shared;
-    auto out = std::span<std::uint16_t>(shared).first(f.out.size() + f.l);
-    auto current = std::span<std::uint16_t>(shared).subspan(f.out.size(), f.l);
-    reject_call(f, params, work, nullptr, out, current);
-    require(f.full_equal(before) && shared == shared_before,
-            "output/output alias rejection changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::SwaBlockTrace>();
-    std::vector<std::uint16_t> shared(f.out.size() + core::kMhcCopies * f.d,
-                                     0x3F80u);
-    const auto shared_before = shared;
-    trace.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).subspan(
-            f.out.size(), core::kMhcCopies * f.d);
-    auto out = std::span<std::uint16_t>(shared);
-    reject_call(f, params, work, &trace, out);
-    require(f.full_equal(before) && shared == shared_before,
-            "output/observation alias rejection changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    work.attention_residual_bf16 =
-        work.attention.attention.window_bf16.first(core::kMhcCopies * f.d);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "block seam/nested workspace alias rejection changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    work.current_kv_bf16 = work.attention.current_kv_bf16;
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before),
-            "block KV/nested KV alias rejection changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::SwaBlockTrace>();
-    trace.attention_pre_bits = std::span<std::uint32_t>(
-        const_cast<std::uint32_t*>(f.swa.fn.data()), f.swa.fn.size());
-    reject_call(f, params, work, &trace);
-    require(f.full_equal(before), "observation/read-only alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    std::vector<std::uint16_t> shared(f.out.size() + core::kMhcCopies * f.d,
-                                     0x3F80u);
-    const auto shared_before = shared;
-    auto out = std::span<std::uint16_t>(shared);
-    work.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).subspan(
-            f.out.size(), core::kMhcCopies * f.d);
-    reject_call(f, params, work, nullptr, out);
-    require(f.full_equal(before) && shared == shared_before,
-            "workspace/formal-tail alias acceptance changed storage");
-  }
-
-  // Representative block/Attention alias classes: each pair keeps capacity
-  // valid so the rejection is a storage-separation failure. This is a class
-  // table, not an exhaustive per-prefix enumeration.
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    work.current_kv_bf16 =
-        work.attention.attention.window_bf16.first(f.l);
-    reject_call(f, params, work, nullptr);
-    require(f.full_equal(before), "block-KV/attention-write alias changed storage");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    const Fixture before = f;
-    auto params = f.params();
-    auto work = f.workspace();
-    auto trace = f.template trace<detail::SwaBlockTrace>();
-    trace.attention_pre_bits =
-        work.attention.attention.attention.sink_exp_bits.first(core::kMhcCopies);
-    reject_call(f, params, work, &trace);
-    require(f.full_equal(before), "trace/attention-write alias changed storage");
-  }
-
-  // Legal positive controls: shared read-only material, exactly adjacent
-  // effective prefixes, and reuse only of an unused workspace tail.
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    f.make_zero_weights();
-    auto params = f.params();
-    auto work = f.workspace();
-    params.attention.norm_weight = params.ffn.norm_weight;
-    detail::evaluate_swa_block(
-        f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-        params, work, f.out_prefix(), f.current_prefix(), nullptr,
-        small_shape(f));
-    require(all_nonfill(f.out_prefix()), "shared read-only call did not complete");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    f.make_zero_weights();
-    auto params = f.params();
-    auto work = f.workspace();
-    std::vector<std::uint16_t> shared(core::kMhcCopies * f.d + f.l, 0x3F80u);
-    work.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).first(core::kMhcCopies * f.d);
-    work.current_kv_bf16 =
-        std::span<std::uint16_t>(shared).subspan(core::kMhcCopies * f.d, f.l);
-    detail::evaluate_swa_block(
-        f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-        params, work, f.out_prefix(), f.current_prefix(), nullptr,
-        small_shape(f));
-    require(all_nonfill(f.out_prefix()), "adjacent workspace call did not complete");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    f.make_zero_weights();
-    auto params = f.params();
-    auto work = f.workspace();
-    std::vector<std::uint16_t> shared(core::kMhcCopies * f.d + f.l, 0x3F80u);
-    work.attention_residual_bf16 =
-        std::span<std::uint16_t>(shared).first(core::kMhcCopies * f.d + 1);
-    work.current_kv_bf16 =
-        std::span<std::uint16_t>(shared).subspan(core::kMhcCopies * f.d, f.l);
-    detail::evaluate_swa_block(
-        f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-        params, work, f.out_prefix(), f.current_prefix(), nullptr,
-        small_shape(f));
-    require(all_nonfill(f.out_prefix()), "tail-sharing workspace call did not complete");
-  }
-  {
-    Fixture f(swa_block_test::kTinyShape, 1);
-    f.make_zero_weights();
-    auto params = f.params();
-    auto work = f.workspace();
-    std::vector<std::uint16_t> shared(f.out.size() + f.d, 0x3F80u);
-    const auto shared_before = shared;
-    params.ffn.norm_weight =
-        std::span<const std::uint16_t>(shared).subspan(f.out.size(), f.d);
-    detail::evaluate_swa_block(
-        f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-        params, work, std::span<std::uint16_t>(shared), f.current_prefix(),
-        nullptr, small_shape(f));
-    require(all_nonfill(std::span<const std::uint16_t>(
-                shared.data(), core::kMhcCopies * f.d)),
-            "formal-tail read-only call did not complete");
-    require(std::equal(shared.begin() +
-                           static_cast<std::ptrdiff_t>(core::kMhcCopies * f.d),
-                       shared.end(),
-                       shared_before.begin() +
-                           static_cast<std::ptrdiff_t>(core::kMhcCopies * f.d)),
-            "formal output wrote its read-only tail");
-  }
 }
 
 void failure_atomicity_contract() {
@@ -998,64 +743,6 @@ void environment_contract() {
   require(_mm_getcsr() == saved, "environment suite changed MXCSR");
 }
 
-// Proves that metadata validation completes before late payload contents are
-// read. The payload is inaccessible: ASan poison when instrumented, otherwise
-// a PROT_NONE page in a child process that must exit with the expected
-// std::invalid_argument rather than die on a read.
-void poisoned_payload_order_contract() {
-  Fixture f(swa_block_test::kTinyShape, 1);
-  auto params = f.params();
-  auto work = f.workspace();
-  auto trace = f.template trace<detail::SwaBlockTrace>();
-  const std::size_t bytes = f.ffn_bias_vl.size() * sizeof(std::uint32_t);
-
-  void* page = ::mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  require(page != MAP_FAILED, "mmap failed");
-  std::memcpy(page, f.ffn_bias_vl.data(), bytes);
-#if defined(__SANITIZE_ADDRESS__)
-  [[maybe_unused]] const bool poisoned = false;
-#else
-  require(::mprotect(page, 4096, PROT_NONE) == 0, "mprotect failed");
-  const bool poisoned = true;
-#endif
-
-  const pid_t child = ::fork();
-  require(child >= 0, "fork failed");
-  if (child == 0) {
-#if defined(__SANITIZE_ADDRESS__)
-    __asan_poison_memory_region(page, bytes);
-#else
-    (void)poisoned;
-#endif
-    auto child_params = params;
-    child_params.ffn.image_token = false;
-    child_params.ffn.bias_vl =
-        std::span<const std::uint32_t>(static_cast<std::uint32_t*>(page),
-                                       f.ffn_bias_vl.size());
-    // A gate metadata error precedes every content read in the union preflight.
-    child_params.ffn.gate.k += 1;
-    try {
-      (void)detail::evaluate_swa_block(
-          f.residual_span(), f.incoming_span(), f.position, f.history_span(),
-          child_params, work, f.out_prefix(), f.current_prefix(), &trace,
-          small_shape(f));
-    } catch (const std::invalid_argument&) {
-      ::_exit(0);
-    } catch (...) {
-      ::_exit(2);
-    }
-    ::_exit(3);
-  }
-
-  int status = 0;
-  require(::waitpid(child, &status, 0) == child, "waitpid failed");
-  const bool expected = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-  require(expected,
-          "late payload contents were read before metadata rejection");
-  ::munmap(page, 4096);
-}
-
 }  // namespace
 
 namespace {
@@ -1117,16 +804,10 @@ int main(int argc, char** argv) {
       metadata_contract();
       stage("capacity");
       capacity_contract();
-      stage("range wrap");
-      range_wrap_contract();
-      stage("alias");
-      alias_rejection_contract();
       stage("failure atomicity");
       failure_atomicity_contract();
       stage("finite-domain component seam");
       finite_domain_seam_contract();
-      stage("poisoned payload order");
-      poisoned_payload_order_contract();
       stage("success/observation");
       success_and_observation_contract();
       stage("resource");

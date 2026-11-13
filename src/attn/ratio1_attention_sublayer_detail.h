@@ -13,9 +13,9 @@
 // boundary. max_precision reaches only the ratio-1 runtime certification budget;
 // mHC and RMSNorm keep their fixed budgets.
 //
-// P0065 adds the metadata/contents/uncommitted split used by the complete Block
-// union preflight. The split is additive: the ordinary and observed entries keep
-// their previous order and rejected-argument behavior.
+// The metadata, contents and uncommitted entries are the complete Block's seams:
+// it checks shapes and payloads first and commits the runtime state through the
+// runtime seams after its FFN half.
 namespace df::attn::detail {
 
 struct Ratio1AttentionSublayerTrace {
@@ -41,8 +41,8 @@ void validate_ratio1_attention_sublayer_contents(
     std::span<const std::uint32_t> incoming_pre,
     const Ratio1AttentionSublayerParams& params);
 
-// Runs the accepted numerical path through hc_post without committing the
-// runtime state or publishing current KV/selection. Preflighted by the caller.
+// Runs the numerical path through hc_post without committing the runtime state
+// or publishing current KV/selection.
 void evaluate_ratio1_attention_sublayer_uncommitted(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,

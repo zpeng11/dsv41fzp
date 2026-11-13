@@ -2,9 +2,7 @@
 """P0041 production sparse-attention parity through the versioned executor."""
 
 import argparse
-import contextlib
 import dataclasses
-import io
 import re
 import subprocess
 import sys
@@ -22,7 +20,6 @@ import test_sparse_attention as independent  # noqa: E402
 
 EXE = None
 VERSION = "sparse-attention-v1"
-MARKER = "P0041_SPARSE_ATTENTION_SCALAR_CASES"
 FIELDS = (
     "output_bf16", "score_bits", "exp_bits", "weight_bf16", "max_bits",
     "rescale_bits", "block_sum_bits", "running_sum_bits", "numerator_bits",
@@ -68,6 +65,8 @@ def profile_shape(profile):
         return oracle._Shape(1, 4, 4, 130), 2
     if profile == "empty":
         return oracle._Shape(1, 4, 4, 130), 65
+    if profile == "subnormal":
+        return oracle._Shape(2, 4, 8, 130), 1
     if profile == "full":
         return oracle._MODEL, 4
     raise AssertionError(profile)
@@ -99,13 +98,10 @@ def expected_lengths(case):
 def parse(case, line):
     if line.startswith(f"{VERSION} err "):
         parts = line.split()
-        if (len(parts) != 5 or parts[:2] != [VERSION, "err"]
-                or parts[2] not in ("invalid_argument", "runtime_error", "overflow_error")
-                or not re.fullmatch(r"workspace=[01]", parts[3])
-                or not re.fullmatch(r"formal=[01]", parts[4])):
+        if len(parts) != 3 or parts[2] not in ("invalid_argument", "runtime_error",
+                                               "overflow_error"):
             raise AssertionError(f"{case.name}: malformed error response {line!r}")
-        return {"error": parts[2], "workspace": int(parts[3][-1]),
-                "formal": int(parts[4][-1])}
+        return {"error": parts[2]}
     segments = line.split(" ; ")
     if not segments or segments[0] != f"{VERSION} ok":
         raise AssertionError(f"{case.name}: malformed response {line!r}")
@@ -128,11 +124,10 @@ def parse(case, line):
     return result
 
 
-def execute(cases, extra=(), exe=None, timeout=900):
-    binary = Path(exe) if exe is not None else EXE
+def execute(cases, extra=(), timeout=900):
     try:
         process = subprocess.run(
-            [str(binary), *extra], input="".join(case.line() + "\n" for case in cases),
+            [str(EXE), *extra], input="".join(case.line() + "\n" for case in cases),
             text=True, capture_output=True, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -178,6 +173,11 @@ def fixture(profile):
                      for channel in range(width))
         sink = tuple(0xBF800000 if head % 2 else 0x3F800000 for head in range(heads))
         return tuple(q), row0 + row1, 2, (1, -1, 0, 1), sink, oracle._MODEL
+    if profile == "subnormal":
+        kv = (0x0002, 0x8002, 0x3F00, 0xBF80,
+              0xBF80, 0x3F00, 0x4000, 0x3F80,
+              0x4000, 0xBF00, 0xBF80, 0x3E80)
+        return (0,) * 8, kv, 3, (0,), (0, 0), oracle._Shape(2, 4, 8, 130)
     raise AssertionError(profile)
 
 
@@ -306,83 +306,60 @@ class MathTests(unittest.TestCase):
                                      independent.fp32_value(high))
 
 
-class ContractTests(unittest.TestCase):
-    def test_external_rejections_are_atomic_and_runtime_failure_only_changes_workspace(self):
-        cases = [
-            Case("bad-index", variant="bad-index", trace=True),
-            Case("bad-q", variant="bad-q", trace=True),
-            Case("bad-kv", variant="bad-selected-kv", trace=True),
-            Case("short-score", variant="short-score", trace=False),
-            Case("alias", profile="full", variant="alias-out-kv", trace=False),
-            Case("runtime", variant="runtime-overflow", trace=True),
-            Case("exhaust", profile="multiblock", trace=True, precision=0),
-        ]
-        responses = execute(cases)
-        for response in responses[:5]:
-            self.assertEqual(response.get("error"), "invalid_argument", response)
-            self.assertEqual(response.get("workspace"), 0, response)
-            self.assertEqual(response.get("formal"), 0, response)
-        self.assertEqual(responses[5].get("error"), "invalid_argument", responses[5])
-        self.assertEqual(responses[5].get("workspace"), 1, responses[5])
-        self.assertEqual(responses[5].get("formal"), 0, responses[5])
-        self.assertEqual(responses[6].get("error"), "runtime_error", responses[6])
-        self.assertEqual(responses[6].get("workspace"), 1, responses[6])
-        self.assertEqual(responses[6].get("formal"), 0, responses[6])
+REJECTION_CASES = (
+    Case("bad-q", variant="bad-q", trace=True),
+    Case("bad-kv", variant="bad-selected-kv", trace=True),
+    Case("runtime", variant="runtime-overflow", trace=True),
+    Case("exhaust", profile="multiblock", trace=True, precision=0),
+)
+REJECTION_ERRORS = ("invalid_argument", "invalid_argument", "invalid_argument",
+                    "runtime_error")
 
 
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke(arguments):
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = main(arguments)
-        return code, stdout.getvalue(), stderr.getvalue()
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_inputs_generated_overflow_and_exhausted_budget_reject(self):
+        for case, response, error in zip(REJECTION_CASES, execute(REJECTION_CASES),
+                                         REJECTION_ERRORS):
+            with self.subTest(case=case.name):
+                self.assertEqual(response, {"error": error})
 
-    def test_missing_executable_faults_and_malformed_protocol_are_detected(self):
-        sample = Case("sample", trace=True)
-        with self.assertRaises(AssertionError):
-            execute([sample], exe=Path("/nonexistent/df_sparse_attention_exec"))
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra", "missing"):
-            with self.subTest(fault=fault), self.assertRaises(AssertionError):
-                response = execute([sample], extra=[f"--fault={fault}"])[0]
-                check_parity(self, sample, response)
-        malformed = (
-            "sparse-attention-v0 op=constants",
-            "sparse-attention-v1",
-            "sparse-attention-v1 op=bogus",
-            "sparse-attention-v1 op=evaluate profile=multiblock trace=0",
-            "sparse-attention-v1 op=evaluate profile=bad trace=0 variant=correct",
-            "sparse-attention-v1 op=evaluate profile=multiblock trace=2 variant=correct",
-            "sparse-attention-v1 op=exp bits=xyz precision=192",
-            "sparse-attention-v1 op=constants extra=1",
-        )
-        for line in malformed:
-            process = subprocess.run([str(EXE)], input=line + "\n", text=True,
-                                     capture_output=True, timeout=30)
-            self.assertNotEqual(process.returncode, 0, line)
-            self.assertIn("sparse_attention_exec:", process.stderr)
 
-    def test_no_match_error_skip_and_repeated_filters_are_nonzero_or_counted(self):
-        code, output, _ = self.invoke([
-            "--exe", str(EXE), "--suite", "math", "--case", "no-such-case"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        for control in ("error", "skip"):
-            code, _, _ = self.invoke(["--exe", str(EXE), "--control", control])
-            self.assertEqual(code, 1)
-        code, output, _ = self.invoke([
-            "--exe", str(EXE), "--suite", "harness", "--case", "malformed",
-            "--case", "external_rejections"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 2", output)
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
+ENVIRONMENT_CASES = (
+    Case("subnormal.0", profile="subnormal", trace=False),
+    Case("subnormal.1", profile="subnormal", trace=True),
+    Case("multiblock.1", profile="multiblock", trace=True),
+) + REJECTION_CASES[2:]
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_gradual_underflow_and_failures_are_identical_under_every_mxcsr_mode(self):
+        baseline = execute(ENVIRONMENT_CASES)
+        for case, response in zip(ENVIRONMENT_CASES[:3], baseline):
+            check_parity(self, case, response)
+        for case, response, error in zip(ENVIRONMENT_CASES[3:], baseline[3:],
+                                         REJECTION_ERRORS[2:]):
+            self.assertEqual(response, {"error": error}, case.name)
+        traced = baseline[1]
+        for head in range(2):
+            offset = head * 4
+            self.assertEqual(traced["numerator"][offset:offset + 2], (0x00020000, 0x80020000))
+            self.assertEqual(traced["normalized"][offset:offset + 2], (0x00010000, 0x80010000))
+            self.assertEqual(traced["output"][offset:offset + 2], (0x0001, 0x8001))
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(ENVIRONMENT_CASES, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
 
 
 SUITES = {
-    "parity": (ParityTests,),
+    "parity": (ParityTests, RejectionTests),
     "math": (MathTests,),
-    "contract": (ContractTests,),
-    "harness": (ContractTests, HarnessTests),
-    "all": (ParityTests, MathTests, ContractTests, HarnessTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, RejectionTests, MathTests, EnvironmentTests),
 }
 
 
@@ -394,7 +371,14 @@ def iter_tests(suite):
             yield item
 
 
-def gather(arguments):
+def main(argv=None):
+    global EXE
+    parser = argparse.ArgumentParser(description="P0041 production sparse-attention acceptance")
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
+    parser.add_argument("--case", action="append", default=[])
+    arguments = parser.parse_args(argv)
+    EXE = arguments.exe
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
                                for case in SUITES[arguments.suite])
@@ -402,30 +386,8 @@ def gather(arguments):
         suite = unittest.TestSuite(
             test for test in iter_tests(suite)
             if any(text in test.id() for text in arguments.case))
-    return suite
-
-
-def main(argv=None):
-    global EXE
-    parser = argparse.ArgumentParser(description="P0041 production sparse-attention acceptance")
-    parser.add_argument("--exe", required=True, type=Path)
-    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--control", choices=("error", "skip"), help=argparse.SUPPRESS)
-    arguments = parser.parse_args(argv)
-    EXE = arguments.exe
-    if arguments.control:
-        class RunnerControl(unittest.TestCase):
-            def runTest(self):
-                if arguments.control == "skip":
-                    self.skipTest("P0041 skip control")
-                raise RuntimeError("P0041 error control")
-        suite = unittest.TestSuite([RunnerControl()])
-    else:
-        suite = gather(arguments)
-    count = suite.countTestCases()
-    print(f"{MARKER} {count}", flush=True)
-    if count == 0:
+    if suite.countTestCases() == 0:
+        print("no tests selected", file=sys.stderr)
         return 2
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and not result.skipped else 1

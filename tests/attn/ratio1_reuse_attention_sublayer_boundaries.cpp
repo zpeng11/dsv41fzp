@@ -133,41 +133,6 @@ void capacity_contract() {
   }
 }
 
-void alias_contract() {
-  for (unsigned role = 0; role < 14; ++role) {
-    rejects([&](Fixture& f, Params& p, Work& w, Out& o, Trace& t) {
-      switch (role) {
-        case 0: o.residual_bf16 = f.residual; break;
-        case 1: o.current_kv_bf16 = std::span(f.output).first(f.base.shape.head_dim); break;
-        case 2: t.collapsed_bf16 = std::span(f.output).first(f.d); break;
-        case 3: t.normalized_bf16 = t.collapsed_bf16; break;
-        case 4: t.attention_hidden_bf16 = f.base.state.swa_bf16.first(f.d); break;
-        case 5: w.collapsed_bf16 = w.normalized_bf16; break;
-        case 6: w.normalized_bf16 = w.attention.hidden_bf16.first(f.d); break;
-        case 7: w.pre.collapsed_bits = w.norm.normalized_bits; break;
-        case 8: p.norm_weight = std::span<const std::uint16_t>(f.normalized).first(f.d); break;
-        case 9: p.norm_weight = f.base.state.swa_bf16.first(f.d); break;
-        case 10: o.current_kv_bf16 = f.base.state.swa_bf16; break;
-        case 11: w.attention.current_kv_bf16 = o.current_kv_bf16; break;
-        case 12: w.post.expanded_bits = w.post.mixed_bits; break;
-        default: w.collapsed_bf16 = f.base.state.swa_bf16.first(f.d); break;
-      }
-    });
-  }
-  for (const auto& address : std::array{
-           std::array<std::uintptr_t, 3>{
-               std::numeric_limits<std::uintptr_t>::max() - 3, 64, 2},
-           std::array<std::uintptr_t, 3>{
-               16, std::numeric_limits<std::uintptr_t>::max(), 2}}) {
-    bool rejected = false;
-    try {
-      detail::check_ratio1_reuse_attention_range(address[0], address[1], address[2]);
-    } catch (const std::invalid_argument&) { rejected = true; }
-    require(rejected, "integer address overflow accepted");
-  }
-  detail::check_ratio1_reuse_attention_range(16, 64, 2);
-}
-
 struct Page {
   void* data;
   std::size_t size;
@@ -418,7 +383,6 @@ void per_call_environment() {
 
 void storage_contract() {
   capacity_contract();
-  alias_contract();
   metadata_before_payload();
   selected_only_pages();
   Fixture adjacent;
@@ -445,7 +409,6 @@ int main(int argc, char** argv) {
   try {
     const std::string_view suite = argv[2];
     if (suite == "storage") storage_contract();
-    else if (suite == "alias") alias_contract();
     else if (suite == "environment") per_call_environment();
     else if (suite == "hc-post") hc_post_contract();
     else return 2;

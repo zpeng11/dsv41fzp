@@ -147,16 +147,15 @@ constexpr std::array<std::string_view, 9> kExternalVariants = {{
     "bad-hc-fn", "bad-hc-scale", "bad-hc-base", "bad-norm", "bad-history",
 }};
 
-constexpr std::array<std::string_view, 33> kExternalVariants2 = {{
+constexpr std::array<std::string_view, 28> kExternalVariants2 = {{
     "bad-main-scale", "bad-index-scale", "bad-sink", "bad-weight",
     "bad-kv-weight", "bad-ffn-norm", "bad-ffn-gate", "bad-ffn-bias",
     "bad-ffn-expert", "bad-ffn-shared", "short-state-main",
     "short-state-swa", "short-residual", "short-current", "short-selected",
     "short-blocks", "short-collapsed", "short-normalized", "short-norm",
     "short-hc-fn", "short-ffn-norm", "short-ffn-gate", "short-ffn-bias",
-    "short-ffn-expert", "short-ffn-shared", "alias-state", "alias-work",
-    "alias-out", "alias-nested", "alias-ffn-out",
-    "short-seam-residual", "short-seam-pre", "bad-capacity",
+    "short-ffn-expert", "short-ffn-shared", "short-seam-residual",
+    "short-seam-pre", "bad-capacity",
 }};
 
 constexpr std::array<std::string_view, 3> kRuntimeVariants = {{
@@ -642,20 +641,6 @@ void inject_descriptors(const Request& request,
     work.attention_residual_bf16 =
         work.attention_residual_bf16.first(
             work.attention_residual_bf16.size() - 1);
-  } else if (variant == "alias-state") {
-    const std::size_t required = next_rows * request.l / 2;
-    fixture.attention.base.state.compressed.main_packed =
-        std::span<std::uint8_t>(
-            reinterpret_cast<std::uint8_t*>(out.residual_bf16.data()),
-            std::min(out.residual_bf16.size_bytes(), required));
-  } else if (variant == "alias-work") {
-    work.attention.collapsed_bf16 = work.attention.normalized_bf16;
-  } else if (variant == "alias-out") {
-    out.current_kv_bf16 = out.residual_bf16.first(out.current_kv_bf16.size());
-  } else if (variant == "alias-nested") {
-    out.selected = work.attention.attention.staged.selected;
-  } else if (variant == "alias-ffn-out") {
-    out.residual_bf16 = work.attention_residual_bf16;
   }
 }
 
@@ -963,56 +948,20 @@ std::string run_request(const Request& request) {
   return response;
 }
 
-std::string corrupt(std::string response) {
-  const auto marker = response.find(" ; ");
-  if (marker == std::string_view::npos) return response;
-  const auto equal = response.find('=', marker);
-  if (equal != std::string_view::npos && equal + 1 < response.size())
-    response[equal + 1] = response[equal + 1] == '0' ? '1' : '0';
-  return response;
-}
-
 }  // namespace
 
-int main(int argc, char** argv) {
-  std::string fault = "none";
-  for (int index = 1; index < argc; ++index) {
-    const std::string_view argument = argv[index];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
-  }
-  constexpr std::array<std::string_view, 9> faults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra",
-      "missing", "short"};
-  if (std::find(faults.begin(), faults.end(), fault) == faults.end())
-    die("unknown fault");
-
+int main(int argc, char**) {
+  if (argc != 1) die("unknown argument");
   const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
     const unsigned before = _mm_getcsr();
-    std::string response = run_request(parse(line));
+    const std::string response = run_request(parse(line));
     if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "not-the-protocol";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string_view::npos) response.erase(marker);
-    }
-    if (fault == "short" && !response.empty()) response.pop_back();
-    if (!(fault == "drop" && std::cin.peek() == EOF))
-      std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    std::cout << response << '\n';
   }
   std::cout.flush();
   if (_mm_getcsr() != initial) die("process changed MXCSR");

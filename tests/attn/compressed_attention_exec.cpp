@@ -2,8 +2,11 @@
 //
 // One request evaluates one explicit-history single-token Full compressed
 // attention call. The public full-model ordinary path calls the public entry;
-// bounded private shapes, trace requests and capacity/domain probes call the
-// private same-core entry. The composition is never reimplemented here.
+// bounded private shapes, trace requests and numeric probes call the private
+// same-core entry. The composition is never reimplemented here. A numeric
+// rejection answers "err <kind>". --mxcsr=<mode> and --status=<hex flags> set
+// the floating-point environment for every request; a request that changes
+// MXCSR exits non-zero.
 
 #include "df/attn/compressed_attention.h"
 #include "compressed_attention_detail.h"
@@ -18,7 +21,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -108,13 +110,6 @@ void parse_contiguous(std::string_view text, std::vector<T>& values,
   }
 }
 
-template <class T>
-void parse_unknown(std::string_view text, std::vector<T>& values,
-                   std::size_t width) {
-  if (text.size() % width != 0) die("payload is not a whole number of items");
-  parse_contiguous(text, values, text.size() / width, width);
-}
-
 Shape parse_shape(std::string_view text) {
   const auto parts = split(text, "x");
   if (parts.size() != 8) die("shape needs D,R,A,L,G,O,I,J");
@@ -146,10 +141,9 @@ Shape parse_shape(std::string_view text) {
   return shape;
 }
 
-constexpr std::array<std::string_view, 11> kVariants = {{
-    "correct",   "short-hidden", "short-current", "alias-work",
-    "bad-input", "bad-history",  "bad-scale",     "bad-sink",
-    "bad-position", "runtime-failure", "exhaust",
+constexpr std::array<std::string_view, 7> kVariants = {{
+    "correct",  "bad-input",       "bad-history", "bad-scale",
+    "bad-sink", "runtime-failure", "exhaust",
 }};
 
 bool is_variant(std::string_view value) {
@@ -230,17 +224,6 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-std::string error_response(std::string_view kind, bool workspace_changed,
-                           bool formal_changed, bool trace_changed) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
-  result += trace_changed ? " trace=1" : " trace=0";
-  return result;
-}
-
 template <class T>
 void assign(std::string_view text, std::vector<T>& values, std::size_t count,
             std::size_t width) {
@@ -289,37 +272,9 @@ void load_payload(const Request& request, Fixture& fixture,
   assign(p[20], fixture.sink, heads, 8);
 }
 
-void load_payload_unknown(const Request& request, Fixture& fixture) {
-  const auto& p = request.payload;
-  parse_unknown(p[0], fixture.input, 4);
-  parse_unknown(p[1], fixture.swa, 4);
-  parse_unknown(p[2], fixture.main_packed, 2);
-  parse_unknown(p[3], fixture.main_scales, 2);
-  parse_unknown(p[4], fixture.index_packed, 2);
-  parse_unknown(p[5], fixture.index_scales, 2);
-  parse_unknown(p[6], fixture.q_norm_weight, 4);
-  parse_unknown(p[7], fixture.kv_norm_weight, 4);
-  parse_unknown(p[8], fixture.index_weights_proj, 4);
-  parse_unknown(p[9], fixture.wq_a_codes, 2);
-  parse_unknown(p[10], fixture.wq_a_scales, 2);
-  parse_unknown(p[11], fixture.wq_b_codes, 2);
-  parse_unknown(p[12], fixture.wq_b_scales, 2);
-  parse_unknown(p[13], fixture.wkv_codes, 2);
-  parse_unknown(p[14], fixture.wkv_scales, 2);
-  parse_unknown(p[15], fixture.wo_b_codes, 2);
-  parse_unknown(p[16], fixture.wo_b_scales, 2);
-  parse_unknown(p[17], fixture.wo_a_weight, 4);
-  parse_unknown(p[18], fixture.index_wq_b_codes, 2);
-  parse_unknown(p[19], fixture.index_wq_b_scales, 2);
-  parse_unknown(p[20], fixture.sink, 8);
-}
-
 // Payloads are consumed verbatim. Only the explicit probe variants below
 // inject a local fault; the driver never has to rewrite a correct payload.
-void inject_variant(const Request& request, Fixture& fixture,
-                    attn::CompressedAttentionWorkspace& work,
-                    std::span<std::uint16_t>& hidden,
-                    std::span<std::uint16_t>& current_kv) {
+void inject_variant(const Request& request, Fixture& fixture) {
   const auto& variant = request.variant;
   if (variant == "bad-input") {
     fixture.input[0] = 0x7F80u;
@@ -347,30 +302,17 @@ void inject_variant(const Request& request, Fixture& fixture,
               std::uint8_t{0x7E});
     std::fill(fixture.wkv_scales.begin(), fixture.wkv_scales.end(),
               std::uint8_t{0xFE});
-  } else if (variant == "short-hidden") {
-    hidden = hidden.first(hidden.size() - 1);
-  } else if (variant == "short-current") {
-    current_kv = current_kv.first(current_kv.size() - 1);
-  } else if (variant == "alias-work") {
-    work.qr_bf16 = work.projected_q_bf16;
   }
 }
 
 std::string run_request(Request& request) {
-  const bool invalid_position =
-      request.position >= core::kRopeContext;
-  const std::uint32_t size_position =
-      invalid_position ? 0u : request.position;
-
+  if (request.position >= core::kRopeContext)
+    die("position is outside the model context");
   Fixture fixture(request.shape.dim, request.shape.q_rank, request.shape.heads,
                   request.shape.head_dim, request.shape.groups,
                   request.shape.o_rank, request.shape.index_heads,
-                  request.shape.index_head_dim, size_position);
-  if (invalid_position || request.variant == "bad-position") {
-    load_payload_unknown(request, fixture);
-  } else {
-    load_payload(request, fixture, size_position);
-  }
+                  request.shape.index_head_dim, request.position);
+  load_payload(request, fixture, request.position);
 
   attn::CompressedAttentionHistory history = fixture.history();
   attn::CompressedAttentionParams params = fixture.params();
@@ -382,10 +324,7 @@ std::string run_request(Request& request) {
     trace_value =
         fixture.template trace<detail::CompressedAttentionTrace>();
 
-  inject_variant(request, fixture, work, hidden, current_kv);
-
-  std::optional<Fixture> before;
-  before.emplace(fixture);
+  inject_variant(request, fixture);
 
   const bool public_call =
       request.shape == Shape{attn::kCompressedAttentionDim,
@@ -401,7 +340,6 @@ std::string run_request(Request& request) {
   unsigned budget = request.budget;
   if (request.variant == "exhaust") budget = 1;
 
-  std::string kind;
   try {
     if (public_call) {
       attn::compressed_attention(fixture.input_span(), request.position,
@@ -415,50 +353,17 @@ std::string run_request(Request& request) {
           budget);
     }
   } catch (const std::overflow_error&) {
-    kind = "overflow_error";
+    return std::string(kVersion) + " err overflow_error";
   } catch (const std::invalid_argument&) {
-    kind = "invalid_argument";
+    return std::string(kVersion) + " err invalid_argument";
   } catch (const std::runtime_error&) {
-    kind = "runtime_error";
-  } catch (const std::exception&) {
-    die("unexpected exception from the shared core");
-  }
-
-  std::string result;
-  if (!kind.empty()) {
-    bool workspace_changed = false, formal_changed = false,
-         trace_changed = false;
-    workspace_changed = !fixture.workspace_equal(*before);
-    formal_changed = !fixture.output_equal(*before);
-    trace_changed = !fixture.trace_equal(*before);
-    if (!fixture.tails_intact()) die("failure wrote a protected tail");
-    if (formal_changed) die("failure changed formal outputs");
-    if (trace_changed) die("failure changed trace observations");
-    const bool external =
-        request.variant == "short-hidden" || request.variant == "short-current" ||
-        request.variant == "alias-work" || request.variant == "bad-input" ||
-        request.variant == "bad-history" || request.variant == "bad-scale" ||
-        request.variant == "bad-sink" || request.variant == "bad-position";
-    if (external) {
-      if (kind != "invalid_argument")
-        die("external rejection raised a non-external error kind");
-      if (workspace_changed) die("external rejection changed the workspace");
-    }
-    if (request.variant == "runtime-failure" && kind != "invalid_argument")
-      die("runtime domain failure raised an unexpected error kind");
-    if (request.variant == "exhaust" && kind != "runtime_error")
-      die("certification exhaustion raised an unexpected error kind");
-    return error_response(kind, workspace_changed, formal_changed,
-                          trace_changed);
+    return std::string(kVersion) + " err runtime_error";
   }
 
   if (request.variant != "correct")
     die("probe variant unexpectedly succeeded");
-  if (!fixture.readonly_equal(*before))
-    die("successful call changed read-only materials");
-  if (!fixture.tails_intact()) die("successful call wrote a protected tail");
 
-  result = kVersion;
+  std::string result(kVersion);
   result += " ok";
   segment(result, "hidden", std::span<const std::uint16_t>(hidden), 4);
   segment(result, "current_kv", std::span<const std::uint16_t>(current_kv), 4);
@@ -516,29 +421,48 @@ std::string run_request(Request& request) {
   return result;
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    Request request = parse(line);
+    const std::string response = run_request(request);
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

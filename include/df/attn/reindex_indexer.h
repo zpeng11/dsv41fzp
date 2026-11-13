@@ -10,14 +10,15 @@
 // P0056 pooled ratio-1 Reindex retrieval under docs/ATTENTION.md.
 // The entry reuses the Full Q/mixing-weight and row-score stages while scoring
 // only the globally ascending slots expanded from the source-layer candidate
-// pool. Metadata, capacities and storage separation are checked before content;
-// the pool structure and every consumed external payload before any caller
-// write. Rejection throws std::invalid_argument without changing caller
-// storage, certification exhaustion throws std::runtime_error, and internal
-// fixed-capacity exhaustion throws std::overflow_error. The successful path
-// allocates no storage, uses no recursion and never reads or changes the
-// floating-point environment; the returned span borrows exactly the selection
-// prefix of selected_out.
+// pool. Storage is engine-owned; shapes, capacities and a well-formed pool
+// (ascending in-range blocks ending with the latest) are preconditions. Each
+// stage checks the encodings it consumes, including every pooled history row;
+// a nonfinite encoding or numerical-domain failure throws
+// std::invalid_argument and certification exhaustion throws
+// std::runtime_error, after which effective workspace and output prefixes may
+// have changed. The successful path allocates no storage, uses no recursion
+// and never reads or changes the floating-point environment; the returned span
+// borrows exactly the selection prefix of selected_out.
 namespace df::attn {
 
 struct ReindexIndexerWorkspace {

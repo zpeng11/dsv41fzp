@@ -49,7 +49,6 @@ std::uint32_t sparse_scale_bits(std::size_t head_dim) {
 template <class T>
 void require_capacity(std::span<T> values, std::size_t required,
                       const char* message) {
-  (void)checked_byte_range(values, message);
   if (values.size() < required) {
     throw std::invalid_argument(message);
   }
@@ -85,12 +84,9 @@ df::core::AttentionProjectionWorkspace projection_workspace(
 
 SparseAttentionWorkspace attention_workspace(
     const SparseAttentionWorkspace& work, const AttentionCoreCounts& size) {
-  const std::size_t slot_values = checked_product(size.heads, size.slots,
-                                                  "compressed attention count overflows size_t");
-  const std::size_t block_values = checked_product(size.heads, size.blocks,
-                                                   "compressed attention count overflows size_t");
-  const std::size_t width = checked_product(size.heads, size.head_dim,
-                                            "compressed attention count overflows size_t");
+  const std::size_t slot_values = size.heads * size.slots;
+  const std::size_t block_values = size.heads * size.blocks;
+  const std::size_t width = size.heads * size.head_dim;
   return {work.score_bits.first(slot_values),
           work.exp_bits.first(slot_values),
           work.weight_bf16.first(slot_values),
@@ -240,103 +236,6 @@ AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
       shape, position, (static_cast<std::size_t>(position) + 1) / kRatio);
 }
 
-void require_attention_core_capacity(const AttentionCoreCounts& size,
-                                     const AttentionCoreWorkspace& work) {
-  const char* projection_message =
-      "compressed attention projection workspace is too small";
-  const auto& projection = work.projection;
-  require_capacity(projection.q_a_linear.input_codes, size.d,
-                   projection_message);
-  require_capacity(projection.q_a_linear.input_scales, size.d / 32,
-                   projection_message);
-  require_capacity(projection.q_b_linear.input_codes, size.q_rank,
-                   projection_message);
-  require_capacity(projection.q_b_linear.input_scales, size.q_rank / 32,
-                   projection_message);
-  require_capacity(projection.kv_linear.input_codes, size.d, projection_message);
-  require_capacity(projection.kv_linear.input_scales, size.d / 32,
-                   projection_message);
-  require_capacity(projection.q_norm.normalized_bits, size.q_rank,
-                   projection_message);
-  require_capacity(projection.q_norm.weighted_bits, size.q_rank,
-                   projection_message);
-  require_capacity(projection.kv_norm.normalized_bits, size.head_dim,
-                   projection_message);
-  require_capacity(projection.kv_norm.weighted_bits, size.head_dim,
-                   projection_message);
-  require_capacity(projection.q_a_bf16, size.q_rank, projection_message);
-  require_capacity(projection.qr_bf16, size.q_rank, projection_message);
-  require_capacity(projection.kv_projected_bf16, size.head_dim,
-                   projection_message);
-  require_capacity(projection.q_bf16, size.q_count, projection_message);
-  require_capacity(projection.kv_bf16, size.head_dim, projection_message);
-
-  require_capacity(work.projected_q_bf16, size.q_count,
-                   "compressed attention projected Q workspace is too small");
-  require_capacity(work.projected_kv_bf16, size.head_dim,
-                   "compressed attention projected KV workspace is too small");
-  require_capacity(work.forward_rope.rotated_bits,
-                   checked_product(size.heads + 1, kRopeWidth,
-                                   "compressed attention count overflows size_t"),
-                   "compressed attention forward RoPE workspace is too small");
-  require_capacity(work.inverse_rope.rotated_bits,
-                   checked_product(size.heads, kRopeWidth,
-                                   "compressed attention count overflows size_t"),
-                   "compressed attention inverse RoPE workspace is too small");
-  require_capacity(work.rotated_q_bf16, size.q_count,
-                   "compressed attention rotated Q workspace is too small");
-  require_capacity(work.rotated_kv_bf16, size.head_dim,
-                   "compressed attention rotated KV workspace is too small");
-  require_capacity(work.kv_codes, size.head_dim,
-                   "compressed attention KV code workspace is too small");
-  require_capacity(work.kv_scales, size.head_dim / 32,
-                   "compressed attention KV scale workspace is too small");
-  require_capacity(work.current_kv_bf16, size.head_dim,
-                   "compressed attention current KV workspace is too small");
-  require_capacity(work.candidates_bf16,
-                   checked_product(size.candidate_rows, size.head_dim,
-                                   "compressed attention count overflows size_t"),
-                   "compressed attention candidate workspace is too small");
-  require_capacity(work.indices, size.slots,
-                   "compressed attention index workspace is too small");
-
-  const std::size_t slot_values = checked_product(
-      size.heads, size.slots, "compressed attention count overflows size_t");
-  const std::size_t block_values = checked_product(
-      size.heads, size.blocks, "compressed attention count overflows size_t");
-  const std::size_t width = checked_product(
-      size.heads, size.head_dim, "compressed attention count overflows size_t");
-  const char* sparse_message =
-      "compressed attention sparse workspace is too small";
-  require_capacity(work.attention.score_bits, slot_values, sparse_message);
-  require_capacity(work.attention.exp_bits, slot_values, sparse_message);
-  require_capacity(work.attention.weight_bf16, slot_values, sparse_message);
-  require_capacity(work.attention.max_bits, block_values, sparse_message);
-  require_capacity(work.attention.rescale_bits, block_values, sparse_message);
-  require_capacity(work.attention.block_sum_bits, block_values, sparse_message);
-  require_capacity(work.attention.running_sum_bits, block_values, sparse_message);
-  require_capacity(work.attention.numerator_bits, width, sparse_message);
-  require_capacity(work.attention.normalized_bits, width, sparse_message);
-  require_capacity(work.attention.sink_exp_bits, size.heads, sparse_message);
-  require_capacity(work.attention.normalizer_bits, size.heads, sparse_message);
-
-  require_capacity(work.attention_bf16, size.q_count,
-                   "compressed attention attention workspace is too small");
-  require_capacity(work.inverse_bf16, size.q_count,
-                   "compressed attention inverse workspace is too small");
-
-  const char* output_message =
-      "compressed attention output workspace is too small";
-  const auto& output = work.output_projection;
-  require_capacity(output.wo_a.accumulator_bits, size.middle, output_message);
-  require_capacity(output.wo_a_bf16, size.middle, output_message);
-  require_capacity(output.wo_b.input_codes, size.middle, output_message);
-  require_capacity(output.wo_b.input_scales, size.middle / 32, output_message);
-  require_capacity(output.result_bf16, size.d, output_message);
-  require_capacity(work.hidden_bf16, size.d,
-                   "compressed attention hidden workspace is too small");
-}
-
 void validate_attention_core_metadata(
     const AttentionCoreCounts& size,
     const df::core::AttentionProjectionParams& projection,
@@ -399,28 +298,11 @@ void validate_attention_core_contents(
                       "compressed attention requires finite sink FP32");
 }
 
-void register_attention_core_storage(
-    const AttentionCoreCounts& size, std::span<const std::uint16_t> input,
-    const df::core::AttentionProjectionParams& projection,
-    const df::core::AttentionOutputProjectionParams& output_projection,
-    std::span<const std::uint32_t> sink, const AttentionCoreWorkspace& work,
-    std::span<std::uint16_t> hidden_out,
-    std::span<std::uint16_t> current_kv_out, RangeCollector& ranges,
-    bool outputs_are_workspace, const char* message) {
-  ranges.add_read(input, message);
-  ranges.add_read(projection.q_norm_weight, message);
-  ranges.add_read(projection.kv_norm_weight, message);
-  ranges.add_read(projection.wq_a.w_codes, message);
-  ranges.add_read(projection.wq_a.scale_b, message);
-  ranges.add_read(projection.wq_b.w_codes, message);
-  ranges.add_read(projection.wq_b.scale_b, message);
-  ranges.add_read(projection.wkv.w_codes, message);
-  ranges.add_read(projection.wkv.scale_b, message);
-  ranges.add_read(output_projection.wo_a.weight_bf16, message);
-  ranges.add_read(output_projection.wo_b.w_codes, message);
-  ranges.add_read(output_projection.wo_b.scale_b, message);
-  ranges.add_read(sink, message);
-
+void check_attention_core_capacity(const AttentionCoreCounts& size,
+                                   const AttentionCoreWorkspace& work,
+                                   std::span<std::uint16_t> hidden_out,
+                                   std::span<std::uint16_t> current_kv_out,
+                                   const char* message) {
   const std::size_t slot_values = checked_product(
       size.heads, size.slots, "compressed attention count overflows size_t");
   const std::size_t block_values = checked_product(
@@ -433,8 +315,6 @@ void register_attention_core_storage(
 
   const auto add = [&](auto values, std::size_t used) {
     require_capacity(values, used, message);
-    ranges.add(RangeCollector::kWorkspaceWrite,
-               checked_byte_range(values.first(used), message), message);
   };
 
   const auto& p = work.projection;
@@ -465,10 +345,7 @@ void register_attention_core_storage(
   add(work.rotated_kv_bf16, size.head_dim);
   add(work.kv_codes, size.head_dim);
   add(work.kv_scales, size.head_dim / 32);
-  if (!(outputs_are_workspace &&
-        work.current_kv_bf16.data() == current_kv_out.data())) {
-    add(work.current_kv_bf16, size.head_dim);
-  }
+  add(work.current_kv_bf16, size.head_dim);
   add(work.candidates_bf16, candidate_values);
   add(work.indices, size.slots);
   add(work.attention.score_bits, slot_values);
@@ -490,13 +367,9 @@ void register_attention_core_storage(
   add(o.wo_b.input_codes, size.middle);
   add(o.wo_b.input_scales, size.middle / 32);
   add(o.result_bf16, size.d);
-  if (!(outputs_are_workspace && work.hidden_bf16.data() == hidden_out.data())) {
-    add(work.hidden_bf16, size.d);
-  }
-
-  ranges.add_output(hidden_out, size.d, outputs_are_workspace, message);
-  ranges.add_output(current_kv_out, size.head_dim, outputs_are_workspace,
-                    message);
+  add(work.hidden_bf16, size.d);
+  add(hidden_out, size.d);
+  add(current_kv_out, size.head_dim);
 }
 
 void run_projection_stage(std::span<const std::uint16_t> input,
@@ -527,9 +400,7 @@ void run_projection_stage(std::span<const std::uint16_t> input,
   }
 
   const auto forward_rope = df::core::RopeWorkspace{
-      work.forward_rope.rotated_bits.first(
-          checked_product(size.heads + 1, kRopeWidth,
-                          "compressed attention count overflows size_t"))};
+      work.forward_rope.rotated_bits.first((size.heads + 1) * kRopeWidth)};
   df::core::detail::evaluate_rope_qkv(
       position, df::core::RopeProfile::kYarn, projected_q, projected_kv,
       forward_rope, rotated_q, rotated_kv, size.heads, size.head_dim,
@@ -553,10 +424,8 @@ void run_consume_stage(
     const df::core::AttentionOutputProjectionParams& params,
     const AttentionCoreWorkspace& work, std::span<std::uint16_t> hidden,
     unsigned max_precision) {
-  const std::size_t candidate_values = checked_product(
-      size.candidate_rows, size.head_dim,
-      "compressed attention count overflows size_t");
-  const auto candidates = work.candidates_bf16.first(candidate_values);
+  const auto candidates =
+      work.candidates_bf16.first(size.candidate_rows * size.head_dim);
   const auto indices = work.indices.first(size.slots);
   const auto current = work.current_kv_bf16.first(size.head_dim);
 
@@ -612,9 +481,7 @@ void run_consume_stage(
       max_precision);
 
   const auto inverse_rope = df::core::RopeWorkspace{
-      work.inverse_rope.rotated_bits.first(
-          checked_product(size.heads, kRopeWidth,
-                          "compressed attention count overflows size_t"))};
+      work.inverse_rope.rotated_bits.first(size.heads * kRopeWidth)};
   df::core::detail::evaluate_rope_attention_inverse(
       position, df::core::RopeProfile::kYarn, work.attention_bf16.first(
                                                    size.q_count),

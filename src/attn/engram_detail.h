@@ -28,23 +28,10 @@ struct EngramTrace {
   std::span<std::uint32_t> dot_bits, sqrt_bits, gate_bits, merged_bits;
 };
 
-// Effective counts and range inventory used by a composing caller's union
-// preflight. Reads are borrowed material; writes are workspace prefixes only.
+// Effective counts used by a composing caller's union preflight.
 struct EngramCounts {
   std::size_t d, c, j;
   std::size_t hidden, key_length, scale_length, n;
-};
-
-struct EngramRange {
-  std::uintptr_t begin, end;
-};
-
-inline constexpr std::size_t kEngramReadCount = 8;
-inline constexpr std::size_t kEngramWriteCount = 5;
-
-struct EngramInventory {
-  std::array<EngramRange, kEngramReadCount> reads;
-  std::array<EngramRange, kEngramWriteCount> writes;
 };
 
 EngramCounts validate_engram_metadata(std::span<const std::uint16_t> residual_bf16,
@@ -55,25 +42,12 @@ EngramCounts validate_engram_metadata(std::span<const std::uint16_t> residual_bf
                                       EngramShape shape = kEngramModelShape,
                                       unsigned max_precision = 12288);
 
-EngramInventory engram_inventory(std::span<const std::uint16_t> residual_bf16,
-                                 const EngramParams& params,
-                                 const EngramWorkspace& work,
-                                 const EngramCounts& counts);
-
-void validate_engram_storage(std::span<const std::uint16_t> residual_bf16,
-                             const EngramParams& params,
-                             const EngramWorkspace& work,
-                             std::span<std::uint16_t> out,
-                             const EngramTrace* trace,
-                             const EngramCounts& counts);
-
 void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,
                               const EngramParams& params);
 
 void validate_engram_parameter_contents(const EngramParams& params);
 
-// Trace spans may exceed their stage; only the effective prefix is written while
-// the complete span stays protected from every other output. A private budget of
+// Trace spans may exceed their stage; only the effective prefix is written. A private budget of
 // zero or one legal doubling attempt exercises certification failure.
 void evaluate_engram(std::span<const std::uint16_t> residual_bf16,
                      EngramParams params, EngramWorkspace work,

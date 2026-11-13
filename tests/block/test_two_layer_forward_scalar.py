@@ -6,30 +6,19 @@ entry at the production tiny shape (fixed 64 heads / 512 head_dim).  Wrong
 wiring is assembled by the executor from the accepted single-layer entries and
 compared with the same accepted entries composed on its own wrong seam; the
 executor's arithmetic is never the expectation.  One cached reference run per
-position feeds ordinary, trace and every repeated executor, including ASan.
+position feeds the ordinary and trace cases.
 
 Entry points:
-    python3 tests/block/test_two_layer_forward_scalar.py --exe <path>
-    python3 tests/block/test_two_layer_forward_scalar.py --exe <a> --exe <b> \
+    python3 tests/block/test_two_layer_forward_scalar.py --exe <path> \
         --suite parity
     python3 tests/block/test_two_layer_forward_scalar.py --exe <path> \
         --suite contract
     python3 tests/block/test_two_layer_forward_scalar.py --exe <path> \
-        --suite harness
-    python3 tests/block/test_two_layer_forward_scalar.py --exe <path> \
         --suite certification
-    python3 tests/block/test_two_layer_forward_scalar.py --asan-exe <asan> \
-        --asan-preload /path/libasan.so --suite parity
-
-``--asan-preload`` is applied only to C++ subprocesses launched from
-``--asan-exe``; this Python process, CTest and any compiler never receive it.
 """
 
 import argparse
-import contextlib
 import dataclasses
-import io
-import os
 import re
 import subprocess
 import sys
@@ -54,7 +43,6 @@ from ref import router as router_impl  # noqa: E402
 from ref import swa_block as swa_impl  # noqa: E402
 from ref import two_layer_forward as impl  # noqa: E402
 
-MARKER = "P0047_TWO_LAYER_FORWARD_SCALAR_CASES"
 VERSION = "two-layer-forward-v1"
 SHAPE = (32, 32, 64, 512, 64, 1)
 FFN_SHAPE = (32, 9)
@@ -72,9 +60,7 @@ FIELDS = ("next_pre", "out", "layer0_current", "layer1_current",
 WIDTHS = {"next_pre": 8, "out": 4, "layer0_current": 4, "layer1_current": 4,
           "seam_residual": 4, "seam_pre": 8}
 ERROR_KINDS = ("invalid_argument", "runtime_error", "overflow_error")
-EXES = []
-ASAN_EXES = []
-ASAN_PRELOAD = None
+EXE = None
 
 BLOCK_FIELDS = (
     "attn_fn", "attn_scale", "attn_base", "attn_norm",
@@ -337,64 +323,35 @@ def parse(case, line):
     return result
 
 
-def environment(asan):
-    if not asan:
-        return None
-    env = dict(os.environ)
-    env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1:exitcode=86"
-    env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
-    if ASAN_PRELOAD:
-        env["LD_PRELOAD"] = str(ASAN_PRELOAD)
-    return env
-
-
-def execute(cases, extra=(), binaries=None):
-    if binaries is None:
-        binaries = [(path, False) for path in EXES] + [
-            (path, True) for path in ASAN_EXES]
-    if not binaries:
-        raise AssertionError("no executor configured")
+def execute(cases):
     lines = "".join(case.line() + "\n" for case in cases)
-    runs = []
-    for binary, asan in binaries:
-        try:
-            process = subprocess.run(
-                [str(binary), *extra], input=lines, text=True,
-                capture_output=True, timeout=3600, env=environment(asan))
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise AssertionError(f"cannot run executor {binary}: {error}") from error
-        if process.returncode or process.stderr:
-            raise AssertionError(
-                f"executor failed {process.returncode}: {process.stderr[-2000:]}")
-        lines_out = process.stdout.splitlines()
-        if len(lines_out) != len(cases):
-            raise AssertionError(
-                f"expected {len(cases)} responses, got {len(lines_out)}")
-        runs.append([parse(case, line) for case, line in zip(cases, lines_out)])
-    for index, case in enumerate(cases):
-        first = runs[0][index]
-        for other in runs[1:]:
-            if first != other[index]:
-                raise AssertionError(f"{case.name}: executables disagree")
-    return runs[0]
+    try:
+        process = subprocess.run([str(EXE)], input=lines, text=True,
+                                 capture_output=True, timeout=3600)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AssertionError(f"cannot run executor {EXE}: {error}") from error
+    if process.returncode or process.stderr:
+        raise AssertionError(
+            f"executor failed {process.returncode}: {process.stderr[-2000:]}")
+    lines_out = process.stdout.splitlines()
+    if len(lines_out) != len(cases):
+        raise AssertionError(
+            f"expected {len(cases)} responses, got {len(lines_out)}")
+    return [parse(case, line) for case, line in zip(cases, lines_out)]
 
 
 _CASE_CACHE = {}
 
 
 def run_cached(cases):
-    exe_key = (tuple(str(path) for path in EXES),
-               tuple(str(path) for path in ASAN_EXES),
-               str(ASAN_PRELOAD))
     missing = []
     for case in cases:
-        if (case, exe_key) not in _CASE_CACHE and case not in missing:
+        if case not in _CASE_CACHE and case not in missing:
             missing.append(case)
     if missing:
-        responses = execute(missing)
-        for case, response in zip(missing, responses):
-            _CASE_CACHE[(case, exe_key)] = response
-    return [_CASE_CACHE[(case, exe_key)] for case in cases]
+        for case, response in zip(missing, execute(missing)):
+            _CASE_CACHE[case] = response
+    return [_CASE_CACHE[case] for case in cases]
 
 
 def compare(test, label, actual, wanted):
@@ -622,211 +579,26 @@ class CertificationTests(unittest.TestCase):
                     self.assertNotIn(field, response)
 
 
-class ControlTests(unittest.TestCase):
-    """Runner-only probes: they never execute a query."""
-
-    def test_control_marker_one(self):
-        pass
-
-    def test_control_marker_two(self):
-        pass
-
-
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke(arguments):
-        global EXES, ASAN_EXES, ASAN_PRELOAD
-        saved = (list(EXES), list(ASAN_EXES), ASAN_PRELOAD)
-        stdout, stderr = io.StringIO(), io.StringIO()
-        try:
-            with contextlib.redirect_stdout(stdout), \
-                    contextlib.redirect_stderr(stderr):
-                code = main(arguments)
-        finally:
-            EXES, ASAN_EXES, ASAN_PRELOAD = saved
-        return code, stdout.getvalue(), stderr.getvalue()
-
-    def test_executor_path_aliases_are_rejected_without_oracle(self):
-        first = (EXES + ASAN_EXES)[0]
-        alias = Path(os.path.relpath(first, Path.cwd()))
-        for arguments in (
-                ["--control", "error", "--exe", str(first), "--exe", str(alias)],
-                ["--control", "error", "--exe", str(first),
-                 "--asan-exe", str(alias)],
-                ["--control", "error", "--asan-exe", str(first),
-                 "--asan-exe", str(alias)]):
-            with self.subTest(arguments=arguments):
-                with self.assertRaises(SystemExit):
-                    self.invoke(arguments)
-
-    def test_missing_executable_faults_and_malformed_protocol_are_detected(self):
-        sample = Case("sample", "p0", True)
-        with self.assertRaises(AssertionError):
-            execute([sample], binaries=[(
-                Path("/nonexistent/df_two_layer_forward_exec"), False)])
-        first = (EXES + ASAN_EXES)[0]
-        asan = bool(ASAN_EXES and first in ASAN_EXES)
-        with self.assertRaises(AssertionError):
-            execute([sample], extra=["--fault=crash"], binaries=[(first, asan)])
-        for fault in ("exit", "garbage", "mismatch", "drop", "extra", "missing",
-                      "short"):
-            with self.subTest(fault=fault), self.assertRaises(AssertionError):
-                response = execute([sample], extra=[f"--fault={fault}"],
-                                   binaries=[(first, asan)])[0]
-                check_case(self, sample, response, fields_of(oracle(0)))
-        base = Case("sample", "p0", True).line()
-        header, payload = base.split(" : ", 1)
-
-        def replace(text, old, new):
-            self.assertIn(old, text)
-            return text.replace(old, new, 1)
-
-        def with_payload(text):
-            return text + " : " + payload
-
-        malformed = (
-            ("unknown-op",
-             with_payload(replace(header, "op=evaluate", "op=bogus")),
-             "unknown op"),
-            ("missing-op",
-             with_payload(replace(header, "op=evaluate ", "")),
-             "evaluate requires op"),
-            ("duplicate-op",
-             with_payload(replace(header, "op=evaluate",
-                                  "op=evaluate op=evaluate")),
-             "duplicate op"),
-            ("extra-field", with_payload(header + " extra=1"),
-             "unknown request field"),
-            ("duplicate-trace",
-             with_payload(replace(header, "trace=1", "trace=1 trace=0")),
-             "duplicate trace"),
-            ("trace-range",
-             with_payload(replace(header, "trace=1", "trace=2")),
-             "trace must be 0 or 1"),
-            ("trace-number",
-             with_payload(replace(header, "trace=1", "trace=x")),
-             "malformed number"),
-            ("unknown-variant",
-             with_payload(replace(header, "variant=correct", "variant=bad")),
-             "unknown variant"),
-            ("precision-number",
-             with_payload(replace(header, "layer0_swa_precision=12288",
-                                  "layer0_swa_precision=abc")),
-             "malformed number"),
-            ("bad-token", header + " : zz" + payload[payload.find(" "):],
-             "malformed number"),
-            ("truncated-payload", header + " : " + payload.rsplit(" ; ", 1)[0],
-             "section count does not match"),
-            ("extra-payload", header + " : " + payload + " ; 00",
-             "section count does not match"),
-            ("wrong-version",
-             with_payload(replace(header, VERSION, "two-layer-forward-v0")),
-             "expected two-layer-forward-v1 request"),
-        )
-        for label, line, detail in malformed:
-            with self.subTest(label=label):
-                process = subprocess.run(
-                    [str(first)], input=line + "\n", text=True,
-                    capture_output=True, timeout=60, env=environment(asan))
-                self.assertNotEqual(process.returncode, 0, label)
-                self.assertIn("two_layer_forward_exec:", process.stderr)
-                self.assertIn(detail, process.stderr)
-
-    def test_no_match_error_skip_and_repeated_filters_are_nonzero_or_counted(self):
-        first = (EXES + ASAN_EXES)[0]
-        first_flag = "--asan-exe" if (not EXES and ASAN_EXES) else "--exe"
-        code, output, _ = self.invoke([
-            first_flag, str(first), "--suite", "parity", "--case",
-            "no-such-case"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        for control in ("error", "skip"):
-            code, _, _ = self.invoke(["--control", control])
-            self.assertEqual(code, 1)
-        arguments = ["--suite", "harness", "--case", "control_marker_one"]
-        for path in EXES:
-            arguments += ["--exe", str(path)]
-        for path in ASAN_EXES:
-            arguments += ["--asan-exe", str(path)]
-        code, output, _ = self.invoke(arguments)
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
-        code, output, _ = self.invoke([
-            first_flag, str(first), "--suite", "harness", "--case",
-            "control_marker"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 2", output)
-
-
 SUITES = {
     "parity": (ParityTests,),
     "contract": (ContractTests,),
     "certification": (CertificationTests,),
-    "harness": (HarnessTests, ControlTests),
-    "all": (ParityTests, ContractTests, CertificationTests, HarnessTests,
-            ControlTests),
 }
 
 
-def iter_tests(suite):
-    for item in suite:
-        if isinstance(item, unittest.TestSuite):
-            yield from iter_tests(item)
-        else:
-            yield item
-
-
-def gather(arguments):
+def main(argv=None):
+    global EXE
+    parser = argparse.ArgumentParser(
+        description="P0047 production two-layer forwarding scalar acceptance")
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="parity")
+    arguments = parser.parse_args(argv)
+    EXE = arguments.exe
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
                                for case in SUITES[arguments.suite])
-    if arguments.case:
-        suite = unittest.TestSuite(
-            test for test in iter_tests(suite)
-            if any(text in test.id() for text in arguments.case))
-    return suite
-
-
-def main(argv=None):
-    global EXES, ASAN_EXES, ASAN_PRELOAD
-    parser = argparse.ArgumentParser(
-        description="P0047 production two-layer forwarding scalar acceptance")
-    parser.add_argument("--exe", action="append", default=[], type=Path)
-    parser.add_argument("--asan-exe", action="append", default=[], type=Path)
-    parser.add_argument("--asan-preload", type=Path,
-                        help="preload only in C++ subprocesses")
-    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--control", choices=("error", "skip"),
-                        help=argparse.SUPPRESS)
-    arguments = parser.parse_args(argv)
-    EXES = [path.resolve() for path in arguments.exe]
-    ASAN_EXES = [path.resolve() for path in arguments.asan_exe]
-    ASAN_PRELOAD = (arguments.asan_preload.resolve()
-                    if arguments.asan_preload is not None else None)
-    if len(set(EXES)) != len(EXES) or len(set(ASAN_EXES)) != len(ASAN_EXES):
-        parser.error("duplicate executor path within --exe or --asan-exe")
-    duplicate = set(EXES) & set(ASAN_EXES)
-    if duplicate:
-        parser.error("executor listed in both --exe and --asan-exe: "
-                     + ", ".join(str(path) for path in sorted(duplicate)))
-    if arguments.control:
-        class RunnerControl(unittest.TestCase):
-            def runTest(self):
-                if arguments.control == "skip":
-                    self.skipTest("P0047 skip control")
-                raise RuntimeError("P0047 error control")
-        suite = unittest.TestSuite([RunnerControl()])
-    else:
-        if not EXES and not ASAN_EXES:
-            parser.error("--exe or --asan-exe is required")
-        suite = gather(arguments)
-    count = suite.countTestCases()
-    print(f"{MARKER} {count}", flush=True)
-    if count == 0:
-        return 2
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    return 0 if result.wasSuccessful() and not result.skipped else 1
+    return 0 if result.wasSuccessful() and result.testsRun else 1
 
 
 if __name__ == "__main__":

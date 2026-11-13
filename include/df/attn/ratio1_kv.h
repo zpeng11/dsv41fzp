@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <span>
 
-// P0057: one pre-RoPE latent supplies both rows. All fallible stages finish
-// before outputs commit; detailed contracts are in docs/ATTENTION.md.
+// P0057: one pre-RoPE latent supplies both rows; detailed contracts are in
+// docs/ATTENTION.md. Shapes, the position and capacities are preconditions.
+// Each stage checks the encodings it consumes; a numerical failure may leave
+// effective workspace and out prefixes partially written.
 namespace df::attn {
 
 inline constexpr std::size_t kRatio1KvDim = 5120;

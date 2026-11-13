@@ -49,9 +49,8 @@ void trace_compressed_attention_step(
     unsigned max_precision = 12288);
 
 // P0054 published step. selected_out has capacity at least M; only its first M
-// entries are written after every fallible stage succeeds. The returned
-// descriptor borrows selected_out.first(M) and reports position and visible
-// rows by value.
+// entries are written, by the indexer. The returned descriptor borrows
+// selected_out.first(M) and reports position and visible rows by value.
 CompressedAttentionSelection evaluate_compressed_attention_step_publish(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressedAttentionRuntimeState& state,

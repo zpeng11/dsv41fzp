@@ -9,10 +9,7 @@
 
 // P0064 single-sequence ratio-1 Full residual sublayer under
 // docs/BLOCK.md. Descriptors are copied; borrowed payloads
-// stay stable for the call. The union preflight validates every external
-// material before any caller storage is written; the updated state, residual,
-// next pre, current KV row and selection commit only after the whole sublayer
-// succeeded.
+// stay stable for the call.
 namespace df::attn {
 
 struct Ratio1AttentionSublayerParams {

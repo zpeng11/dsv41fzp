@@ -10,18 +10,13 @@
 // P0055 ratio-1 explicit-history candidate indexer under
 // docs/ATTENTION.md. The entry scores every visible history row once
 // (N=position+1) and publishes two independent exits: the M slot selection and
-// the P block-id candidate pool. Callers supply every payload, the complete
-// workspace and both formal outputs. Metadata, capacities and storage
-// separation are checked before content; all N reconstructed history rows and
-// every external payload are checked before evaluation writes the workspace.
-// All potentially failing work completes before either formal output or the
-// trace is written. External rejection throws std::invalid_argument and leaves
-// caller storage unchanged; runtime numerical-domain failure throws
-// std::invalid_argument after only effective workspace prefixes may have
-// changed; certification exhaustion throws std::runtime_error and internal
-// fixed-capacity exhaustion throws std::overflow_error. The successful path
-// allocates no storage, uses no recursion and never reads or changes the
-// floating-point environment.
+// the P block-id candidate pool. Storage is engine-owned; shapes, the position
+// and capacities are preconditions. Each stage checks the encodings it
+// consumes, including every reconstructed history row; a nonfinite encoding or
+// numerical-domain failure throws std::invalid_argument and certification
+// exhaustion throws std::runtime_error, after which effective workspace and
+// output prefixes may have changed. The successful path allocates no storage,
+// uses no recursion and never reads or changes the floating-point environment.
 namespace df::attn {
 
 struct CandidateIndexerOutput {

@@ -38,18 +38,18 @@ CandidateIndexerOutput trace_candidate_indexer(
     std::span<std::int32_t> blocks_out, CandidateIndexerTrace trace,
     CandidateIndexerShape shape = {}, unsigned max_precision = 12288);
 
-// Fixed 8-row block grid and 2048-block pool. Scores must be a complete finite
-// visible prefix; the helper validates metadata, capacities, ranges and
-// content, then writes only the B/P prefixes. It allocates no storage, uses no
-// recursion and offers no certification budget of its own.
+// Fixed 8-row block grid and 2048-block pool. A nonempty finite visible score
+// prefix and B/P capacities are preconditions; the helper writes only the B/P
+// prefixes. It allocates no storage, uses no recursion and offers no
+// certification budget of its own.
 std::size_t select_candidate_blocks(
     std::span<const std::uint16_t> scores,
     std::span<std::uint16_t> block_score_out,
     std::span<std::int32_t> blocks_out);
 
-// Joint metadata/range preflight for callers that stage both formal exits in
-// their own workspace before committing later stages. The workspace booleans
-// register the corresponding exit prefix as a workspace write.
+// Throwing joint metadata preflight for the composing attention. The run seam
+// takes the same conditions as preconditions and writes selected_out and
+// blocks_out directly.
 void preflight_candidate_indexer_rows_metadata(
     std::span<const std::uint16_t> x_bf16,
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
@@ -57,9 +57,7 @@ void preflight_candidate_indexer_rows_metadata(
     CandidateIndexerWorkspace work, std::span<std::int32_t> selected_out,
     std::span<std::int32_t> blocks_out, const CandidateIndexerTrace* trace,
     CandidateIndexerShape shape, std::size_t visible_rows,
-    unsigned max_precision, RangeCollector& ranges,
-    bool selected_is_workspace, bool qr_is_external,
-    bool blocks_is_workspace);
+    unsigned max_precision);
 
 CandidateIndexerOutput run_candidate_indexer_rows(
     std::span<const std::uint16_t> x_bf16,

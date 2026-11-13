@@ -1,8 +1,8 @@
 // P0045 production Engram executor. Test protocol only.
 //
-// The correct path calls the private same-core entry. Wrong-wiring variants
-// rewire accepted materials and then complete the same numerical path; the
-// composition itself is never reimplemented here.
+// Every request carries its materials and calls the private same-core entry.
+// --mxcsr=<mode> and --status=<hex flags> set the floating-point environment for
+// every request; a request that changes MXCSR exits non-zero.
 
 #include "df/attn/engram.h"
 #include "engram_detail.h"
@@ -35,7 +35,6 @@ constexpr std::size_t kD = 32;
 constexpr std::size_t kC = 3;
 constexpr std::size_t kJ = 32;
 constexpr std::size_t kH = fixture_ns::kH;
-constexpr std::size_t kMaxRequestBytes = 262144;
 
 [[noreturn]] void die(std::string_view message) {
   std::cerr << "engram_exec: " << message << '\n';
@@ -95,53 +94,9 @@ void parse_hash(std::string_view text, std::vector<std::int64_t>& values,
 
 struct Request {
   bool trace = false;
-  std::string variant = "correct";
   unsigned budget = 12288;
   fixture_ns::Fixture fixture{};
 };
-
-constexpr std::array<std::string_view, 27> kVariants = {{
-    "correct",
-    "wrong-residual",
-    "wrong-q",
-    "wrong-wkv-split",
-    "wrong-rows",
-    "bad-residual",
-    "bad-q",
-    "bad-k",
-    "bad-rowcode",
-    "bad-rowscale",
-    "bad-wkvcode",
-    "bad-wkvscale",
-    "bad-hash",
-    "bad-short-residual",
-    "bad-short-hash",
-    "bad-short-wcodes",
-    "bad-short-rowscales",
-    "bad-short-wkvscales",
-    "bad-short-q",
-    "bad-short-k",
-    "bad-capacity",
-    "bad-alias",
-    "bad-budget",
-    "runtime-rows",
-    "runtime-kv",
-    "runtime-dot",
-    "cert-exhaust"}};
-
-bool is_wrong(std::string_view variant) {
-  return variant == "wrong-residual" || variant == "wrong-q" ||
-         variant == "wrong-wkv-split" || variant == "wrong-rows";
-}
-
-bool is_domain_runtime(std::string_view variant) {
-  return variant == "runtime-rows" || variant == "runtime-kv" ||
-         variant == "runtime-dot";
-}
-
-bool is_external(std::string_view variant) {
-  return variant.starts_with("bad-");
-}
 
 Request parse(std::string_view line) {
   const auto payload_at = line.find(" : ");
@@ -151,7 +106,7 @@ Request parse(std::string_view line) {
     die("expected engram-v1 request");
   Request request;
   bool have_op = false, have_shape = false, have_trace = false;
-  bool have_variant = false, have_budget = false;
+  bool have_budget = false;
   std::string_view payload;
   for (std::size_t index = 1; index < header.size(); ++index) {
     const auto field = header[index];
@@ -169,10 +124,6 @@ Request parse(std::string_view line) {
       if (value > 1) die("trace must be 0 or 1");
       request.trace = value != 0;
       have_trace = true;
-    } else if (field.starts_with("variant=")) {
-      if (have_variant) die("duplicate variant");
-      request.variant = std::string(field.substr(8));
-      have_variant = true;
     } else if (field.starts_with("budget=")) {
       if (have_budget) die("duplicate budget");
       const auto value = number(field.substr(7), 10);
@@ -184,11 +135,8 @@ Request parse(std::string_view line) {
       die("unknown request field");
     }
   }
-  if (!have_op || !have_shape || !have_trace || !have_variant)
-    die("evaluate requires op, shape, trace and variant");
-  if (std::find(kVariants.begin(), kVariants.end(), request.variant) ==
-      kVariants.end())
-    die("unknown variant");
+  if (!have_op || !have_shape || !have_trace)
+    die("evaluate requires op, shape and trace");
 
   const auto segments = split(line.substr(payload_at + 3), " ; ");
   constexpr std::array<std::string_view, 8> kNames = {
@@ -218,99 +166,6 @@ Request parse(std::string_view line) {
   return request;
 }
 
-void rotate_residual(fixture_ns::Fixture& f) {
-  std::vector<std::uint16_t> rotated(f.residual.size());
-  for (std::size_t copy = 0; copy < kH; ++copy)
-    std::copy_n(f.residual.begin() +
-                    static_cast<std::ptrdiff_t>(((copy + 1) % kH) * f.d),
-                f.d,
-                rotated.begin() + static_cast<std::ptrdiff_t>(copy * f.d));
-  f.residual = std::move(rotated);
-}
-
-void rotate_wkv(fixture_ns::Fixture& f) {
-  const std::size_t k = f.c * f.j;
-  const std::size_t n = (f.h + 1) * f.d;
-  const std::size_t shift = f.h * f.d;
-  std::vector<std::uint8_t> codes(f.wkv_codes.size());
-  for (std::size_t row = 0; row < n; ++row)
-    std::copy_n(f.wkv_codes.begin() +
-                    static_cast<std::ptrdiff_t>(((row + shift) % n) * k),
-                k, codes.begin() + static_cast<std::ptrdiff_t>(row * k));
-  f.wkv_codes = std::move(codes);
-  const std::size_t bands = n / 32, stride = k / 32;
-  std::vector<std::uint8_t> scales(f.wkv_scales.size());
-  for (std::size_t band = 0; band < bands; ++band)
-    std::copy_n(f.wkv_scales.begin() +
-                    static_cast<std::ptrdiff_t>(((band + shift / 32) % bands) *
-                                                stride),
-                stride,
-                scales.begin() + static_cast<std::ptrdiff_t>(band * stride));
-  f.wkv_scales = std::move(scales);
-}
-
-void reverse_rows(fixture_ns::Fixture& f) {
-  std::vector<std::uint8_t> codes(f.row_codes.size());
-  const std::size_t stride = f.j;
-  for (std::size_t row = 0; row < f.c; ++row)
-    std::copy_n(f.row_codes.begin() +
-                    static_cast<std::ptrdiff_t>((f.c - 1 - row) * stride),
-                stride,
-                codes.begin() + static_cast<std::ptrdiff_t>(row * stride));
-  f.row_codes = std::move(codes);
-  const std::size_t scale_stride = f.j / 32;
-  std::vector<std::uint8_t> scales(f.row_scales.size());
-  for (std::size_t row = 0; row < f.c; ++row)
-    std::copy_n(f.row_scales.begin() +
-                    static_cast<std::ptrdiff_t>((f.c - 1 - row) * scale_stride),
-                scale_stride,
-                scales.begin() + static_cast<std::ptrdiff_t>(row * scale_stride));
-  f.row_scales = std::move(scales);
-  std::reverse(f.hash_ids.begin(), f.hash_ids.end());
-}
-
-void apply_wrong(fixture_ns::Fixture& f, std::string_view variant) {
-  if (variant == "wrong-residual") {
-    rotate_residual(f);
-  } else if (variant == "wrong-q") {
-    f.q_weight = f.k_weight;
-  } else if (variant == "wrong-wkv-split") {
-    rotate_wkv(f);
-  } else if (variant == "wrong-rows") {
-    reverse_rows(f);
-  }
-}
-
-void apply_invalid(fixture_ns::Fixture& f, std::string_view variant,
-                   std::size_t& capacity_short) {
-  capacity_short = 0;
-  if (variant == "bad-residual") f.residual.back() = 0x7FC1u;
-  else if (variant == "bad-q") f.q_weight.back() = 0x7FC1u;
-  else if (variant == "bad-k") f.k_weight.back() = 0x7FC1u;
-  else if (variant == "bad-rowcode") f.row_codes.back() = 0x7Fu;
-  else if (variant == "bad-rowscale") f.row_scales.back() = 0xFFu;
-  else if (variant == "bad-wkvcode") f.wkv_codes.back() = 0x7Fu;
-  else if (variant == "bad-wkvscale") f.wkv_scales.back() = 0xFFu;
-  else if (variant == "bad-hash") f.hash_ids.front() = detail::kEngramTableRows;
-  else if (variant == "bad-short-residual") f.residual.pop_back();
-  else if (variant == "bad-short-hash") f.hash_ids.pop_back();
-  else if (variant == "bad-short-wcodes") f.row_codes.pop_back();
-  else if (variant == "bad-short-rowscales") f.row_scales.pop_back();
-  else if (variant == "bad-short-wkvscales") f.wkv_scales.pop_back();
-  else if (variant == "bad-short-q") f.q_weight.pop_back();
-  else if (variant == "bad-short-k") f.k_weight.pop_back();
-  else if (variant == "bad-capacity") capacity_short = 1;
-  else if (variant == "bad-alias") {
-    f.wkv_input_codes.assign(f.row_codes.begin(), f.row_codes.end());
-  }
-}
-
-void apply_runtime(fixture_ns::Fixture& f, std::string_view variant) {
-  if (variant == "runtime-rows") f.make_runtime_rows();
-  else if (variant == "runtime-kv") f.make_runtime_kv();
-  else if (variant == "runtime-dot") f.make_runtime_qk();
-}
-
 template <class T>
 void segment(std::string& result, std::string_view name,
              std::span<const T> values, std::size_t width) {
@@ -326,87 +181,30 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-std::string error_response(std::string_view kind, bool workspace_changed,
-                           bool formal_changed) {
+std::string error_response(std::string_view kind) {
   std::string result(kVersion);
   result += " err ";
   result += kind;
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
   return result;
 }
 
 std::string run_evaluate(Request& request) {
   fixture_ns::Fixture& f = request.fixture;
-  if (is_wrong(request.variant)) apply_wrong(f, request.variant);
-  std::size_t capacity_short = 0;
-  if (is_external(request.variant))
-    apply_invalid(f, request.variant, capacity_short);
-  if (is_domain_runtime(request.variant))
-    apply_runtime(f, request.variant);
   f.reset_destinations();
-  const fixture_ns::Fixture before = f;
-
   auto params = f.params();
   auto work = f.workspace();
-  if (capacity_short) work.merged_bits = work.merged_bits.first(
-      work.merged_bits.size() - 1);
-  if (request.variant == "bad-alias")
-    work.rows_bf16 = {const_cast<std::uint16_t*>(f.residual.data()), f.c * f.j};
   auto trace = f.template trace<detail::EngramTrace>();
-  const unsigned budget =
-      request.variant == "cert-exhaust" ? 0
-      : request.variant == "bad-budget" ? 1
-                                        : request.budget;
-
   try {
     detail::evaluate_engram(f.residual_span(), params, work, f.out_prefix(),
                             request.trace ? &trace : nullptr,
-                            f.template shape<detail::EngramShape>(), budget);
+                            f.template shape<detail::EngramShape>(), request.budget);
   } catch (const std::invalid_argument&) {
-    if (is_wrong(request.variant)) die("wrong-wiring variant did not complete");
-    if (!f.readonly_equal(before))
-      die("rejection changed read-only materials");
-    if (!before.formal_equal(f))
-      die("rejection changed formal observations");
-    if (!f.tails_intact()) die("rejection wrote protected tails");
-    if (is_external(request.variant) && !f.workspace_equal(before))
-      die("external rejection changed workspace");
-    return error_response("invalid_argument", !f.workspace_equal(before),
-                          !f.formal_equal(before));
+    return error_response("invalid_argument");
   } catch (const std::overflow_error&) {
-    if (is_wrong(request.variant)) die("wrong-wiring variant did not complete");
-    if (!f.readonly_equal(before))
-      die("rejection changed read-only materials");
-    if (!before.formal_equal(f))
-      die("rejection changed formal observations");
-    if (!f.tails_intact()) die("rejection wrote protected tails");
-    if (is_external(request.variant) && !f.workspace_equal(before))
-      die("external rejection changed workspace");
-    return error_response("overflow_error", !f.workspace_equal(before),
-                          !f.formal_equal(before));
+    return error_response("overflow_error");
   } catch (const std::runtime_error&) {
-    if (is_wrong(request.variant)) die("wrong-wiring variant did not complete");
-    if (!f.readonly_equal(before))
-      die("runtime failure changed read-only materials");
-    if (!before.formal_equal(f))
-      die("runtime failure changed formal observations");
-    if (!f.tails_intact()) die("runtime failure wrote protected tails");
-    return error_response("runtime_error", !f.workspace_equal(before),
-                          !f.formal_equal(before));
+    return error_response("runtime_error");
   }
-
-  if (is_external(request.variant) || is_domain_runtime(request.variant) ||
-      request.variant == "cert-exhaust")
-    die("rejection variant unexpectedly succeeded");
-  if (!f.readonly_equal(before))
-    die("successful call changed read-only materials");
-  if (!f.tails_intact()) die("successful call wrote protected tails");
-  if (std::none_of(f.out_prefix().begin(), f.out_prefix().end(),
-                   [](std::uint16_t value) {
-                     return value != fixture_ns::kFill16;
-                   }))
-    die("successful call did not write the residual prefix");
 
   std::string result(kVersion);
   result += " ok";
@@ -449,59 +247,47 @@ std::string run_evaluate(Request& request) {
   return result;
 }
 
-std::string corrupt(std::string response) {
-  const auto marker = response.find(" ; ");
-  if (marker == std::string::npos) return response;
-  const auto equal = response.find('=', marker);
-  if (equal != std::string::npos && equal + 1 < response.size())
-    response[equal + 1] = response[equal + 1] == '0' ? '1' : '0';
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const auto value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
   }
-  constexpr std::array<std::string_view, 9> faults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra",
-      "missing", "short"};
-  if (std::find(faults.begin(), faults.end(), fault) == faults.end())
-    die("unknown fault");
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
-    if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
-    const unsigned before = _mm_getcsr();
     Request request = parse(line);
-    std::string response = run_evaluate(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "not-the-protocol";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "short" && !response.empty()) response.pop_back();
-    if (!(fault == "drop" && std::cin.peek() == EOF))
-      std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    const std::string response = run_evaluate(request);
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

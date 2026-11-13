@@ -21,12 +21,12 @@ target_include_directories(df_swa_block_contract PRIVATE
 target_link_libraries(df_swa_block_contract PRIVATE
   df_block df_attn df_core df_cxx_baseline df_sanitize)
 foreach(_suite IN ITEMS contract environment)
-  add_test(NAME block.swa_block.scalar.${_suite}
+  add_test(NAME block.swa_block.contract.${_suite}
     COMMAND df_swa_block_contract --suite ${_suite})
 endforeach()
 
-foreach(_suite IN ITEMS parity contract harness)
-  df_add_python_test(block.swa_block.scalar.${_suite}_parity
+foreach(_suite IN ITEMS parity contract)
+  df_add_python_test(block.swa_block.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_block_scalar.py"
     --exe "$<TARGET_FILE:df_swa_block_exec>" --suite ${_suite})
 endforeach()
@@ -53,12 +53,12 @@ target_include_directories(df_layer1_block_contract PRIVATE
 target_link_libraries(df_layer1_block_contract PRIVATE
   df_block df_cxx_baseline df_sanitize)
 foreach(_suite IN ITEMS contract environment certification)
-  add_test(NAME block.layer1_block.scalar.${_suite}
+  add_test(NAME block.layer1_block.contract.${_suite}
     COMMAND df_layer1_block_contract --suite ${_suite})
 endforeach()
 
-foreach(_suite IN ITEMS parity contract harness certification)
-  df_add_python_test(block.layer1_block.scalar.${_suite}_parity
+foreach(_suite IN ITEMS parity contract certification)
+  df_add_python_test(block.layer1_block.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_layer1_block_scalar.py"
     --exe "$<TARGET_FILE:df_layer1_block_exec>" --suite ${_suite})
 endforeach()
@@ -78,11 +78,11 @@ endforeach()
 add_test(NAME block.two_layer_forward.scalar.consumer
   COMMAND df_two_layer_forward_consumer)
 foreach(_suite IN ITEMS contract environment certification)
-  add_test(NAME block.two_layer_forward.scalar.${_suite}
+  add_test(NAME block.two_layer_forward.contract.${_suite}
     COMMAND df_two_layer_forward_contract --suite ${_suite})
 endforeach()
-foreach(_suite IN ITEMS parity contract harness certification)
-  df_add_python_test(block.two_layer_forward.scalar.${_suite}_parity
+foreach(_suite IN ITEMS parity contract certification)
+  df_add_python_test(block.two_layer_forward.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_two_layer_forward_scalar.py"
     --exe "$<TARGET_FILE:df_two_layer_forward_exec>" --suite ${_suite})
 endforeach()
@@ -107,18 +107,13 @@ foreach(_target IN ITEMS exec consumer contract)
 endforeach()
 add_test(NAME block.ratio1_block.scalar.consumer COMMAND df_ratio1_block_consumer)
 foreach(_suite IN ITEMS contract environment certification)
-  add_test(NAME block.ratio1_block.scalar.${_suite}
+  add_test(NAME block.ratio1_block.contract.${_suite}
     COMMAND df_ratio1_block_contract --suite ${_suite})
 endforeach()
-foreach(_suite IN ITEMS parity contract_parity harness)
-  if(_suite STREQUAL "contract_parity")
-    set(_driver_suite contract)
-  else()
-    set(_driver_suite ${_suite})
-  endif()
+foreach(_suite IN ITEMS parity contract)
   df_add_python_test(block.ratio1_block.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_block_scalar.py"
-    --exe "$<TARGET_FILE:df_ratio1_block_exec>" --suite ${_driver_suite})
+    --exe "$<TARGET_FILE:df_ratio1_block_exec>" --suite ${_suite})
 endforeach()
 
 # P0065 test-only layer.20 complete Block checkpoint executor.
@@ -149,7 +144,7 @@ target_include_directories(df_ratio1_reuse_block_contract PRIVATE
   "${PROJECT_SOURCE_DIR}/tests/core")
 target_link_libraries(df_ratio1_reuse_block_contract PRIVATE
   df_block df_cxx_baseline df_sanitize)
-add_test(NAME block.ratio1_reuse_block.contract
+add_test(NAME block.ratio1_reuse_block.contract.contract
   COMMAND df_ratio1_reuse_block_contract)
 
 # P0067 ratio-1 Reuse Block full-model public consumer.

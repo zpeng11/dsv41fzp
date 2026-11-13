@@ -4,9 +4,8 @@
 Numeric truth comes only from the reviewed upper reference
 ``ref.reindex_attention._reindex_attention(..., trace=True)``.  One trace
 evaluation is cached per material and projected onto both the ordinary and trace
-wire responses and every configured executor; no executor triggers a second
-numeric evaluation.  Material construction reuses only the accepted P0059
-fixture encodings (``reindex_attention_fixture.fixture``), never its independent
+wire responses.  Material construction reuses only the accepted P0059 fixture
+encodings (``reindex_attention_fixture.fixture``), never its independent
 expectation module.
 
 The C++ executor owns the ``reindex-attention-v1`` syntax; this module is the
@@ -66,17 +65,10 @@ WIDTHS = {
     "qr": 4, "rotated_q": 4, "candidates": 4, "indices": 8,
     "attention": 4, "inverse": 4,
 }
-FLAGS = (
-    "workspace_changed", "formal_changed", "trace_changed",
-    "readonly_changed", "tail_intact", "mxcsr_changed",
-)
-_ERROR_FLAGS = " ".join(rf"{name}=([01])" for name in FLAGS)
-_OK_FLAGS = " ".join(rf"{name}=([01])" for name in FLAGS)
 ERROR_RE = re.compile(
     rf"^{re.escape(VERSION)} err "
-    r"(invalid_argument|runtime_error|overflow_error) " + _ERROR_FLAGS + r"$")
-OK_RE = re.compile(
-    rf"^{re.escape(VERSION)} ok n=(0|[1-9][0-9]*) " + _OK_FLAGS + r"$")
+    r"(invalid_argument|runtime_error|overflow_error)$")
+OK_RE = re.compile(rf"^{re.escape(VERSION)} ok n=(0|[1-9][0-9]*)$")
 
 
 def hexline(values, width):
@@ -186,15 +178,11 @@ class Case:
     trace: bool = False
     variant: str = "correct"
     expected_error: object = None
-    external: bool = True
-    call_position: object = None
-    numeric: bool = True
     note: str = ""
 
     @property
     def position(self):
-        return (self.material.position if self.call_position is None
-                else self.call_position)
+        return self.material.position
 
     @property
     def rejection(self):
@@ -339,25 +327,6 @@ def noncontiguous_material():
     return _from_parts(shape, position, x, history, pool, params)
 
 
-@functools.lru_cache(maxsize=1)
-def guarded_material():
-    """Same payload, but the excluded block is 1024 (page-aligned payload).
-
-    Block 0 is inside this pool, so the two poisoned outside rows are restored
-    to the legal zero-material encodings; the excluded block itself stays valid
-    and is never read by the production call.
-    """
-    base = noncontiguous_material()
-    blocks = tuple(block for block in range(2049) if block != 1024)
-    main = list(base.main_scales)
-    index = list(base.index_scales)
-    main[:8 * (base.shape[3] // 16)] = [0x38] * (8 * (base.shape[3] // 16))
-    index[:8 * (base.shape[7] // 32)] = [0x7F] * (8 * (base.shape[7] // 32))
-    return dataclasses.replace(
-        base, blocks=blocks, main_scales=tuple(main),
-        index_scales=tuple(index))
-
-
 def _reference_error(error):
     if isinstance(error, OverflowError):
         return "overflow_error"
@@ -463,14 +432,7 @@ def trace_reference(material_value):
 def expected_case(case):
     """Project the cached trace onto one ordinary or trace wire expectation."""
     if case.expected_error is not None:
-        return {
-            "error": case.expected_error,
-            "workspace_changed": 0 if case.external else None,
-            "formal_changed": 0,
-            "trace_changed": 0,
-        }
-    if not case.numeric:
-        raise AssertionError(f"{case.name}: case has no numeric expectation")
+        return {"error": case.expected_error}
     reference = trace_reference(case.material)
     if "error" in reference:
         raise AssertionError(
@@ -520,28 +482,20 @@ def pool_slots(material_value):
     )
 
 
-def _flags(match, offset):
-    return {name: int(match.group(offset + index))
-            for index, name in enumerate(FLAGS)}
-
-
 def parse(case, line):
-    """Parse one executor line, checking header flags, field order and width."""
+    """Parse one executor line, checking the header, field order and width."""
     if not line or line.rstrip("\n") != line or "\r" in line:
         raise AssertionError(f"{case.name}: malformed response line")
     match = ERROR_RE.fullmatch(line)
     if match is not None:
         if " ; " in line:
             raise AssertionError(f"{case.name}: error response has a payload")
-        result = {"error": match.group(1)}
-        result.update(_flags(match, 2))
-        return result
+        return {"error": match.group(1)}
     segments = line.split(" ; ")
     match = OK_RE.fullmatch(segments[0])
     if match is None:
         raise AssertionError(f"{case.name}: malformed success header")
     result = {"n": int(match.group(1))}
-    result.update(_flags(match, 2))
     names = list(OUTPUT_FIELDS) + (list(TRACE_FIELDS) if case.trace else [])
     if len(segments) - 1 != len(names):
         raise AssertionError(f"{case.name}: response field count differs")
@@ -588,11 +542,11 @@ def field_equal(name, actual, expected):
 
 
 __all__ = (
-    "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "FLAGS", "LARGE_SHAPE",
+    "BLOCK_SIZE", "CONTEXT", "Case", "ERROR_KINDS", "LARGE_SHAPE",
     "MAX_REQUEST_BYTES", "MODEL_SHAPE", "Material", "OUTPUT_FIELDS", "PAYLOAD_NAMES", "SCALAR_FIELDS", "SHAPE",
     "TOPK", "TOPK_BLOCKS", "TRACE_FIELDS", "VERSION", "WIDE_SHAPE", "WINDOW",
     "expected_case", "expected_counts", "extreme_material", "field_equal",
-    "guarded_material", "hexline", "invoke", "is_bf16_nan", "material",
+    "hexline", "invoke", "is_bf16_nan", "material",
     "noncontiguous_material", "parse", "pool_slots", "replace",
     "trace_reference",
 )

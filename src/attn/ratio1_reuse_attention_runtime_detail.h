@@ -4,16 +4,18 @@
 
 #include "ratio1_reuse_attention_detail.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
 // P0063 private same-core shape and certification boundary, without a trace API.
 namespace df::attn::detail {
 
-void commit_ratio1_reuse_runtime_state(
+// Slides the local window by one current KV row and advances progress.
+void advance_ratio1_reuse_runtime_window(
     Ratio1ReuseAttentionRuntimeState& state,
-    const Ratio1ReuseAttentionWorkspace& work,
-    Ratio1ReuseAttentionShape shape, std::uint32_t position) noexcept;
+    std::span<const std::uint16_t> current_kv, std::size_t head_dim,
+    std::uint32_t position) noexcept;
 
 void evaluate_ratio1_reuse_attention_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
