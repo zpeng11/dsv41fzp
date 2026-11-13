@@ -152,80 +152,29 @@ df_add_python_test(attn.reuse_compressed_attention.ckpt
 add_executable(df_candidate_indexer_exec candidate_indexer_exec.cpp)
 target_include_directories(df_candidate_indexer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_candidate_indexer_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-
-add_executable(df_candidate_indexer_consumer candidate_indexer_consumer.cpp)
-target_link_libraries(df_candidate_indexer_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
-add_test(NAME attn.candidate_indexer.scalar.consumer COMMAND df_candidate_indexer_consumer)
-
-add_executable(df_candidate_indexer_contract candidate_indexer_contract.cpp)
-target_include_directories(df_candidate_indexer_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_candidate_indexer_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME attn.candidate_indexer.scalar.${_suite}
-    COMMAND df_candidate_indexer_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity contract_parity harness)
-  if(_suite STREQUAL "contract_parity")
-    set(_driver_suite contract)
-  else()
-    set(_driver_suite ${_suite})
-  endif()
+foreach(_suite IN ITEMS parity environment)
   df_add_python_test(attn.candidate_indexer.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_candidate_indexer_scalar.py"
-    --exe "$<TARGET_FILE:df_candidate_indexer_exec>" --suite ${_driver_suite})
+    --exe "$<TARGET_FILE:df_candidate_indexer_exec>" --suite ${_suite})
 endforeach()
 
 add_executable(df_ratio1_kv_exec ratio1_kv_exec.cpp)
 target_include_directories(df_ratio1_kv_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_ratio1_kv_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-
-add_executable(df_ratio1_kv_consumer ratio1_kv_consumer.cpp)
-target_link_libraries(df_ratio1_kv_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
-add_test(NAME attn.ratio1_kv.scalar.consumer COMMAND df_ratio1_kv_consumer)
-
-add_executable(df_ratio1_kv_contract ratio1_kv_contract.cpp)
-target_include_directories(df_ratio1_kv_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_ratio1_kv_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment certification)
-  add_test(NAME attn.ratio1_kv.scalar.${_suite}
-    COMMAND df_ratio1_kv_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity contract_parity harness)
-  if(_suite STREQUAL "contract_parity")
-    set(_driver_suite contract)
-  else()
-    set(_driver_suite ${_suite})
-  endif()
+foreach(_suite IN ITEMS parity environment)
   df_add_python_test(attn.ratio1_kv.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_kv_scalar.py"
-    --exe "$<TARGET_FILE:df_ratio1_kv_exec>" --suite ${_driver_suite})
+    --exe "$<TARGET_FILE:df_ratio1_kv_exec>" --suite ${_suite})
 endforeach()
 
-# P0056 explicit-pool Reindex production entry and incremental validation.
+# P0056 explicit-pool Reindex production entry.
 add_executable(df_reindex_indexer_exec reindex_indexer_exec.cpp)
 target_include_directories(df_reindex_indexer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_reindex_indexer_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-
-add_executable(df_reindex_indexer_consumer reindex_indexer_consumer.cpp)
-target_link_libraries(df_reindex_indexer_consumer PRIVATE df_attn df_cxx_baseline df_sanitize)
-add_test(NAME attn.reindex_indexer.scalar.consumer COMMAND df_reindex_indexer_consumer)
-
-add_executable(df_reindex_indexer_contract reindex_indexer_contract.cpp)
-target_include_directories(df_reindex_indexer_contract PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
-target_link_libraries(df_reindex_indexer_contract PRIVATE df_attn df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS contract environment)
-  add_test(NAME attn.reindex_indexer.scalar.${_suite}
-    COMMAND df_reindex_indexer_contract --suite ${_suite})
-endforeach()
-foreach(_suite IN ITEMS parity contract_parity harness)
-  if(_suite STREQUAL "contract_parity")
-    set(_driver_suite contract)
-  else()
-    set(_driver_suite ${_suite})
-  endif()
+foreach(_suite IN ITEMS parity environment)
   df_add_python_test(attn.reindex_indexer.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_reindex_indexer_scalar.py"
-    --exe "$<TARGET_FILE:df_reindex_indexer_exec>" --suite ${_driver_suite})
+    --exe "$<TARGET_FILE:df_reindex_indexer_exec>" --suite ${_suite})
 endforeach()
 
 add_executable(df_ratio1_attention_exec ratio1_attention_exec.cpp)

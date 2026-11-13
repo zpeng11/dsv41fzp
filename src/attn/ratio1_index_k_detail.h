@@ -21,8 +21,8 @@ struct Ratio1IndexKTrace {
   std::span<std::uint16_t> index_rotated_bf16;
 };
 
-// Ordinary and observing entries share one core. max_precision accepts 1
-// through 12288; the public entry passes 12288.
+// Ordinary and observing entries share one core. A max_precision of 1 through
+// 12288 is a precondition; the public entry passes 12288.
 Ratio1IndexKRow evaluate_ratio1_index_k(
     std::span<const std::uint16_t> x_bf16, std::uint32_t position,
     Ratio1IndexKParams params, Ratio1IndexKWorkspace work,

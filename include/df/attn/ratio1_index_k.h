@@ -11,16 +11,13 @@
 // P0055 ratio-1 index-K row production under docs/ATTENTION.md
 // sections 1, 2.1 and 4. The fixed model shape produces the row for one token:
 // the position is both the row slot and the RoPE anchor, and no gate, pending
-// pair or main KV is involved. Callers own every payload and the complete
-// workspace. Metadata, capacities, count/address ranges and storage separation
-// are checked before any content; all external contents are checked before
-// evaluation or caller writes. The encoding is staged in the workspace and the
-// formal outputs and observations commit only after every fallible stage.
-// External rejection throws std::invalid_argument and leaves caller storage
-// unchanged; a numerical-domain failure may change only effective workspace
-// prefixes; certification exhaustion throws std::runtime_error. The successful
-// integer path allocates no storage, uses no recursion and never reads or
-// changes the floating-point environment.
+// pair or main KV is involved. Storage is engine-owned; shapes, the position
+// and capacities are preconditions. Each stage checks the encodings it
+// consumes and throws std::invalid_argument on a nonfinite encoding or
+// numerical-domain failure, after which effective workspace and output
+// prefixes may have changed; certification exhaustion throws
+// std::runtime_error. The successful integer path allocates no storage, uses
+// no recursion and never reads or changes the floating-point environment.
 namespace df::attn {
 
 inline constexpr std::size_t kRatio1IndexKDim = 5120;
@@ -45,7 +42,6 @@ struct Ratio1IndexKWorkspace {
   std::span<std::uint16_t> projected_bf16, latent_bf16;
   std::span<std::uint16_t> index_projected_bf16, index_normalized_bf16;
   std::span<std::uint16_t> index_rotated_bf16;
-  std::span<std::uint8_t> packed, scales;
 };
 
 // The returned row borrows the effective prefixes of packed_out and scales_out.

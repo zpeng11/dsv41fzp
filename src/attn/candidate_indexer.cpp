@@ -4,6 +4,7 @@
 #include "full_indexer_detail.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -19,28 +20,14 @@ using detail::FullIndexerTrace;
 
 constexpr std::size_t kBlockSize = kCandidateBlockSize;
 constexpr std::size_t kTopkBlocks = kCandidateTopkBlocks;
-constexpr std::size_t kTopk = kFullIndexerTopk;
 
 struct Counts {
-  std::size_t rows, blocks, emitted, pool;
+  std::size_t rows, blocks, pool;
 };
 
-Counts candidate_counts_rows(std::uint32_t position, std::size_t rows) {
-  if (position >= kFullIndexerContext) {
-    throw std::invalid_argument(
-        "candidate indexer position is outside the model context");
-  }
-  Counts size{};
-  size.rows = rows;
-  size.blocks = size.rows / kBlockSize + (size.rows % kBlockSize != 0);
-  size.emitted = std::min(size.rows, kTopk);
-  size.pool = std::min(size.blocks, kTopkBlocks);
-  return size;
-}
-
-Counts candidate_counts(std::uint32_t position) {
-  return candidate_counts_rows(position,
-                                static_cast<std::size_t>(position) + 1);
+Counts candidate_counts(std::size_t rows) {
+  const std::size_t blocks = rows / kBlockSize + (rows % kBlockSize != 0);
+  return {rows, blocks, std::min(blocks, kTopkBlocks)};
 }
 
 std::int32_t score_value(std::uint16_t bits) noexcept {
@@ -48,27 +35,13 @@ std::int32_t score_value(std::uint16_t bits) noexcept {
   return (bits & 0x8000u) != 0 ? -magnitude : magnitude;
 }
 
-bool finite_bf16(std::uint16_t bits) noexcept {
-  return (bits & 0x7F80u) != 0x7F80u;
-}
-
-void require_finite_bf16(std::span<const std::uint16_t> values,
-                         const char* message) {
-  for (const std::uint16_t value : values) {
-    if (!finite_bf16(value)) {
-      throw std::invalid_argument(message);
-    }
-  }
-}
-
 void candidate_metadata(CandidateIndexerWorkspace work,
                         std::span<std::int32_t> blocks_out,
                         const CandidateIndexerTrace* trace, const Counts& size) {
-  constexpr const char* kCapacity =
-      "candidate indexer workspace capacity is too small";
   if (work.block_score_bf16.size() < size.blocks ||
       work.candidate_blocks.size() < size.pool) {
-    throw std::invalid_argument(kCapacity);
+    throw std::invalid_argument(
+        "candidate indexer workspace capacity is too small");
   }
   if (blocks_out.size() < size.pool) {
     throw std::invalid_argument("candidate indexer output capacity is too small");
@@ -94,6 +67,54 @@ FullIndexerTrace full_trace_observation(const CandidateIndexerTrace* trace) {
   return full;
 }
 
+void observe(const CandidateIndexerWorkspace& work,
+             const CandidateIndexerTrace& trace, CandidateIndexerShape shape,
+             const Counts& size) {
+  const std::size_t q_count = shape.heads * shape.index_head_dim;
+  const FullIndexerWorkspace& indexer = work.indexer;
+  std::copy_n(indexer.q_projected_bf16.begin(), q_count,
+              trace.q_projected_bf16.begin());
+  std::copy_n(indexer.q_rotated_bf16.begin(), q_count,
+              trace.q_rotated_bf16.begin());
+  std::copy_n(indexer.q_packed.begin(), q_count / 2, trace.q_packed.begin());
+  std::copy_n(indexer.q_scales.begin(), q_count / 32, trace.q_scales.begin());
+  std::copy_n(indexer.weights_projected_bf16.begin(), shape.heads,
+              trace.weights_projected_bf16.begin());
+  std::copy_n(indexer.weights_scaled_bf16.begin(), shape.heads,
+              trace.weights_scaled_bf16.begin());
+  std::copy_n(indexer.score_bf16.begin(), size.rows, trace.score_bf16.begin());
+  std::copy_n(work.block_score_bf16.begin(), size.blocks,
+              trace.block_score_bf16.begin());
+}
+
+// Scores every visible row through the Full core with the selection landing
+// directly in selected_out, then derives the block pool from the same scores
+// into blocks_out.
+CandidateIndexerOutput run_rows(
+    std::span<const std::uint16_t> x_bf16,
+    std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
+    FullIndexerHistoryView history, FullIndexerParams params,
+    CandidateIndexerWorkspace work, CandidateIndexerShape shape,
+    std::size_t visible_rows, unsigned max_precision,
+    std::span<std::int32_t> selected_out, std::span<std::int32_t> blocks_out,
+    const CandidateIndexerTrace* trace) {
+  assert(position < kFullIndexerContext && visible_rows != 0);
+  const Counts size = candidate_counts(visible_rows);
+  FullIndexerWorkspace indexer = work.indexer;
+  indexer.selected = selected_out;
+  const std::size_t emitted = detail::run_full_indexer_core_rows(
+      x_bf16, qr_bf16, position, history, params, indexer, shape,
+      visible_rows, max_precision);
+  const std::size_t pool = detail::select_candidate_blocks(
+      work.indexer.score_bf16.first(size.rows),
+      work.block_score_bf16.first(size.blocks), blocks_out.first(size.pool));
+  if (trace != nullptr) {
+    observe(work, *trace, shape, size);
+  }
+  return {selected_out.first(emitted),
+          CandidatePool{position, visible_rows, blocks_out.first(pool)}};
+}
+
 CandidateIndexerOutput evaluate_candidate(
     std::span<const std::uint16_t> x_bf16,
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
@@ -101,27 +122,11 @@ CandidateIndexerOutput evaluate_candidate(
     CandidateIndexerWorkspace work, std::span<std::int32_t> selected_out,
     std::span<std::int32_t> blocks_out, const CandidateIndexerTrace* trace,
     CandidateIndexerShape shape, unsigned max_precision) {
-  const CandidateIndexerTrace trace_snapshot =
-      trace != nullptr ? *trace : CandidateIndexerTrace{};
-  const CandidateIndexerTrace* observation =
-      trace != nullptr ? &trace_snapshot : nullptr;
-
-  FullIndexerTrace full_trace = full_trace_observation(observation);
-
-  const Counts size = candidate_counts(position);
+  const std::size_t rows = static_cast<std::size_t>(position) + 1;
   const FullIndexerHistoryView view{
-      {history.packed, {}, size.rows}, {history.scales, {}, size.rows}, true,
-      false};
-  detail::preflight_full_indexer_rows_metadata(
-      x_bf16, qr_bf16, position, view, params, work.indexer, selected_out,
-      observation != nullptr ? &full_trace : nullptr, shape, size.rows,
-      max_precision);
-  candidate_metadata(work, blocks_out, observation, size);
-  detail::validate_full_indexer_rows_contents(
-      x_bf16, qr_bf16, position, view, params, shape, size.rows, true);
-  return detail::run_candidate_indexer_rows(
-      x_bf16, qr_bf16, position, view, params, work, shape, size.rows,
-      max_precision, selected_out, blocks_out, observation);
+      {history.packed, {}, rows}, {history.scales, {}, rows}, true, false};
+  return run_rows(x_bf16, qr_bf16, position, view, params, work, shape, rows,
+                  max_precision, selected_out, blocks_out, trace);
 }
 
 }  // namespace
@@ -132,25 +137,11 @@ std::size_t select_candidate_blocks(
     std::span<const std::uint16_t> scores,
     std::span<std::uint16_t> block_score_out,
     std::span<std::int32_t> blocks_out) {
-  if (scores.empty()) {
-    throw std::invalid_argument(
-        "candidate indexer score_bf16 must not be empty");
-  }
-  if (scores.size() > kFullIndexerContext) {
-    throw std::invalid_argument(
-        "candidate indexer score_bf16 exceeds the model context");
-  }
+  assert(!scores.empty() && scores.size() <= kFullIndexerContext);
   const std::size_t blocks =
       scores.size() / kBlockSize + (scores.size() % kBlockSize != 0);
   const std::size_t pool = std::min(blocks, kTopkBlocks);
-  if (block_score_out.size() < blocks) {
-    throw std::invalid_argument("candidate indexer block capacity is too small");
-  }
-  if (blocks_out.size() < pool) {
-    throw std::invalid_argument("candidate indexer block output is too small");
-  }
-
-  require_finite_bf16(scores, "candidate indexer score_bf16 is nonfinite");
+  assert(block_score_out.size() >= blocks && blocks_out.size() >= pool);
 
   for (std::size_t block = 0; block < blocks; ++block) {
     const std::size_t start = block * kBlockSize;
@@ -183,17 +174,16 @@ void preflight_candidate_indexer_rows_metadata(
     std::span<std::int32_t> blocks_out, const CandidateIndexerTrace* trace,
     CandidateIndexerShape shape, std::size_t visible_rows,
     unsigned max_precision) {
-  const CandidateIndexerTrace snapshot =
-      trace != nullptr ? *trace : CandidateIndexerTrace{};
-  const CandidateIndexerTrace* observation =
-      trace != nullptr ? &snapshot : nullptr;
-  FullIndexerTrace full_trace = full_trace_observation(observation);
-  const Counts size = candidate_counts_rows(position, visible_rows);
+  if (position >= kFullIndexerContext) {
+    throw std::invalid_argument(
+        "candidate indexer position is outside the model context");
+  }
+  FullIndexerTrace full_trace = full_trace_observation(trace);
   preflight_full_indexer_rows_metadata(
       x_bf16, qr_bf16, position, history, params, work.indexer, selected_out,
-      observation != nullptr ? &full_trace : nullptr, shape, visible_rows,
+      trace != nullptr ? &full_trace : nullptr, shape, visible_rows,
       max_precision);
-  candidate_metadata(work, blocks_out, observation, size);
+  candidate_metadata(work, blocks_out, trace, candidate_counts(visible_rows));
 }
 
 CandidateIndexerOutput run_candidate_indexer_rows(
@@ -204,30 +194,8 @@ CandidateIndexerOutput run_candidate_indexer_rows(
     std::size_t visible_rows, unsigned max_precision,
     std::span<std::int32_t> selected_out, std::span<std::int32_t> blocks_out,
     const CandidateIndexerTrace* trace) {
-  const CandidateIndexerTrace snapshot =
-      trace != nullptr ? *trace : CandidateIndexerTrace{};
-  const CandidateIndexerTrace* observation =
-      trace != nullptr ? &snapshot : nullptr;
-  FullIndexerTrace full_trace = full_trace_observation(observation);
-  const Counts size = candidate_counts_rows(position, visible_rows);
-  const std::size_t emitted = run_full_indexer_core_rows(
-      x_bf16, qr_bf16, position, history, params, work.indexer, shape,
-      visible_rows, max_precision);
-  const std::size_t pool = select_candidate_blocks(
-      work.indexer.score_bf16.first(size.rows),
-      work.block_score_bf16.first(size.blocks),
-      work.candidate_blocks.first(size.pool));
-  commit_full_indexer_rows(
-      work.indexer, selected_out,
-      observation != nullptr ? &full_trace : nullptr, shape, position,
-      visible_rows);
-  std::copy_n(work.candidate_blocks.begin(), pool, blocks_out.begin());
-  if (observation != nullptr) {
-    std::copy_n(work.block_score_bf16.begin(), size.blocks,
-                observation->block_score_bf16.begin());
-  }
-  return {selected_out.first(emitted),
-          CandidatePool{position, visible_rows, blocks_out.first(pool)}};
+  return run_rows(x_bf16, qr_bf16, position, history, params, work, shape,
+                  visible_rows, max_precision, selected_out, blocks_out, trace);
 }
 
 CandidateIndexerOutput evaluate_candidate_indexer(
