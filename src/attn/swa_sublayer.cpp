@@ -9,15 +9,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 
-// P0043 single-token SWA sublayer composition. The union preflight covers mHC,
-// RMSNorm and every SWA parameter/workspace before any caller storage is written;
-// the formal residual, current KV row, observations and next pre commit only after
-// every numerical stage succeeded.
+// P0043 single-token SWA sublayer composition. The metadata, capacity and content
+// checks serve the Block entry preflight; evaluation relies on each stage checking
+// the encodings it consumes.
 namespace df::attn {
 namespace {
 
@@ -276,8 +276,6 @@ void validate_parameter_contents(const SwaSublayerParams& params) {
   validate_suffix_parameter_contents(params);
 }
 
-// The order matches the original entry so the first rejected material does not
-// change when the parameter-only adapter is used by a composing caller.
 void validate_contents(std::span<const std::uint16_t> residual,
                        std::span<const std::uint32_t> incoming_pre,
                        std::span<const std::uint16_t> history,
@@ -289,29 +287,7 @@ void validate_contents(std::span<const std::uint16_t> residual,
   validate_suffix_parameter_contents(params);
 }
 
-SwaAttentionWorkspace attention_work(const SwaAttentionWorkspace& work,
-                                     const Counts& size) {
-  return {work.projection,
-          work.projected_q_bf16.first(size.q_count),
-          work.projected_kv_bf16.first(size.head_dim),
-          df::core::RopeWorkspace{
-              work.forward_rope.rotated_bits.first(product(size.heads + 1, kRopeWidth))},
-          df::core::RopeWorkspace{
-              work.inverse_rope.rotated_bits.first(product(size.heads, kRopeWidth))},
-          work.rotated_q_bf16.first(size.q_count),
-          work.rotated_kv_bf16.first(size.head_dim),
-          work.kv_codes.first(size.head_dim),
-          work.kv_scales.first(size.head_dim / 32),
-          work.current_kv_bf16.first(size.head_dim),
-          work.window_bf16.first(product(size.rows, size.head_dim)),
-          work.indices.first(size.slots),
-          work.attention,
-          work.attention_bf16.first(size.q_count),
-          work.inverse_bf16.first(size.q_count),
-          work.output_projection,
-          work.hidden_bf16.first(size.d)};
-}
-
+// With a trace, the observed BF16 stages land directly in the trace spans.
 std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
@@ -320,55 +296,33 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
     std::span<std::uint16_t> current_kv_out,
     const detail::SwaSublayerTrace* trace, detail::SwaAttentionShape shape,
     unsigned max_precision) {
-  const SwaSublayerParams params_snapshot = params;
-  const SwaSublayerWorkspace work_snapshot = work;
-  const detail::SwaSublayerTrace trace_snapshot =
-      trace == nullptr ? detail::SwaSublayerTrace{} : *trace;
-  const detail::SwaSublayerTrace* active_trace =
-      trace == nullptr ? nullptr : &trace_snapshot;
+  const std::size_t d = shape.d;
+  const detail::SwaSublayerTrace stages =
+      trace != nullptr ? *trace
+                       : detail::SwaSublayerTrace{{}, {}, work.collapsed_bf16,
+                                                  work.normalized_bf16, work.swa_hidden_bf16};
+  assert(params.hc.dim == d && residual.size() == df::core::kMhcCopies * d);
+  assert(stages.collapsed_bf16.size() >= d && stages.normalized_bf16.size() >= d &&
+         stages.swa_hidden_bf16.size() >= d);
+  assert(trace == nullptr || (trace->post_bits.size() >= df::core::kMhcCopies &&
+                              trace->comb_bits.size() >=
+                                  df::core::kMhcCopies * df::core::kMhcCopies));
 
-  const Counts size =
-      counts(shape, position, history.size(), max_precision);
-  validate_metadata(residual, incoming_pre, params_snapshot, size);
-  check_capacity(work_snapshot, out, current_kv_out, active_trace, size);
-  validate_contents(residual, incoming_pre, history, params_snapshot);
+  const auto collapsed = stages.collapsed_bf16.first(d);
+  const auto normalized = stages.normalized_bf16.first(d);
+  const auto hidden = stages.swa_hidden_bf16.first(d);
 
-  const auto collapsed = work_snapshot.collapsed_bf16.first(size.d);
-  const auto normalized = work_snapshot.normalized_bf16.first(size.d);
-  const auto hidden = work_snapshot.swa_hidden_bf16.first(size.d);
-  const auto current = work_snapshot.current_kv_bf16.first(size.head_dim);
-  const auto expanded = work_snapshot.post.expanded_bits.first(size.length);
-  const auto mixed = work_snapshot.post.mixed_bits.first(size.length);
-  const auto merged = work_snapshot.post.merged_bits.first(size.length);
+  const df::core::HcMixes mixes = df::core::hc_mixes(residual, params.hc);
+  df::core::hc_pre(residual, incoming_pre, work.pre, collapsed);
+  df::core::rms_norm(collapsed, params.norm_weight, work.norm, normalized);
+  detail::evaluate_swa_attention(normalized, position, history, params.attention,
+                                 work.attention, hidden, current_kv_out, nullptr, shape,
+                                 max_precision);
+  df::core::hc_post(hidden, residual, mixes.post_bits, mixes.comb_bits, work.post, out);
 
-  const df::core::HcMixes mixes =
-      df::core::hc_mixes(residual, params_snapshot.hc);
-  df::core::hc_pre(residual, incoming_pre,
-                   df::core::HcPreWorkspace{
-                       work_snapshot.pre.collapsed_bits.first(size.d)},
-                   collapsed);
-  df::core::rms_norm(collapsed, params_snapshot.norm_weight,
-                     df::core::RmsNormWorkspace{
-                         work_snapshot.norm.normalized_bits.first(size.d),
-                         work_snapshot.norm.weighted_bits.first(size.d)},
-                     normalized);
-  detail::evaluate_swa_attention(
-      normalized, position, history, params_snapshot.attention,
-      attention_work(work_snapshot.attention, size), hidden, current, nullptr, shape,
-      max_precision);
-  df::core::hc_post(hidden, residual, mixes.post_bits, mixes.comb_bits,
-                    df::core::HcPostWorkspace{expanded, mixed, merged},
-                    out.first(size.length));
-
-  std::copy_n(current.begin(), size.head_dim, current_kv_out.begin());
-  if (active_trace != nullptr) {
-    std::copy(mixes.post_bits.begin(), mixes.post_bits.end(),
-              trace_snapshot.post_bits.begin());
-    std::copy(mixes.comb_bits.begin(), mixes.comb_bits.end(),
-              trace_snapshot.comb_bits.begin());
-    std::copy_n(collapsed.begin(), size.d, trace_snapshot.collapsed_bf16.begin());
-    std::copy_n(normalized.begin(), size.d, trace_snapshot.normalized_bf16.begin());
-    std::copy_n(hidden.begin(), size.d, trace_snapshot.swa_hidden_bf16.begin());
+  if (trace != nullptr) {
+    std::copy(mixes.post_bits.begin(), mixes.post_bits.end(), trace->post_bits.begin());
+    std::copy(mixes.comb_bits.begin(), mixes.comb_bits.end(), trace->comb_bits.begin());
   }
   return mixes.pre_bits;
 }
@@ -385,11 +339,6 @@ SwaSublayerCounts validate_swa_sublayer_metadata(
   const Counts size = counts(shape, position, history.size(), max_precision);
   validate_metadata(residual, incoming_pre, params, size);
   return size;
-}
-
-void check_swa_sublayer_workspace_capacity(
-    const SwaSublayerWorkspace& work, const SwaSublayerCounts& counts_value) {
-  require_workspace_capacity(counts_value, work, nullptr);
 }
 
 void check_swa_sublayer_capacity(const SwaSublayerWorkspace& work,

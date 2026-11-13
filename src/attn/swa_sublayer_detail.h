@@ -14,9 +14,8 @@
 // max_precision reaches only the SWA certification budget; mHC and RMSNorm keep
 // their fixed budgets, so exhausting it does not demonstrate mHC exhaustion.
 //
-// P0044 adds the metadata/capacity/contents split used by the block union
-// preflight. The split is additive: the ordinary and observed sublayer entries
-// keep their previous order and rejected-argument behavior.
+// The metadata, capacity and content checks serve the Block entry preflight
+// (P0044); the sublayer evaluation does not repeat them.
 namespace df::attn::detail {
 
 struct SwaSublayerTrace {
@@ -24,7 +23,7 @@ struct SwaSublayerTrace {
   std::span<std::uint16_t> collapsed_bf16, normalized_bf16, swa_hidden_bf16;
 };
 
-// Effective dimensions and window counts reported by the metadata preflight.
+// Effective dimensions and window counts reported by the metadata check.
 struct SwaSublayerCounts {
   std::size_t d, q_rank, heads, head_dim, groups, o_rank;
   std::size_t q_count, group_k, middle;
@@ -38,9 +37,6 @@ SwaSublayerCounts validate_swa_sublayer_metadata(
     std::span<const std::uint16_t> history, const SwaSublayerParams& params,
     SwaAttentionShape shape = kSwaModelShape,
     unsigned max_precision = 12288);
-
-void check_swa_sublayer_workspace_capacity(const SwaSublayerWorkspace& work,
-                                           const SwaSublayerCounts& counts);
 
 void check_swa_sublayer_capacity(const SwaSublayerWorkspace& work,
                                  std::span<std::uint16_t> out,

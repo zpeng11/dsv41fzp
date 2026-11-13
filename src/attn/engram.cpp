@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -17,10 +18,9 @@
 #include <stdexcept>
 
 // P0045 production scalar layer.1 Engram consumption under docs/BLOCK.md.
-// The ordinary and observing entries share one core: all external metadata,
-// capacities and counts are checked first, every external payload is then
-// validated, and caller outputs commit only after
-// the complete numerical path has succeeded.
+// The ordinary and observing entries share one core. The metadata and content
+// checks serve the Block entry preflight; evaluation checks only the encodings it
+// consumes directly and leaves the row codes and wkv to their stages.
 namespace df::attn {
 namespace {
 
@@ -42,6 +42,12 @@ std::size_t product(std::size_t left, std::size_t right, const char* message) {
   return left * right;
 }
 
+Counts sizes(detail::EngramShape shape) noexcept {
+  const std::size_t hidden = detail::kEngramCopies * shape.d;
+  return {shape.d, shape.c, shape.j, hidden, shape.c * shape.j,
+          shape.c * (shape.j / kGroup), hidden + shape.d};
+}
+
 Counts counts(detail::EngramShape shape) {
   if (shape.d == 0 || shape.c == 0 || shape.j == 0) {
     throw std::invalid_argument("Engram D, C and J must be positive");
@@ -52,14 +58,8 @@ Counts counts(detail::EngramShape shape) {
   if (shape.d > kStatisticLimit) {
     throw std::invalid_argument("Engram D must be at most 2**24");
   }
-  Counts size{shape.d, shape.c, shape.j, 0, 0, 0, 0};
-  size.hidden = product(detail::kEngramCopies, shape.d, "Engram H*D count overflows size_t");
-  size.key_length = product(shape.c, shape.j, "Engram C*J count overflows size_t");
-  size.scale_length = product(shape.c, shape.j / kGroup,
-                              "Engram row-scale count overflows size_t");
-  size.n = product(detail::kEngramCopies + 1, shape.d,
-                   "Engram (H+1)*D count overflows size_t");
-  return size;
+  (void)product(shape.c, shape.j, "Engram C*J count overflows size_t");
+  return sizes(shape);
 }
 
 template <class T>
@@ -168,8 +168,6 @@ void check_parameter_contents(const EngramParams& params) {
   check_gate_contents(params);
 }
 
-// Keeps the original first-rejection order: the residual is checked between the
-// row material and the gate weights.
 void check_contents(std::span<const std::uint16_t> residual,
                     const EngramParams& params) {
   check_row_contents(params);
@@ -209,8 +207,7 @@ std::uint32_t divide_checked(std::uint32_t numerator, std::uint32_t denominator,
   return result;
 }
 
-void commit_trace(std::span<const std::uint16_t> rows, std::span<const std::uint16_t> kv,
-                  const std::array<std::uint32_t, detail::kEngramCopies>& h_mean,
+void commit_trace(const std::array<std::uint32_t, detail::kEngramCopies>& h_mean,
                   const std::array<std::uint32_t, detail::kEngramCopies>& h_denominator,
                   const std::array<std::uint32_t, detail::kEngramCopies>& h_inverse,
                   const std::array<std::uint32_t, detail::kEngramCopies>& key_mean,
@@ -222,10 +219,7 @@ void commit_trace(std::span<const std::uint16_t> rows, std::span<const std::uint
                   const std::array<std::uint32_t, detail::kEngramCopies>& dot,
                   const std::array<std::uint32_t, detail::kEngramCopies>& root,
                   const std::array<std::uint32_t, detail::kEngramCopies>& gate,
-                  std::span<const std::uint32_t> merged,
                   const detail::EngramTrace& trace) {
-  std::copy(rows.begin(), rows.end(), trace.rows_bf16.begin());
-  std::copy(kv.begin(), kv.end(), trace.kv_bf16.begin());
   std::copy(h_mean.begin(), h_mean.end(), trace.h_mean_bits.begin());
   std::copy(h_denominator.begin(), h_denominator.end(), trace.h_denominator_bits.begin());
   std::copy(h_inverse.begin(), h_inverse.end(), trace.h_inverse_bits.begin());
@@ -239,37 +233,51 @@ void commit_trace(std::span<const std::uint16_t> rows, std::span<const std::uint
   std::copy(dot.begin(), dot.end(), trace.dot_bits.begin());
   std::copy(root.begin(), root.end(), trace.sqrt_bits.begin());
   std::copy(gate.begin(), gate.end(), trace.gate_bits.begin());
-  std::copy(merged.begin(), merged.end(), trace.merged_bits.begin());
 }
 
+// With a trace, the row, projection and merge stages land directly in the trace spans.
 void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
               EngramWorkspace work, std::span<std::uint16_t> out,
               const detail::EngramTrace* trace, detail::EngramShape shape,
               unsigned max_precision) {
-  const EngramParams params_snapshot = params;
-  const EngramWorkspace work_snapshot = work;
-  const detail::EngramTrace trace_snapshot =
-      trace != nullptr ? *trace : detail::EngramTrace{};
-  const detail::EngramTrace* const observation = trace != nullptr ? &trace_snapshot : nullptr;
+  const Counts size = sizes(shape);
+  assert(shape.d != 0 && shape.c != 0 && shape.j != 0 && shape.d % kGroup == 0 &&
+         shape.j % kGroup == 0 && shape.d <= kStatisticLimit);
+  assert(max_precision == 0 || df::core::detail::fixed::valid_precision(max_precision));
+  assert(params.wkv.n == size.n && params.wkv.k == size.key_length &&
+         residual.size() == size.hidden && params.rows.hash_ids.size() == size.c &&
+         params.rows.w_codes.size() == size.key_length &&
+         params.rows.scales.size() == size.scale_length &&
+         params.q_weight_bf16.size() == size.hidden &&
+         params.k_weight_bf16.size() == size.hidden);
+  assert(std::all_of(params.rows.hash_ids.begin(), params.rows.hash_ids.end(),
+                     [](std::int64_t row) {
+                       return row >= 0 &&
+                              static_cast<std::uint64_t>(row) < detail::kEngramTableRows;
+                     }));
+  const auto rows_bf16 = trace != nullptr ? trace->rows_bf16 : work.rows_bf16;
+  const auto kv_bf16 = trace != nullptr ? trace->kv_bf16 : work.kv_bf16;
+  const auto merged_bits = trace != nullptr ? trace->merged_bits : work.merged_bits;
+  assert(rows_bf16.size() >= size.key_length && kv_bf16.size() >= size.n &&
+         merged_bits.size() >= size.hidden && out.size() >= size.hidden &&
+         work.wkv_linear.input_codes.size() >= size.key_length &&
+         work.wkv_linear.input_scales.size() >= size.scale_length);
+  require_finite_bf16(residual, "Engram residual contains nonfinite BF16 values");
+  check_gate_contents(params);
 
-  const Counts size = counts(shape);
-  check_metadata(residual, params_snapshot, work_snapshot, out, observation, size);
-  check_precision(max_precision);
-  check_contents(residual, params_snapshot);
-
-  const auto rows = work_snapshot.rows_bf16.first(size.key_length);
-  const auto input_codes = work_snapshot.wkv_linear.input_codes.first(size.key_length);
-  const auto input_scales = work_snapshot.wkv_linear.input_scales.first(size.scale_length);
-  const auto kv = work_snapshot.kv_bf16.first(size.n);
-  const auto merged = work_snapshot.merged_bits.first(size.hidden);
+  const auto rows = rows_bf16.first(size.key_length);
+  const auto input_codes = work.wkv_linear.input_codes.first(size.key_length);
+  const auto input_scales = work.wkv_linear.input_scales.first(size.scale_length);
+  const auto kv = kv_bf16.first(size.n);
+  const auto merged = merged_bits.first(size.hidden);
 
   const std::array<std::size_t, 2> data_shape{size.c, size.j};
   const std::array<std::size_t, 2> scale_shape{size.c, size.j / kGroup};
-  df::quant::dequantize_engram(params_snapshot.rows.w_codes, data_shape,
-                               params_snapshot.rows.scales, scale_shape, rows);
+  df::quant::dequantize_engram(params.rows.w_codes, data_shape,
+                               params.rows.scales, scale_shape, rows);
   require_finite_bf16(rows, "Engram row dequantization produced nonfinite BF16 values");
 
-  df::quant::fp8_linear(rows, params_snapshot.wkv,
+  df::quant::fp8_linear(rows, params.wkv,
                         df::quant::Fp8LinearWorkspace{input_codes, input_scales}, kv);
   require_finite_bf16(kv, "Engram wkv projection produced nonfinite BF16 values");
 
@@ -319,8 +327,8 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
 
     std::uint32_t accumulator = 0;
     for (std::size_t index = 0; index < size.d; ++index) {
-      const std::uint32_t qk = multiply_checked(widen(params_snapshot.q_weight_bf16[offset + index]),
-                                                widen(params_snapshot.k_weight_bf16[offset + index]),
+      const std::uint32_t qk = multiply_checked(widen(params.q_weight_bf16[offset + index]),
+                                                widen(params.k_weight_bf16[offset + index]),
                                                 "qk product");
       const std::uint32_t gated = multiply_checked(widen(residual[offset + index]), qk,
                                                    "gated query product");
@@ -352,10 +360,9 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
   for (std::size_t index = 0; index < size.hidden; ++index) {
     out[index] = df::quant::detail::bf16_rne(merged[index]);
   }
-  if (observation != nullptr) {
-    commit_trace(rows, kv, h_mean, h_denominator, h_inverse, key_mean, key_denominator,
-                 key_inverse, rstd, accumulator_bits, dot_rstd, dot, root, gate, merged,
-                 *observation);
+  if (trace != nullptr) {
+    commit_trace(h_mean, h_denominator, h_inverse, key_mean, key_denominator, key_inverse,
+                 rstd, accumulator_bits, dot_rstd, dot, root, gate, *trace);
   }
 }
 

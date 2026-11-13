@@ -2,13 +2,14 @@
 
 #include "sparse_attention_detail.h"
 #include "../core/router_detail.h"
+#include "../core/router_fixed.h"
 #include "../quant/detail.h"
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 
 namespace df::attn {
@@ -19,7 +20,6 @@ constexpr std::uint32_t kInf = 0x7F800000u;
 constexpr std::uint32_t kMask = 0xFF800000u;
 constexpr std::uint32_t kOne = 0x3F800000u;
 using Work = SparseAttentionWorkspace;
-using Trace = detail::SparseAttentionTrace;
 using Field = std::span<std::uint32_t> Work::*;
 constexpr std::array<Field, 10> kFields{
     &Work::score_bits, &Work::exp_bits, &Work::max_bits, &Work::rescale_bits,
@@ -27,19 +27,12 @@ constexpr std::array<Field, 10> kFields{
     &Work::normalized_bits, &Work::sink_exp_bits, &Work::normalizer_bits};
 
 struct Counts {
-  std::size_t output, kv, slots, blocks, slot_values, block_values, heads;
+  std::size_t output, slots, blocks, slot_values, block_values, heads;
   std::array<std::size_t, 10> fields() const {
     return {slot_values, slot_values, block_values, block_values, block_values,
             block_values, output, output, heads, heads};
   }
 };
-
-std::size_t product(std::size_t left, std::size_t right) {
-  if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
-    throw std::invalid_argument("sparse attention count overflows size_t");
-  }
-  return left * right;
-}
 
 bool finite(std::uint32_t bits) noexcept {
   return (bits & 0x7FFFFFFFu) < kInf;
@@ -65,60 +58,26 @@ std::int64_t order(std::uint32_t bits) noexcept {
   return (bits & kSign) != 0 ? -magnitude : magnitude;
 }
 
-Counts counts(detail::Shape shape, std::size_t rows, std::size_t slots,
-              unsigned max_precision) {
-  if (shape.heads == 0 || shape.heads > kAttentionHeads ||
-      shape.head_dim == 0 || shape.head_dim > kAttentionHeadDim ||
-      shape.kv_row_limit > kAttentionKvRows || shape.slot_limit > kAttentionSlots ||
-      rows > shape.kv_row_limit || slots > shape.slot_limit ||
-      !finite(shape.scale_bits) || shape.scale_bits == 0 || (shape.scale_bits & kSign) != 0) {
-    throw std::invalid_argument("sparse attention shape or capacity is outside its domain");
-  }
-  bool valid_precision = max_precision == 0;
-  for (unsigned precision = 192; precision <= 12288; precision *= 2) {
-    valid_precision = valid_precision || precision == max_precision;
-  }
-  if (!valid_precision) {
-    throw std::invalid_argument("sparse attention precision must be zero or 192 doubled through 12288");
-  }
+Counts counts(detail::Shape shape, std::size_t slots) {
   const std::size_t blocks = slots / kAttentionBlock + (slots % kAttentionBlock != 0);
-  return {product(shape.heads, shape.head_dim), product(rows, shape.head_dim), slots,
-          blocks, product(shape.heads, slots), product(shape.heads, blocks), shape.heads};
+  return {shape.heads * shape.head_dim, slots, blocks, shape.heads * slots,
+          shape.heads * blocks, shape.heads};
 }
 
-void check_work(Work work, const Counts& size) {
+[[maybe_unused]] bool holds(const Work& work, const Counts& size) {
   const auto lengths = size.fields();
   for (std::size_t i = 0; i < kFields.size(); ++i) {
     if ((work.*kFields[i]).size() < lengths[i]) {
-      throw std::invalid_argument("sparse attention workspace or trace capacity is too small");
+      return false;
     }
   }
-  if (work.weight_bf16.size() < size.slot_values) {
-    throw std::invalid_argument("sparse attention weight capacity is too small");
-  }
+  return work.weight_bf16.size() >= size.slot_values;
 }
 
-bool validate(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
-              std::size_t rows, std::span<const std::int32_t> indices,
-              std::span<const std::uint32_t> sink, Work work,
-              std::span<std::uint16_t> out, const Trace* trace,
-              detail::Shape shape, const Counts& size) {
-  if (q.size() != size.output || kv.size() != size.kv || sink.size() != shape.heads ||
-      out.size() < size.output) {
-    throw std::invalid_argument("sparse attention lengths do not match the declared layout");
-  }
-  check_work(work, size);
-  if (trace != nullptr) {
-    check_work(*trace, size);
-  }
-
-  bool selected = false;
-  for (const auto index : indices) {
-    if (index < -1 || (index >= 0 && static_cast<std::size_t>(index) >= rows)) {
-      throw std::invalid_argument("sparse attention index must be -1 or a declared KV row");
-    }
-    selected = selected || index != -1;
-  }
+// Q and the sink are consumed whole; KV rows are consumed only where selected.
+bool check_contents(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
+                    std::span<const std::int32_t> indices,
+                    std::span<const std::uint32_t> sink, std::size_t head_dim) {
   for (const auto bits : q) {
     if ((bits & 0x7F80u) == 0x7F80u) {
       throw std::invalid_argument("sparse attention Q must be finite BF16");
@@ -127,12 +86,14 @@ bool validate(std::span<const std::uint16_t> q, std::span<const std::uint16_t> k
   for (const auto bits : sink) {
     require_finite(bits);
   }
+  bool selected = false;
   for (const auto index : indices) {
     if (index == -1) {
       continue;
     }
-    const std::size_t offset = static_cast<std::size_t>(index) * shape.head_dim;
-    for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
+    selected = true;
+    const std::size_t offset = static_cast<std::size_t>(index) * head_dim;
+    for (std::size_t channel = 0; channel < head_dim; ++channel) {
       if ((kv[offset + channel] & 0x7F80u) == 0x7F80u) {
         throw std::invalid_argument("sparse attention selected KV must be finite BF16");
       }
@@ -231,39 +192,41 @@ void compute(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv
   }
 }
 
-void commit(Work work, std::span<std::uint16_t> out, const Trace* trace, const Counts& size) {
-  for (std::size_t index = 0; index < size.output; ++index) {
-    out[index] = df::quant::detail::bf16_rne(work.normalized_bits[index]);
-  }
-  if (trace != nullptr) {
-    const auto lengths = size.fields();
-    for (std::size_t i = 0; i < kFields.size(); ++i) {
-      std::copy_n((work.*kFields[i]).begin(), lengths[i], ((*trace).*kFields[i]).begin());
-    }
-    std::copy_n(work.weight_bf16.begin(), size.slot_values, trace->weight_bf16.begin());
-  }
-}
-
 }  // namespace
 
 namespace detail {
 
+// With a trace the observation spans serve as the workspace, so every stage
+// lands there directly.
 void evaluate_sparse_attention(std::span<const std::uint16_t> q,
-                               std::span<const std::uint16_t> kv, std::size_t kv_rows,
+                               std::span<const std::uint16_t> kv,
+                               [[maybe_unused]] std::size_t kv_rows,
                                std::span<const std::int32_t> indices,
                                std::span<const std::uint32_t> sink,
                                SparseAttentionWorkspace work, std::span<std::uint16_t> out,
                                const SparseAttentionTrace* trace, Shape shape,
                                unsigned max_precision) {
-  const Trace observation = trace != nullptr ? *trace : Trace{};
-  const Trace* observer = trace != nullptr ? &observation : nullptr;
-  const Counts size = counts(shape, kv_rows, indices.size(), max_precision);
-  const bool selected = validate(q, kv, kv_rows, indices, sink, work, out, observer, shape, size);
-  initialize(work, size);
+  const Work target = trace != nullptr ? *trace : work;
+  const Counts size = counts(shape, indices.size());
+  assert(shape.heads != 0 && shape.heads <= kAttentionHeads && shape.head_dim != 0 &&
+         shape.head_dim <= kAttentionHeadDim && shape.kv_row_limit <= kAttentionKvRows &&
+         shape.slot_limit <= kAttentionSlots && kv_rows <= shape.kv_row_limit &&
+         indices.size() <= shape.slot_limit);
+  assert(finite(shape.scale_bits) && shape.scale_bits != 0 && (shape.scale_bits & kSign) == 0);
+  assert(max_precision == 0 || df::core::detail::fixed::valid_precision(max_precision));
+  assert(q.size() == size.output && kv.size() == kv_rows * shape.head_dim &&
+         sink.size() == shape.heads && out.size() >= size.output && holds(target, size));
+  assert(std::all_of(indices.begin(), indices.end(), [kv_rows](std::int32_t index) {
+    return index == -1 || (index >= 0 && static_cast<std::size_t>(index) < kv_rows);
+  }));
+  const bool selected = check_contents(q, kv, indices, sink, shape.head_dim);
+  initialize(target, size);
   if (selected) {
-    compute(q, kv, indices, sink, work, shape, size, max_precision);
+    compute(q, kv, indices, sink, target, shape, size, max_precision);
   }
-  commit(work, out, observer, size);
+  for (std::size_t index = 0; index < size.output; ++index) {
+    out[index] = df::quant::detail::bf16_rne(target.normalized_bits[index]);
+  }
 }
 
 void trace_sparse_attention(std::span<const std::uint16_t> q,

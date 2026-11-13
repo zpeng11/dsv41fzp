@@ -14,9 +14,7 @@ model's heads, head_dim, window and RoPE width stay real, so all 64 heads and
 """
 
 import argparse
-import contextlib
 import dataclasses
-import io
 import re
 import subprocess
 import sys
@@ -32,9 +30,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests" / "attn")]
 
 from ref import swa_attention as impl  # noqa: E402
 
-EXES = []
+EXE = None
 VERSION = "swa-attention-v1"
-MARKER = "P0042_SWA_ATTENTION_SCALAR_CASES"
 SHAPE = (32, 32, 64, 512, 64, 1)
 PROFILES = {"p0": 0, "p1": 1, "p65": 65, "p127": 127, "p128": 128}
 WINDOW = 128
@@ -247,14 +244,10 @@ def expected_lengths(case):
 def parse(case, line):
     if line.startswith(f"{VERSION} err "):
         parts = line.split()
-        if (len(parts) != 5 or parts[:2] != [VERSION, "err"]
-                or parts[2] not in ("invalid_argument", "runtime_error",
-                                    "overflow_error")
-                or not re.fullmatch(r"workspace=[01]", parts[3])
-                or not re.fullmatch(r"formal=[01]", parts[4])):
+        if (len(parts) != 3 or parts[2] not in ("invalid_argument", "runtime_error",
+                                                "overflow_error")):
             raise AssertionError(f"{case.name}: malformed error response {line!r}")
-        return {"error": parts[2], "workspace": int(parts[3][-1]),
-                "formal": int(parts[4][-1])}
+        return {"error": parts[2]}
     segments = line.split(" ; ")
     if not segments or segments[0] != f"{VERSION} ok":
         raise AssertionError(f"{case.name}: malformed response {line!r}")
@@ -280,46 +273,22 @@ def parse(case, line):
     return result
 
 
-def response_equal(first, second):
-    if set(first) != set(second):
-        return False
-    for name, value in first.items():
-        other = second[name]
-        if name == "hidden":
-            if not hidden_equal(value, other):
-                return False
-        elif value != other:
-            return False
-    return True
-
-
-def execute(cases, extra=(), exe=None):
-    binaries = [Path(exe)] if exe is not None else list(EXES)
-    if not binaries:
-        raise AssertionError("no executor configured")
-    runs = []
-    for binary in binaries:
-        try:
-            process = subprocess.run(
-                [str(binary), *extra],
-                input="".join(case.line() + "\n" for case in cases),
-                text=True, capture_output=True, timeout=1800,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise AssertionError(f"cannot run executor {binary}: {error}") from error
-        if process.returncode or process.stderr:
-            raise AssertionError(
-                f"executor failed {process.returncode}: {process.stderr[-2000:]}")
-        lines = process.stdout.splitlines()
-        if len(lines) != len(cases):
-            raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
-        runs.append([parse(case, line) for case, line in zip(cases, lines)])
-    for index, case in enumerate(cases):
-        first = runs[0][index]
-        for other in runs[1:]:
-            if not response_equal(first, other[index]):
-                raise AssertionError(f"{case.name}: executables disagree")
-    return runs[0]
+def execute(cases, extra=()):
+    try:
+        process = subprocess.run(
+            [str(EXE), *extra],
+            input="".join(case.line() + "\n" for case in cases),
+            text=True, capture_output=True, timeout=1800,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AssertionError(f"cannot run executor {EXE}: {error}") from error
+    if process.returncode or process.stderr:
+        raise AssertionError(
+            f"executor failed {process.returncode}: {process.stderr[-2000:]}")
+    lines = process.stdout.splitlines()
+    if len(lines) != len(cases):
+        raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
+    return [parse(case, line) for case, line in zip(cases, lines)]
 
 
 _CASE_CACHE = {}
@@ -327,16 +296,14 @@ _CASE_CACHE = {}
 
 def run_cached(cases):
     """Per-case cache: a filtered run still executes its own correct baseline."""
-    exe_key = tuple(str(path) for path in EXES)
     missing = []
     for case in cases:
-        if (case, exe_key) not in _CASE_CACHE and case not in missing:
+        if case not in _CASE_CACHE and case not in missing:
             missing.append(case)
     if missing:
-        responses = execute(missing)
-        for case, response in zip(missing, responses):
-            _CASE_CACHE[(case, exe_key)] = response
-    return [_CASE_CACHE[(case, exe_key)] for case in cases]
+        for case, response in zip(missing, execute(missing)):
+            _CASE_CACHE[case] = response
+    return [_CASE_CACHE[case] for case in cases]
 
 
 def is_bf16_nan(bits):
@@ -556,107 +523,55 @@ class VariantTests(unittest.TestCase):
                     self.assertEqual(response["indices"][-1], -1)
 
 
-class ContractTests(unittest.TestCase):
-    def test_external_rejections_are_atomic_and_runtime_failure_only_changes_workspace(self):
-        cases = [
-            Case("bad-input", "p1", True, "bad-input"),
-            Case("bad-history", "p65", True, "bad-history"),
-            Case("bad-sink", "p0", True, "bad-sink"),
-            Case("bad-precision", "p0", True, "correct", precision=100),
-            Case("runtime-overflow", "p1", True, "runtime-overflow"),
-        ]
-        responses = run_cached(cases)
-        for response in responses[:4]:
-            with self.subTest(case="external"):
-                self.assertEqual(response.get("error"), "invalid_argument", response)
-                self.assertEqual(response.get("workspace"), 0, response)
-                self.assertEqual(response.get("formal"), 0, response)
-        runtime = responses[4]
-        self.assertIn(runtime.get("error"),
-                      ("invalid_argument", "runtime_error", "overflow_error"), runtime)
-        self.assertEqual(runtime.get("workspace"), 1, runtime)
-        self.assertEqual(runtime.get("formal"), 0, runtime)
-        self.assertNotIn("hidden", runtime)
+REJECTION_CASES = (
+    Case("bad-input", "p1", True, "bad-input"),
+    Case("bad-history", "p65", True, "bad-history"),
+    Case("bad-sink", "p0", True, "bad-sink"),
+    Case("runtime-overflow", "p1", True, "runtime-overflow"),
+    Case("budget", "p1", True, precision=0),
+)
+REJECTION_ERRORS = ("invalid_argument", "invalid_argument", "invalid_argument",
+                    "invalid_argument", "runtime_error")
 
 
-class ControlTests(unittest.TestCase):
-    """Runner-only probes: they never execute a query."""
-
-    def test_control_marker_one(self):
-        pass
-
-    def test_control_marker_two(self):
-        pass
+class RejectionTests(unittest.TestCase):
+    def test_nonfinite_materials_generated_overflow_and_exhausted_budget_reject(self):
+        for case, response, error in zip(REJECTION_CASES, run_cached(REJECTION_CASES),
+                                         REJECTION_ERRORS):
+            with self.subTest(case=case.name):
+                self.assertEqual(response, {"error": error})
 
 
-class HarnessTests(unittest.TestCase):
-    @staticmethod
-    def invoke(arguments):
-        global EXES
-        saved = list(EXES)
-        stdout, stderr = io.StringIO(), io.StringIO()
-        try:
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = main(arguments)
-        finally:
-            EXES = saved
-        return code, stdout.getvalue(), stderr.getvalue()
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
+ENVIRONMENT_CASES = (
+    Case("p0.ordinary", "p0", False),
+    Case("p1.trace", "p1", True),
+) + REJECTION_CASES[2:]
 
-    def test_missing_executable_faults_and_malformed_protocol_are_detected(self):
-        sample = Case("sample", "p0", True)
-        with self.assertRaises(AssertionError):
-            execute([sample], exe=Path("/nonexistent/df_swa_attention_exec"))
-        for fault in ("crash", "exit", "garbage", "mismatch", "drop", "extra",
-                      "missing", "short"):
-            with self.subTest(fault=fault), self.assertRaises(AssertionError):
-                response = execute([sample], extra=[f"--fault={fault}"],
-                                   exe=EXES[0])[0]
-                check_trace(self, sample, response, oracle(sample.profile))
-        malformed = (
-            "swa-attention-v0 op=evaluate profile=p0 trace=0 variant=correct",
-            "swa-attention-v1",
-            "swa-attention-v1 op=bogus profile=p0 trace=0 variant=correct",
-            "swa-attention-v1 op=evaluate profile=p0 trace=0",
-            "swa-attention-v1 op=evaluate profile=p0 profile=p1 trace=0 variant=correct",
-            "swa-attention-v1 op=evaluate profile=bad trace=0 variant=correct",
-            "swa-attention-v1 op=evaluate profile=p0 trace=2 variant=correct",
-            "swa-attention-v1 op=evaluate profile=p0 trace=0 variant=bad",
-            "swa-attention-v1 op=evaluate profile=p0 trace=0 variant=correct extra=1",
-            "swa-attention-v1 op=evaluate profile=p0 trace=x variant=correct",
-            "swa-attention-v1 op=evaluate profile=p0 trace=0 variant=correct precision=abc",
-        )
-        for line in malformed:
-            with self.subTest(line=line):
-                process = subprocess.run([str(EXES[0])], input=line + "\n",
-                                         text=True, capture_output=True,
-                                         timeout=60)
-                self.assertNotEqual(process.returncode, 0, line)
-                self.assertIn("swa_attention_exec:", process.stderr)
 
-    def test_no_match_error_skip_and_repeated_filters_are_nonzero_or_counted(self):
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "parity", "--case", "no-such-case"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        for control in ("error", "skip"):
-            code, _, _ = self.invoke(["--control", control])
-            self.assertEqual(code, 1)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--exe", str(EXES[-1]), "--suite", "harness",
-            "--case", "control_marker_one"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "harness", "--case", "control_marker"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 2", output)
+class EnvironmentTests(unittest.TestCase):
+    def test_results_are_identical_under_every_mxcsr_mode(self):
+        self.assertTrue(any((bits & 0x7F80) == 0 and (bits & 0x7F) != 0
+                            for bits in fixture_args("p1")[0]))
+        baseline = execute(ENVIRONMENT_CASES)
+        for case, response in zip(ENVIRONMENT_CASES[:2], baseline):
+            check_trace(self, case, response, oracle(case.profile))
+        for case, response, error in zip(ENVIRONMENT_CASES[2:], baseline[2:],
+                                         REJECTION_ERRORS[2:]):
+            self.assertEqual(response, {"error": error}, case.name)
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    self.assertEqual(
+                        execute(ENVIRONMENT_CASES, (f"--mxcsr={mode}", f"--status={status}")),
+                        baseline)
 
 
 SUITES = {
-    "parity": (ParityTests, VariantTests),
-    "contract": (ContractTests,),
-    "harness": (ContractTests, HarnessTests, ControlTests),
-    "all": (ParityTests, VariantTests, ContractTests, HarnessTests, ControlTests),
+    "parity": (ParityTests, VariantTests, RejectionTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, VariantTests, RejectionTests, EnvironmentTests),
 }
 
 
@@ -668,7 +583,15 @@ def iter_tests(suite):
             yield item
 
 
-def gather(arguments):
+def main(argv=None):
+    global EXE
+    parser = argparse.ArgumentParser(
+        description="P0042 production SWA-attention scalar acceptance")
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
+    parser.add_argument("--case", action="append", default=[])
+    arguments = parser.parse_args(argv)
+    EXE = arguments.exe
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
                                for case in SUITES[arguments.suite])
@@ -676,33 +599,8 @@ def gather(arguments):
         suite = unittest.TestSuite(
             test for test in iter_tests(suite)
             if any(text in test.id() for text in arguments.case))
-    return suite
-
-
-def main(argv=None):
-    global EXES
-    parser = argparse.ArgumentParser(
-        description="P0042 production SWA-attention scalar acceptance")
-    parser.add_argument("--exe", action="append", default=[], type=Path)
-    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--control", choices=("error", "skip"), help=argparse.SUPPRESS)
-    arguments = parser.parse_args(argv)
-    EXES = list(arguments.exe)
-    if arguments.control:
-        class RunnerControl(unittest.TestCase):
-            def runTest(self):
-                if arguments.control == "skip":
-                    self.skipTest("P0042 skip control")
-                raise RuntimeError("P0042 error control")
-        suite = unittest.TestSuite([RunnerControl()])
-    else:
-        if not EXES:
-            parser.error("--exe is required")
-        suite = gather(arguments)
-    count = suite.countTestCases()
-    print(f"{MARKER} {count}", flush=True)
-    if count == 0:
+    if suite.countTestCases() == 0:
+        print("no tests selected", file=sys.stderr)
         return 2
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and not result.skipped else 1

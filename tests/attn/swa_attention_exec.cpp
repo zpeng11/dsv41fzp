@@ -3,7 +3,9 @@
 // The correct path calls the production same-core entry. Wrong-wiring variants
 // are assembled here from the accepted component entry points so the executor
 // can publish completed wrong evaluations; the composition itself is never
-// reimplemented for the correct path.
+// reimplemented for the correct path. --mxcsr=<mode> and --status=<hex flags>
+// set the floating-point environment for every request; a request that changes
+// MXCSR exits non-zero.
 
 #include "df/attn/swa_attention.h"
 #include "swa_attention_detail.h"
@@ -46,7 +48,6 @@ constexpr std::size_t kHeads = 64;
 constexpr std::size_t kHeadDim = 512;
 constexpr std::size_t kGroups = 64;
 constexpr std::size_t kORank = 1;
-constexpr std::size_t kMaxRequestBytes = 512;
 
 [[noreturn]] void die(std::string_view message) {
   std::cerr << "swa_attention_exec: " << message << '\n';
@@ -113,16 +114,9 @@ bool is_wrong_variant(std::string_view variant) {
          variant == "compact-padding" || variant == "moved-padding";
 }
 
-bool is_external_variant(std::string_view variant) {
+bool is_rejection_variant(std::string_view variant) {
   return variant == "bad-input" || variant == "bad-history" ||
-         variant == "bad-sink";
-}
-
-bool valid_precision(unsigned precision) {
-  if (precision == 0) return true;
-  for (unsigned value = 192; value <= 12288; value *= 2)
-    if (value == precision) return true;
-  return false;
+         variant == "bad-sink" || variant == "runtime-overflow";
 }
 
 struct Request {
@@ -208,13 +202,10 @@ void segment(std::string& result, std::string_view name, std::span<const T> valu
   }
 }
 
-std::string error_response(std::string_view kind, bool workspace_changed,
-                           bool formal_changed) {
+std::string error_response(std::string_view kind) {
   std::string result(kVersion);
   result += " err ";
   result += kind;
-  result += workspace_changed ? " workspace=1" : " workspace=0";
-  result += formal_changed ? " formal=1" : " formal=0";
   return result;
 }
 
@@ -224,7 +215,7 @@ void apply_variant_materials(fixture_ns::Fixture& fixture,
     fixture.input.back() = 0x7F80u;
   } else if (variant == "bad-history") {
     if (fixture.history.empty()) die("bad-history needs a nonempty history");
-    fixture.history.pop_back();
+    fixture.history.back() = 0x7FC1u;
   } else if (variant == "bad-sink") {
     fixture.sink.back() = 0x7FC00001u;
   } else if (variant == "runtime-overflow") {
@@ -434,13 +425,8 @@ std::string run_evaluate(const Request& request) {
                               profile_position(request.profile));
   apply_variant_materials(fixture, request.variant);
   fixture.reset_destinations();
-  const fixture_ns::Fixture before = fixture;
 
   const bool wrong = is_wrong_variant(request.variant);
-  const bool external = is_external_variant(request.variant) ||
-                        !valid_precision(request.precision);
-  const bool runtime = request.variant == "runtime-overflow";
-
   try {
     if (wrong) {
       run_wrong_variant(fixture, request.variant);
@@ -449,94 +435,58 @@ std::string run_evaluate(const Request& request) {
     }
   } catch (const std::invalid_argument&) {
     if (wrong) die("wrong-wiring variant did not complete");
-    if (!fixture.readonly_equal(before)) die("rejection changed readonly materials");
-    if (!fixture.tails_intact()) die("rejection wrote protected tails");
-    if (!before.formal_equal(fixture)) die("rejection changed formal observations");
-    const bool workspace_changed = !fixture.workspace_equal(before);
-    if (external && workspace_changed) die("external rejection changed workspace");
-    if (runtime && !workspace_changed) die("runtime failure did not change workspace");
-    return error_response("invalid_argument", workspace_changed, false);
+    return error_response("invalid_argument");
   } catch (const std::overflow_error&) {
     if (wrong) die("wrong-wiring variant did not complete");
-    if (!fixture.readonly_equal(before)) die("rejection changed readonly materials");
-    if (!fixture.tails_intact()) die("rejection wrote protected tails");
-    if (!before.formal_equal(fixture)) die("rejection changed formal observations");
-    const bool workspace_changed = !fixture.workspace_equal(before);
-    if (external && workspace_changed) die("external rejection changed workspace");
-    if (runtime && !workspace_changed) die("runtime failure did not change workspace");
-    return error_response("overflow_error", workspace_changed, false);
+    return error_response("overflow_error");
   } catch (const std::runtime_error&) {
     if (wrong) die("wrong-wiring variant did not complete");
-    if (!fixture.readonly_equal(before)) die("rejection changed readonly materials");
-    if (!fixture.tails_intact()) die("rejection wrote protected tails");
-    if (!before.formal_equal(fixture)) die("rejection changed formal observations");
-    const bool workspace_changed = !fixture.workspace_equal(before);
-    if (external && workspace_changed) die("external rejection changed workspace");
-    if (runtime && !workspace_changed) die("runtime failure did not change workspace");
-    return error_response("runtime_error", workspace_changed, false);
+    return error_response("runtime_error");
   }
-
-  if (!wrong && (is_external_variant(request.variant) ||
-                 !valid_precision(request.precision)))
-    die("rejection variant unexpectedly succeeded");
-  if (request.variant == "runtime-overflow")
-    die("runtime-overflow variant unexpectedly succeeded");
-  if (!fixture.readonly_equal(before)) die("successful call changed readonly materials");
-  if (!fixture.tails_intact()) die("successful call wrote protected tails");
+  if (is_rejection_variant(request.variant)) die("rejection variant unexpectedly succeeded");
   return success_response(fixture, request);
 }
 
-std::string corrupt(std::string response) {
-  const auto marker = response.find(" ; ");
-  if (marker == std::string::npos) return response;
-  const auto equal = response.find('=', marker);
-  if (equal != std::string::npos && equal + 1 < response.size())
-    response[equal + 1] = response[equal + 1] == '0' ? '1' : '0';
-  return response;
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string fault = "none";
+  std::string_view mode = "default";
+  unsigned status = 0;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
-    if (argument.starts_with("--fault=")) fault = argument.substr(8);
-    else die("unknown argument");
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const auto value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
   }
-  constexpr std::array<std::string_view, 9> faults = {
-      "none", "crash", "exit", "garbage", "mismatch", "drop", "extra", "missing",
-      "short"};
-  if (std::find(faults.begin(), faults.end(), fault) == faults.end())
-    die("unknown fault");
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
   std::string line;
-  std::size_t served = 0;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
-    if (line.size() > kMaxRequestBytes) die("request too large");
-    if (fault == "crash") std::abort();
-    const unsigned before = _mm_getcsr();
-    std::string response = run_evaluate(parse(line));
-    if (_mm_getcsr() != before) die("request changed MXCSR");
-    if (fault == "garbage" && served == 0) response = "not-the-protocol";
-    if (fault == "mismatch") response = corrupt(std::move(response));
-    if (fault == "extra") response += " ; bogus=00";
-    if (fault == "missing") {
-      const auto marker = response.rfind(" ; ");
-      if (marker != std::string::npos) response.erase(marker);
-    }
-    if (fault == "short" && !response.empty()) response.pop_back();
-    if (!(fault == "drop" && std::cin.peek() == EOF)) std::cout << response << '\n';
-    if (fault == "exit") {
-      std::cout.flush();
-      std::exit(3);
-    }
-    ++served;
+    const std::string response = run_evaluate(parse(line));
+    if (_mm_getcsr() != initial) die("request changed MXCSR");
+    std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

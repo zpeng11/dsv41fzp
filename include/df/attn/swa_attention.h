@@ -10,8 +10,7 @@
 #include <span>
 
 // P0042 single-token pure SWA composition under docs/ATTENTION.md.
-// Caller-owned workspaces cover every stage; both formal outputs commit only
-// after every numerical stage succeeds. Model dimensions follow docs/MODEL.md.
+// Caller-owned workspaces cover every stage. Model dimensions follow docs/MODEL.md.
 namespace df::attn {
 
 inline constexpr std::size_t kSwaWindow = 128;

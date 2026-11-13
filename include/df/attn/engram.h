@@ -8,8 +8,7 @@
 // P0045 fixed layer.1 single-token Engram consumption under docs/BLOCK.md.
 // Descriptors are copied by value and payloads are borrowed. Caller-owned
 // workspaces cover row dequantization, the wkv projection and the FP32 merge;
-// only the H*D BF16 residual prefix of out is written. Failures reject before
-// writing caller storage, or leave only workspace prefixes changed.
+// only the H*D BF16 residual prefix of out is written.
 namespace df::attn {
 
 struct EngramRows {
