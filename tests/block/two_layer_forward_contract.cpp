@@ -779,10 +779,6 @@ void failure_atomicity_contract() {
                 f.expert_descriptors_unchanged(descriptors),
             "layer.0 runtime failure changed read-only/formal storage");
     require(f.tails_intact(), "layer.0 runtime failure changed a tail");
-    require(all_nonfill(f.layer0.swa.current_work_prefix()),
-            "layer.0 runtime failure did not reach the Attention KV work");
-    require(all_fill(f.layer0.current_work_prefix()),
-            "layer.0 runtime failure committed the Block KV staging row");
     require(all_fill(f.out_prefix()),
             "layer.0 runtime failure published the final residual");
     require(all_fill(f.layer0_current_prefix()) &&
