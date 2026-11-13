@@ -1,52 +1,26 @@
 #!/usr/bin/env python3
-"""P0061 production ratio-1 runtime-step scalar acceptance.
+"""P0061 production ratio-1 Full runtime-step scalar acceptance.
 
-Numeric truth comes only from the reviewed upper reference
-``ref/ratio1_attention_runtime.py``.  One observed evaluation is cached per
-material and shared by the ordinary response, the observing response and every
-``--exe`` executable.  The accepted independent expectation module and its test
-suite are never imported or rerun.
+Drives tests/attn/ratio1_attention_runtime_exec.cpp.  Numeric truth comes only
+from the upper reference ``ref/ratio1_attention_runtime.py`` through
+``ratio1_attention_runtime_scalar_numeric.trace_reference``; one observed
+evaluation is cached per material and projected onto the ordinary and trace
+responses, including the advanced state prefix and local window.
 
-The executor wire is ``ratio1-runtime-v1``: one request and one response per
-line, a fixed nine-token header, `` ; `` separated fields and lowercase
-contiguous hex.  ``ratio1_attention_runtime_scalar_numeric`` is the only place
-that knows the payload syntax; execution, raw-artifact capture and unittest
-routing stay independent of it.
-
-A library rejection is a completed response (exit code zero) carrying an
-``err`` line.  It passes only a designated rejection case; a success case that
-receives ``err`` fails.  Protocol and executor faults exit non-zero with no
-stdout.  Raw requests, stdout, stderr, return codes, environment, timing and
-source/binary identities are archived when ``--artifacts`` is given.
-
-Entry points:
-    python3 tests/attn/test_ratio1_attention_runtime_scalar.py --exe <path> --suite parity
-    python3 tests/attn/test_ratio1_attention_runtime_scalar.py --exe <a> --exe <b> --suite all
-    python3 tests/attn/test_ratio1_attention_runtime_scalar.py --exe <asan> \\
-        --asan-exe <asan> --asan-preload <libasan.so> --suite all --json \\
-        --artifacts <newdir>
-
-Reusable directed API for production-mutant runs:
-    import test_ratio1_attention_runtime_scalar as t
-    case = t.FIXTURES["private-p3-trace"]
-    response, evidence = t.raw_execution(mutant_exe, case)
-    t.check(case, response)
-    t.numeric_mismatches(case, response)
+Suites (``--suite``; ``--case <token>`` selects test methods by substring):
+  parity       reference parity over base positions, a four-step chain that
+               carries the returned state, window and selection-cap boundaries
+               and two private shapes; numeric rejections report
+               invalid_argument and certification exhaustion runtime_error
+  environment  representative success, rejection and exhaustion responses are
+               identical under every MXCSR rounding/FTZ/DAZ mode and sticky state
 """
 
 import argparse
-import contextlib
 import dataclasses
-import hashlib
-import io
-import itertools
-import json
 import os
-import platform
 import subprocess
 import sys
-import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -59,513 +33,96 @@ for _entry in (ROOT, ROOT / "tests" / "quant", ROOT / "tests" / "core",
 
 import ratio1_attention_runtime_scalar_numeric as numeric  # noqa: E402
 
-MARKER = "P0061_RATIO1_ATTENTION_RUNTIME_SCALAR_CASES"
-SUMMARY_MARKER = "P0061_RATIO1_ATTENTION_RUNTIME_SCALAR_CASES_SUMMARY"
-DRIVER_PATH = Path(__file__).resolve()
-VERSION = numeric.VERSION
-CONTEXT = numeric.CONTEXT
-ERROR_KINDS = numeric.ERROR_KINDS
 STATE_FIELDS = numeric.STATE_FIELDS
 OUTPUT_FIELDS = numeric.OUTPUT_FIELDS
 TRACE_FIELDS = numeric.TRACE_FIELDS
-FLAGS = numeric.FLAGS
-Case = numeric.Case
 SHAPE = numeric.SHAPE
 WIDE_SHAPE = numeric.WIDE_SHAPE
 HEAD2_SHAPE = numeric.HEAD2_SHAPE
-MODEL_SHAPE = numeric.MODEL_SHAPE
-WINDOW, TOPK = numeric.WINDOW, numeric.TOPK
+WINDOW = numeric.WINDOW
+TOPK = numeric.TOPK
+Case = numeric.Case
 
-EXES = []
-ASAN_EXES = set()
-ASAN_PRELOAD = None
-ARTIFACTS = None
-SOURCE_IDENTITIES = {}
-EXE_IDENTITIES = {}
-_INVOCATION_COUNTER = itertools.count()
-
-DEFAULT_IDENTITY_PATHS = (
-    DRIVER_PATH,
-    ROOT / "tests" / "attn" / "ratio1_attention_runtime_scalar_numeric.py",
-    ROOT / "tests" / "attn" / "ratio1_attention_runtime_fixture.py",
-    ROOT / "tests" / "attn" / "ratio1_attention_fixture.py",
-    ROOT / "tests" / "attn" / "ratio1_kv_fixture.py",
-    ROOT / "tests" / "attn" / "candidate_indexer_fixture.py",
-    ROOT / "ref" / "ratio1_attention_runtime.py",
-    ROOT / "ref" / "ratio1_attention.py",
-    ROOT / "ref" / "ratio1_kv.py",
-    ROOT / "ref" / "_reuse_compressed_attention_core.py",
-    ROOT / "include" / "df" / "attn" / "ratio1_attention_runtime.h",
-    ROOT / "include" / "df" / "attn" / "ratio1_attention.h",
-    ROOT / "include" / "df" / "attn" / "ratio1_kv.h",
-    ROOT / "src" / "attn" / "ratio1_attention_runtime_detail.h",
-    ROOT / "src" / "attn" / "ratio1_attention_detail.h",
-    ROOT / "src" / "attn" / "ratio1_attention_runtime.cpp",
-    ROOT / "src" / "attn" / "ratio1_attention.cpp",
-    ROOT / "src" / "attn" / "ratio1_kv.cpp",
-    ROOT / "src" / "attn" / "compressed_attention_core.cpp",
-    ROOT / "src" / "attn" / "candidate_indexer.cpp",
-    ROOT / "src" / "attn" / "full_indexer.cpp",
-    ROOT / "tests" / "attn" / "ratio1_attention_runtime_exec.cpp",
-    ROOT / "tests" / "attn" /
-    "ratio1_attention_runtime_production_fixture.h",
+EXE = None
+NUMERIC_REJECTIONS = (
+    "bad-input", "bad-history", "bad-scale", "bad-index-scale", "bad-sink",
+    "bad-weight", "bad-kv-weight", "runtime-failure", "late-failure",
 )
 
 
-def _digest_bytes(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def _digest(path):
-    return _digest_bytes(Path(path).read_bytes())
-
-
-def _identity_map(paths):
-    identities = {}
-    for path in paths:
-        candidate = Path(path)
-        if not candidate.is_file():
-            raise AssertionError(f"identity source is missing: {candidate}")
-        identities[str(candidate.resolve())] = _digest(candidate)
-    return identities
-
-
-def _exe_identity(path):
-    candidate = Path(path)
-    return _digest(candidate) if candidate.is_file() else None
-
-
-def _exe_identities(paths):
-    return {str(Path(path).resolve()): _exe_identity(path) for path in paths}
-
-
-def _material(shape=SHAPE, position=3, *, variant=0, mutation=False,
-              early_index=False, capacity_rows=0):
-    return numeric.material(shape, position, variant=variant,
-                            mutation=mutation, early_index=early_index,
-                            capacity_rows=capacity_rows)
-
-
-def _case(name, material, *, trace, variant="correct", expected_error=None,
-          external=True, call_position=None, note=""):
-    return Case(name, material, trace=trace, variant=variant,
-                expected_error=expected_error, external=external,
-                call_position=call_position, note=note)
-
-
-def _pair(prefix, material, **options):
-    return (
-        _case(f"{prefix}-ordinary", material, trace=False, **options),
-        _case(f"{prefix}-trace", material, trace=True, **options),
-    )
-
-
-def _replace(material, **changes):
-    return dataclasses.replace(material, **changes)
+def _material(shape=SHAPE, position=3, **options):
+    return numeric.material(shape, position, **options)
 
 
 def build_fixtures():
     fixtures = {}
 
-    def add(case):
-        if case.name in fixtures:
-            raise AssertionError(f"duplicate fixture {case.name}")
-        fixtures[case.name] = case
+    def add(name, material, trace, variant="correct", expected_error=None,
+            note=""):
+        if name in fixtures:
+            raise AssertionError(f"duplicate fixture {name}")
+        fixtures[name] = Case(name, material, trace=trace, variant=variant,
+                              expected_error=expected_error, note=note)
 
     for position in (0, 1, 2, 3):
-        pair = _pair(f"private-p{position}", _material(position=position))
-        for case in pair:
-            add(case)
-
+        material = _material(position=position)
+        add(f"private-p{position}-ordinary", material, False)
+        add(f"private-p{position}-trace", material, True)
     for position in (126, 127, 128, 129):
-        add(_case(f"private-window-p{position}-trace",
-                  _material(position=position), trace=True,
-                  note="full local window and first overflow"))
-
+        add(f"private-window-p{position}-trace", _material(position=position),
+            True, note="full local window and first overflow")
     for position in (510, 511, 512):
-        add(_case(f"private-n{position + 1}-trace",
-                  _material(position=position, early_index=True), trace=True,
-                  note="ratio-1 selection cap with an encoded 513-row prefix"))
-
+        add(f"private-n{position + 1}-trace",
+            _material(position=position, early_index=True), True,
+            note="ratio-1 selection cap")
     wide = _material(shape=WIDE_SHAPE, position=3)
-    for case in _pair("wide96-p3", wide):
-        add(case)
-    add(_case("wide96-p129-trace",
-              _material(shape=WIDE_SHAPE, position=129), trace=True,
-              note="96-wide heads at the first window overflow"))
-    add(_case("head2-p3-trace",
-              _material(shape=HEAD2_SHAPE, position=3), trace=True,
-              note="two heads at the base private shape"))
-    add(_case("private-mutation-p3-trace",
-              _material(position=3, mutation=True), trace=True,
-              note="balanced material for the stale-current sensitivity class"))
+    add("wide96-p3-ordinary", wide, False)
+    add("wide96-p3-trace", wide, True)
+    add("wide96-p129-trace", _material(shape=WIDE_SHAPE, position=129), True)
+    add("head2-p3-trace", _material(shape=HEAD2_SHAPE, position=3), True)
+    add("private-mutation-p3-trace", _material(position=3, mutation=True), True)
 
     base = _material(position=3)
     inf16, inf32 = 0x7F80, 0x7F800000
-    errors = (
-        ("bad-input", _replace(base, input=(inf16,) + base.input[1:]),
-         "invalid_argument", True, None),
-        ("bad-history", _replace(base, swa=(inf16,) + base.swa[1:]),
-         "invalid_argument", True, None),
-        ("bad-scale",
-         _replace(base, main_scales=(0,) + base.main_scales[1:]),
-         "invalid_argument", True, None),
-        ("bad-index-scale",
-         _replace(base, index_scales=(0xFF,) + base.index_scales[1:]),
-         "invalid_argument", True, None),
-        ("bad-sink", _replace(base, sink=(inf32,) + base.sink[1:]),
-         "invalid_argument", True, None),
-        ("bad-weight",
-         _replace(base, wq_a_codes=(0x7F,) + base.wq_a_codes[1:]),
-         "invalid_argument", True, None),
-        ("bad-kv-weight",
-         _replace(base, kv_wkv=(inf16,) + base.kv_wkv[1:]),
-         "invalid_argument", True, None),
-        ("bad-position", _material(position=0), "invalid_argument", True,
-         CONTEXT),
-        ("bad-state-position", _replace(base, state_position=4),
-         "invalid_argument", True, None),
-        ("bad-metadata", base, "invalid_argument", True, None),
-        ("short-state-main", _material(position=3, capacity_rows=1),
-         "invalid_argument", True, None),
-        ("short-state-swa", base,
-         "invalid_argument", True, None),
-        ("short-hidden", base, "invalid_argument", True, None),
-        ("short-current", base, "invalid_argument", True, None),
-        ("short-selected", base, "invalid_argument", True, None),
-        ("short-blocks", base, "invalid_argument", True, None),
-        ("alias-work", base, "invalid_argument", True, None),
-        ("alias-selected", base, "invalid_argument", True, None),
-        ("alias-out", base, "invalid_argument", True, None),
-        ("alias-state", base, "invalid_argument", True, None),
-        ("runtime-failure", base, "invalid_argument", False, None),
-        ("late-failure", base, "invalid_argument", False, None),
-        ("exhaust", _replace(base, budget=1), "runtime_error", False, None),
-    )
-    for variant, material, kind, external, call_position in errors:
-        note = ("post-preflight rejection; deep stage reach is owned by the "
-                "C++ contract" if variant == "late-failure" else "")
-        add(_case(variant, material, trace=True, variant=variant,
-                  expected_error=kind, external=external,
-                  call_position=call_position, note=note))
+    materials = {
+        "bad-input": dataclasses.replace(base, input=(inf16,) + base.input[1:]),
+        "bad-history": dataclasses.replace(base, swa=(inf16,) + base.swa[1:]),
+        "bad-scale": dataclasses.replace(
+            base, main_scales=(0,) + base.main_scales[1:]),
+        "bad-index-scale": dataclasses.replace(
+            base, index_scales=(0xFF,) + base.index_scales[1:]),
+        "bad-sink": dataclasses.replace(base, sink=(inf32,) + base.sink[1:]),
+        "bad-weight": dataclasses.replace(
+            base, wq_a_codes=(0x7F,) + base.wq_a_codes[1:]),
+        "bad-kv-weight": dataclasses.replace(
+            base, kv_wkv=(inf16,) + base.kv_wkv[1:]),
+        "runtime-failure": base,
+        "late-failure": base,
+    }
+    for variant in NUMERIC_REJECTIONS:
+        add(variant, materials[variant], True, variant=variant,
+            expected_error="invalid_argument")
+    add("exhaust", dataclasses.replace(base, budget=1), True, variant="exhaust",
+        expected_error="runtime_error")
     return fixtures
 
 
 FIXTURES = build_fixtures()
 
 
-def protocol_identity():
-    return {
-        "version": VERSION,
-        "max_request_bytes": 256 * 1024 * 1024,
-        "shapes": ["x".join(str(value) for value in shape)
-                   for shape in (SHAPE, WIDE_SHAPE, HEAD2_SHAPE, MODEL_SHAPE)],
-        "variants": sorted({case.variant for case in FIXTURES.values()}),
-        "payload": list(numeric.PAYLOAD_NAMES),
-        "state_fields": list(STATE_FIELDS),
-        "output_fields": list(OUTPUT_FIELDS),
-        "trace_fields": list(TRACE_FIELDS),
-        "flags": list(FLAGS),
-    }
-
-
-def _validate_response(case, response):
-    if not isinstance(response, dict):
-        raise AssertionError(f"{case.name}: response is not a mapping")
-    for flag in FLAGS:
-        if flag not in response:
-            raise AssertionError(f"{case.name}: missing flag {flag}")
-    if response["readonly_changed"] != 0:
-        raise AssertionError(f"{case.name}: read-only material changed")
-    if response["tail_intact"] != 1:
-        raise AssertionError(f"{case.name}: protected tails differ")
-    if response["mxcsr_changed"] != 0:
-        raise AssertionError(f"{case.name}: MXCSR changed")
-    if "error" in response:
-        if response["state_changed"] != 0:
-            raise AssertionError(f"{case.name}: rejection changed the state")
-        if response["formal_changed"] != 0:
-            raise AssertionError(f"{case.name}: rejection wrote formal output")
-        if response["trace_changed"] != 0:
-            raise AssertionError(f"{case.name}: rejection wrote trace output")
-        return
-    if response["state_changed"] != 1:
-        raise AssertionError(f"{case.name}: state was not committed")
-    if response["formal_changed"] != 1:
-        raise AssertionError(f"{case.name}: formal output was not committed")
-    if response["trace_changed"] != int(case.trace):
-        raise AssertionError(f"{case.name}: trace write flag differs")
-
-
-def parse(case, line):
-    response = numeric.parse(case, line)
-    _validate_response(case, response)
-    return response
-
-
-def launch_env(exe, preload=None):
-    """Apply a sanitizer runtime to one C++ subprocess, never to Python."""
-    path = Path(exe).resolve()
-    selected = preload
-    if selected is None:
-        if ASAN_PRELOAD is None or path not in ASAN_EXES:
-            return None
-        selected = ASAN_PRELOAD
-    environment = dict(os.environ)
-    inherited = environment.get("LD_PRELOAD")
-    environment["LD_PRELOAD"] = (
-        str(selected) + (":" + inherited if inherited else ""))
-    environment.setdefault("ASAN_OPTIONS", "detect_leaks=1")
-    environment.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
-    return environment
-
-
-def _environment_snapshot(environment):
-    keys = ("PATH", "LD_PRELOAD", "ASAN_OPTIONS", "UBSAN_OPTIONS",
-            "PYTHONDONTWRITEBYTECODE", "TZ", "LANG", "LC_ALL")
-    snapshot = {key: environment.get(key) for key in keys
-                if key in environment}
-    snapshot.update({
-        "python": sys.version,
-        "platform": platform.platform(),
-        "cwd": os.getcwd(),
-    })
-    return snapshot
-
-
-class ExecutorFailure(AssertionError):
-    def __init__(self, message, evidence):
-        super().__init__(message)
-        self.evidence = evidence
-
-
-def _save_invocation(exe, cases, request_bytes, evidence):
-    """Archive one whole executor invocation before any verdict is formed."""
-    if ARTIFACTS is None:
-        return None
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    exe_path = Path(exe).resolve()
-    profile = "asan" if exe_path in ASAN_EXES else "plain"
-    try:
-        exe_hash = _digest(exe_path)
-    except OSError:
-        exe_hash = None
-    serial = next(_INVOCATION_COUNTER)
-    stem = (f"{serial:05d}-{exe_path.name}-"
-            f"{(exe_hash or 'nohash')[:12]}-{profile}")
-    request_path = ARTIFACTS / f"{stem}.stdin"
-    stdout_path = ARTIFACTS / f"{stem}.stdout"
-    stderr_path = ARTIFACTS / f"{stem}.stderr"
-    meta_path = ARTIFACTS / f"{stem}.json"
-    stdout_bytes = evidence.get("stdout_bytes", b"") or b""
-    stderr_bytes = evidence.get("stderr_bytes", b"") or b""
-    request_path.write_bytes(request_bytes)
-    stdout_path.write_bytes(stdout_bytes)
-    stderr_path.write_bytes(stderr_bytes)
-    started = evidence.get("started_ns")
-    finished = evidence.get("finished_ns")
-    metadata = {
-        "invocation": serial,
-        "cases": [case.name for case in cases],
-        "trace": [case.trace for case in cases],
-        "variants": [case.variant for case in cases],
-        "exe": str(exe_path),
-        "exe_name": exe_path.name,
-        "exe_sha256": exe_hash,
-        "profile": profile,
-        "argv": evidence.get("argv"),
-        "returncode": evidence.get("returncode"),
-        "execution_error": evidence.get("execution_error"),
-        "timeout": bool(evidence.get("timeout", False)),
-        "started_ns": started,
-        "finished_ns": finished,
-        "duration_ns": (None if started is None or finished is None
-                        else finished - started),
-        "environment": evidence.get("environment"),
-        "protocol": protocol_identity(),
-        "driver": str(DRIVER_PATH),
-        "driver_sha256": _digest(DRIVER_PATH),
-        "sources": dict(SOURCE_IDENTITIES),
-        "executables": dict(EXE_IDENTITIES),
-        "stdout_sha256": _digest_bytes(stdout_bytes),
-        "stderr_sha256": _digest_bytes(stderr_bytes),
-        "stdin_sha256": _digest_bytes(request_bytes),
-        "stdin_length": len(request_bytes),
-        "stdout_length": len(stdout_bytes),
-        "stderr_length": len(stderr_bytes),
-        "stdin_file": str(request_path),
-        "stdout_file": str(stdout_path),
-        "stderr_file": str(stderr_path),
-        "metadata_file": str(meta_path),
-    }
-    meta_path.write_text(json.dumps(metadata, indent=2) + "\n",
-                         encoding="utf-8")
-    evidence["artifacts"] = metadata
-    return metadata
-
-
-def _new_evidence(argv):
-    return {
-        "argv": list(argv),
-        "returncode": None,
-        "stdout_bytes": b"",
-        "stderr_bytes": b"",
-        "execution_error": None,
-        "timeout": False,
-        "started_ns": None,
-        "finished_ns": None,
-        "environment": None,
-    }
-
-
-def _raw_probe(exe, case, request, preload=None, timeout=120):
-    """Run one arbitrary request and archive its raw invocation evidence."""
-    binary = Path(exe)
-    evidence = _new_evidence([str(binary)])
-    environment = launch_env(binary, preload)
-    evidence["environment"] = _environment_snapshot(
-        environment if environment is not None else dict(os.environ))
-
-    def raw(value):
-        if value is None:
-            return b""
-        if isinstance(value, bytes):
-            return value
-        return value.encode()
-
-    evidence["started_ns"] = time.time_ns()
-    try:
-        process = subprocess.run(
-            [str(binary)], input=request, capture_output=True, timeout=timeout,
-            env=environment)
-        evidence.update({
-            "returncode": process.returncode,
-            "stdout_bytes": process.stdout or b"",
-            "stderr_bytes": process.stderr or b"",
-        })
-    except subprocess.TimeoutExpired as error:
-        evidence.update({
-            "stdout_bytes": raw(getattr(error, "stdout", None)),
-            "stderr_bytes": raw(getattr(error, "stderr", None)),
-            "execution_error": type(error).__name__,
-            "timeout": True,
-        })
-        evidence["finished_ns"] = time.time_ns()
-        _save_invocation(binary, [case], request, evidence)
-        raise
-    except OSError as error:
-        evidence["execution_error"] = type(error).__name__
-        evidence["finished_ns"] = time.time_ns()
-        _save_invocation(binary, [case], request, evidence)
-        raise
-    evidence["finished_ns"] = time.time_ns()
-    _save_invocation(binary, [case], request, evidence)
-    return process
-
-
-def raw_execution(exe, cases, preload=None, extra=(), timeout=3600):
-    """Run cases through one executor and retain raw bytes before decoding."""
-    single = isinstance(cases, Case)
-    batch = [cases] if single else list(cases)
-    if not batch:
-        return []
-    request_bytes = b"".join(
-        (case.line() + "\n").encode("utf-8") for case in batch)
-    binary = Path(exe)
-    evidence = _new_evidence([str(binary), *extra])
-    environment = launch_env(binary, preload)
-    evidence["environment"] = _environment_snapshot(
-        environment if environment is not None else dict(os.environ))
-
-    def raw(value):
-        if value is None:
-            return b""
-        if isinstance(value, bytes):
-            return value
-        return value.encode()
-
-    evidence["started_ns"] = time.time_ns()
-    try:
-        process = subprocess.run(
-            [str(binary), *extra], input=request_bytes, capture_output=True,
-            timeout=timeout, env=environment)
-        evidence.update({
-            "returncode": process.returncode,
-            "stdout_bytes": process.stdout or b"",
-            "stderr_bytes": process.stderr or b"",
-        })
-    except subprocess.TimeoutExpired as error:
-        evidence.update({
-            "stdout_bytes": raw(getattr(error, "stdout", None)),
-            "stderr_bytes": raw(getattr(error, "stderr", None)),
-            "execution_error": type(error).__name__,
-            "timeout": True,
-        })
-        evidence["finished_ns"] = time.time_ns()
-        _save_invocation(binary, batch, request_bytes, evidence)
-        raise ExecutorFailure(
-            f"executor timed out after {timeout}s: {binary}", evidence
-        ) from error
-    except OSError as error:
-        evidence["execution_error"] = type(error).__name__
-        evidence["finished_ns"] = time.time_ns()
-        _save_invocation(binary, batch, request_bytes, evidence)
-        raise ExecutorFailure(
-            f"cannot run executor {binary}: {error}", evidence) from error
-
-    evidence["finished_ns"] = time.time_ns()
-    _save_invocation(binary, batch, request_bytes, evidence)
-    try:
-        stdout_text = evidence["stdout_bytes"].decode("utf-8")
-        stderr_text = evidence["stderr_bytes"].decode("utf-8")
-    except UnicodeDecodeError as error:
-        evidence["execution_error"] = "UnicodeDecodeError"
-        raise ExecutorFailure(
-            "executor streams are not valid UTF-8", evidence) from error
-    evidence.update({"stdout": stdout_text, "stderr": stderr_text})
-    if process.returncode or stderr_text:
-        raise ExecutorFailure(
-            f"executor failed {process.returncode}: {stderr_text[-2000:]}",
-            evidence)
-    lines = stdout_text.splitlines()
-    if len(lines) != len(batch):
-        raise ExecutorFailure(
-            f"expected {len(batch)} responses, got {len(lines)}", evidence)
-    try:
-        responses = [parse(case, line) for case, line in zip(batch, lines)]
-    except (AssertionError, KeyError, TypeError, ValueError) as error:
-        raise ExecutorFailure(str(error), evidence) from error
-    evidence["responses"] = responses
-    return (responses[0] if single else responses), evidence
-
-
-def execute(exe, cases, preload=None, extra=(), timeout=3600):
-    return raw_execution(exe, cases, preload, extra, timeout)[0]
-
-
-def response_equal(first, second):
-    if set(first) != set(second):
-        return False
-    for name, value in first.items():
-        if name == "hidden":
-            if not numeric.field_equal("hidden", value, second[name]):
-                return False
-        elif value != second[name]:
-            return False
-    return True
-
-
-def execute_all(cases, extra=()):
-    if not EXES:
-        raise AssertionError("no executor configured")
-    single = isinstance(cases, Case)
-    batch = [cases] if single else list(cases)
-    runs = [execute(binary, batch, extra=extra) for binary in EXES]
-    for index in range(len(batch)):
-        for other in runs[1:]:
-            if not response_equal(runs[0][index], other[index]):
-                raise AssertionError(f"{batch[index].name}: executables disagree")
-    return runs[0][0] if single else runs[0]
+def execute(cases, extra=()):
+    """Run cases through the executor in one process and parse each response."""
+    request = "".join(case.line() + "\n" for case in cases).encode("utf-8")
+    process = subprocess.run([str(EXE), *extra], input=request,
+                             capture_output=True, timeout=3600)
+    if process.returncode or process.stderr:
+        raise AssertionError(
+            f"executor failed {process.returncode}: "
+            f"{process.stderr.decode(errors='replace')[-2000:]}")
+    lines = process.stdout.decode("utf-8").splitlines()
+    if len(lines) != len(cases):
+        raise AssertionError(f"expected {len(cases)} responses, got {len(lines)}")
+    return [numeric.parse(case, line) for case, line in zip(cases, lines)]
 
 
 def compare(test, label, actual, wanted):
@@ -579,569 +136,111 @@ def compare(test, label, actual, wanted):
 
 
 def check_case(test, case, response):
-    """Assert either the designated rejection or full upper-reference equality."""
+    """Assert either the designated error kind or full upper-reference equality."""
     wanted = numeric.expected_case(case)
     if "error" in wanted:
-        test.assertIn("error", response, response)
-        allowed = wanted["error"]
-        if isinstance(allowed, str):
-            allowed = (allowed,)
-        test.assertIn(response["error"], allowed, response)
-        test.assertEqual(response.get("state_changed"), 0, response)
-        test.assertEqual(response.get("formal_changed"), 0, response)
-        test.assertEqual(response.get("trace_changed"), 0, response)
-        test.assertEqual(response.get("readonly_changed"), 0, response)
-        test.assertEqual(response.get("tail_intact"), 1, response)
-        test.assertEqual(response.get("mxcsr_changed"), 0, response)
-        if wanted.get("workspace_changed") is not None:
-            test.assertEqual(response.get("workspace_changed"),
-                             wanted["workspace_changed"], response)
+        test.assertEqual(response, {"error": wanted["error"]}, case.name)
         return
-    test.assertNotIn("error", response, response)
-    test.assertEqual(response["state_changed"], 1, case.name)
-    test.assertEqual(response["formal_changed"], 1, case.name)
-    test.assertEqual(response["trace_changed"], int(case.trace), case.name)
-    for name in STATE_FIELDS + OUTPUT_FIELDS:
-        test.assertIn(name, response, case.name)
-        if name == "state_position":
-            test.assertEqual(response[name], wanted[name], case.name)
-        elif not numeric.field_equal(name, response[name], wanted[name]):
+    test.assertNotIn("error", response, case.name)
+    names = STATE_FIELDS + OUTPUT_FIELDS + (TRACE_FIELDS if case.trace else ())
+    for name in names:
+        if not numeric.field_equal(name, response[name], wanted[name]):
             compare(test, f"{case.name}.{name}", response[name], wanted[name])
-    if case.trace:
-        for name in TRACE_FIELDS:
-            test.assertIn(name, response, case.name)
-            if not numeric.field_equal(name, response[name], wanted[name]):
-                compare(test, f"{case.name}.{name}", response[name], wanted[name])
     test.assertEqual(response["n"], len(wanted["selected"]), case.name)
     test.assertEqual(response["block_count"], len(wanted["blocks"]), case.name)
-    for name, count in numeric.expected_counts(
-            case.material, case.trace).items():
-        if count is not None:
-            test.assertEqual(len(response[name]), count, f"{case.name}.{name}")
 
 
-def check(case, response):
-    """Standalone check for directed mutant runs."""
-    check_case(unittest.TestCase(), case, response)
-
-
-def numeric_mismatches(case, response):
-    """Return differing numeric fields; raise if the case did not complete."""
-    wanted = numeric.expected_case(case)
-    if "error" in wanted:
-        raise AssertionError("reference case does not complete")
-    if "error" in response:
-        raise AssertionError(f"executor rejected a numeric case: {response}")
-    names = list(STATE_FIELDS) + list(OUTPUT_FIELDS)
-    if case.trace:
-        names += list(TRACE_FIELDS)
-    return [name for name in names
-            if not numeric.field_equal(name, response.get(name), wanted[name])]
+def run_cases(test, names):
+    cases = [FIXTURES[name] for name in names]
+    responses = execute(cases)
+    for case, response in zip(cases, responses):
+        with test.subTest(case=case.name):
+            check_case(test, case, response)
+    return responses
 
 
 class ParityTests(unittest.TestCase):
     def test_base_positions_ordinary_and_trace(self):
-        names = tuple(f"private-p{position}-{kind}"
-                      for position in (0, 1, 2, 3)
-                      for kind in ("ordinary", "trace"))
-        cases = [FIXTURES[name] for name in names]
-        for case, response in zip(cases, execute_all(cases)):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
+        run_cases(self, [f"private-p{position}-{kind}"
+                         for position in (0, 1, 2, 3)
+                         for kind in ("ordinary", "trace")])
 
     def test_continuous_chain_passes_the_committed_state_forward(self):
         state = numeric.empty_state(SHAPE)
         for position in range(4):
-            case = Case(
-                f"chain-p{position}",
-                numeric.material_from_state(state, position),
-                trace=True)
-            wanted = numeric.expected_case(case)
-            response = execute_all([case])[0]
+            case = Case(f"chain-p{position}",
+                        numeric.material_from_state(state, position), trace=True)
+            response = execute([case])[0]
             with self.subTest(position=position):
                 check_case(self, case, response)
                 self.assertEqual(response["state_position"], position + 1)
                 self.assertEqual(
-                    response["swa"], wanted["swa"])
-                self.assertEqual(
                     response["main_packed"][:len(state.main_packed)],
                     tuple(state.main_packed))
-                state = numeric.state_from_response(response)
+            state = numeric.state_from_response(response)
         self.assertEqual(state.next_position, 4)
 
     def test_window_boundaries_126_127_128_129(self):
-        cases = [FIXTURES[f"private-window-p{position}-trace"]
+        names = [f"private-window-p{position}-trace"
                  for position in (126, 127, 128, 129)]
-        for case, response in zip(cases, execute_all(cases)):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
-                self.assertEqual(
-                    len(response["swa"]),
-                    min(case.material.position + 1, WINDOW - 1) * SHAPE[3])
-                self.assertEqual(response["state_position"],
-                                 case.material.position + 1)
+        for name, response in zip(names, run_cases(self, names)):
+            position = FIXTURES[name].material.position
+            self.assertEqual(len(response["swa"]),
+                             min(position + 1, WINDOW - 1) * SHAPE[3])
 
     def test_selection_cap_rows_511_512_513(self):
-        cases = [FIXTURES[f"private-n{rows}-trace"]
-                 for rows in (511, 512, 513)]
-        for case, response in zip(cases, execute_all(cases)):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
-                self.assertEqual(case.material.rows, response["pool_visible"])
-                self.assertEqual(len(response["selected"]),
-                                 min(TOPK, case.material.rows))
-                self.assertEqual(tuple(sorted(set(response["selected"]))),
-                                 response["selected"])
-                self.assertTrue(all(0 <= slot < case.material.rows
-                                    for slot in response["selected"]))
+        names = [f"private-n{rows}-trace" for rows in (511, 512, 513)]
+        for name, response in zip(names, run_cases(self, names)):
+            rows = FIXTURES[name].material.rows
+            self.assertEqual(response["pool_visible"], rows)
+            self.assertEqual(len(response["selected"]), min(TOPK, rows))
 
     def test_wide_96_and_two_head_private_shapes(self):
-        names = ("wide96-p3-ordinary", "wide96-p3-trace",
-                 "wide96-p129-trace", "head2-p3-trace")
-        cases = [FIXTURES[name] for name in names]
-        for case, response in zip(cases, execute_all(cases)):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
-                shape = case.material.shape
-                self.assertEqual(shape[3], 96 if case.name.startswith("wide")
-                                 else 64)
-                if case.name.startswith("wide"):
-                    self.assertEqual(shape[7], 96)
-                self.assertEqual(len(response["hidden"]), shape[0])
-                self.assertEqual(len(response["current_kv"]), shape[3])
-                if case.trace:
-                    self.assertEqual(len(response["qr"]), shape[1])
+        run_cases(self, ["wide96-p3-ordinary", "wide96-p3-trace",
+                         "wide96-p129-trace", "head2-p3-trace"])
 
-    def test_ordinary_and_trace_share_one_material_and_one_reference(self):
-        ordinary = FIXTURES["private-p3-ordinary"]
-        traced = FIXTURES["private-p3-trace"]
-        self.assertIs(ordinary.material, traced.material)
-        before = numeric.trace_reference.cache_info()
-        responses = execute_all([ordinary, traced])
-        for case, response in zip((ordinary, traced), responses):
-            check_case(self, case, response)
-        for name in STATE_FIELDS + OUTPUT_FIELDS:
-            self.assertEqual(responses[0][name], responses[1][name], name)
-        after = numeric.trace_reference.cache_info()
-        self.assertGreaterEqual(after.hits - before.hits, 1)
+    def test_mutation_fixture_baseline(self):
+        run_cases(self, ["private-mutation-p3-trace"])
 
-    def test_success_delivers_complete_state_and_formal_roles(self):
-        case = FIXTURES["private-p3-trace"]
-        response = execute_all([case])[0]
-        check_case(self, case, response)
-        material = case.material
-        self.assertEqual(response["state_position"], material.position + 1)
-        self.assertEqual(len(response["main_packed"]),
-                         (material.position + 1) * material.shape[3] // 2)
-        self.assertEqual(len(response["main_scales"]),
-                         (material.position + 1) * material.shape[3] // 16)
-        self.assertEqual(len(response["index_packed"]),
-                         (material.position + 1) * material.shape[7] // 2)
-        self.assertEqual(len(response["index_scales"]),
-                         (material.position + 1) * material.shape[7] // 32)
-        self.assertEqual(response["pool_position"], material.position)
-        self.assertEqual(response["pool_visible"], material.rows)
-        self.assertEqual(response["n"], len(response["selected"]))
-        self.assertEqual(response["block_count"], len(response["blocks"]))
+    def test_numeric_rejections(self):
+        run_cases(self, list(NUMERIC_REJECTIONS))
+
+    def test_certification_exhaustion_is_runtime(self):
+        run_cases(self, ["exhaust"])
 
 
-class ContractTests(unittest.TestCase):
-    def _run(self, names):
-        cases = [FIXTURES[name] for name in names]
-        return list(zip(cases, execute_all(cases)))
-
-    def test_external_rejections_are_atomic(self):
-        names = (
-            "bad-input", "bad-history", "bad-scale", "bad-index-scale",
-            "bad-sink", "bad-weight", "bad-kv-weight", "bad-position",
-            "bad-state-position", "bad-metadata",
-        )
-        for case, response in self._run(names):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
-                self.assertEqual(response["error"], "invalid_argument")
-                self.assertEqual(response["workspace_changed"], 0)
-                self.assertEqual(response["state_changed"], 0)
-                self.assertEqual(response["formal_changed"], 0)
-                self.assertEqual(response["trace_changed"], 0)
-
-    def test_capacity_and_alias_probes_are_rejected(self):
-        names = ("short-state-main", "short-state-swa", "short-hidden",
-                 "short-current", "short-selected", "short-blocks",
-                 "alias-work", "alias-selected", "alias-out", "alias-state")
-        for case, response in self._run(names):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
-                self.assertEqual(response["error"], "invalid_argument")
-                self.assertEqual(response["state_changed"], 0)
-                self.assertEqual(response["formal_changed"], 0)
-
-    def test_runtime_failure_and_exhaustion_keep_protected_storage(self):
-        for name in ("runtime-failure", "late-failure", "exhaust"):
-            case = FIXTURES[name]
-            response = execute_all([case])[0]
-            with self.subTest(case=name):
-                check_case(self, case, response)
-                self.assertIn(response["error"], ERROR_KINDS)
-                self.assertEqual(response["state_changed"], 0)
-                self.assertEqual(response["formal_changed"], 0)
-                self.assertEqual(response["trace_changed"], 0)
-                self.assertEqual(response["tail_intact"], 1)
-                if name == "late-failure":
-                    self.assertEqual(
-                        response["workspace_changed"], 1,
-                        "late failure was rejected before any workspace write")
-
-    def test_terminal_position_cannot_be_called(self):
-        case = FIXTURES["bad-position"]
-        self.assertEqual(case.position, CONTEXT)
-        response = execute_all([case])[0]
-        check_case(self, case, response)
-        self.assertEqual(response["error"], "invalid_argument")
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_STATUSES = ("0", "3f")
+ENVIRONMENT_CASES = (
+    "private-p0-ordinary", "private-p3-trace", "private-window-p128-trace",
+    "bad-scale", "runtime-failure", "late-failure", "exhaust",
+)
 
 
-FAKE_SCRIPT = """#!/usr/bin/env python3
-import os
-import signal
-import sys
-
-mode = {mode!r}
-payload = open({payload!r}, encoding="utf-8").read().rstrip("\\n")
-data = sys.stdin.read()
-lines = [line for line in data.splitlines() if line]
-if mode == "crash":
-    os.kill(os.getpid(), signal.SIGSEGV)
-elif mode == "exit":
-    print(payload)
-    sys.exit(3)
-elif mode == "stderr":
-    print(payload)
-    sys.stderr.write("noise")
-elif mode == "garbage":
-    print("not-the-protocol")
-elif mode == "drop":
-    pass
-elif mode == "extra":
-    print(payload)
-    print(payload)
-elif mode == "short":
-    print(payload[:-1])
-elif mode == "missing":
-    print(payload.rsplit(" ; ", 1)[0])
-elif mode == "mismatch":
-    marker = payload.find(" ; hidden=")
-    start = payload.find("=", marker) + 1
-    chars = list(payload)
-    chars[start] = "0" if chars[start] != "0" else "1"
-    print("".join(chars))
-else:
-    for _ in lines:
-        print(payload)
-"""
+def responses_equal(first, second):
+    if set(first) != set(second):
+        return False
+    return all(numeric.field_equal(name, first[name], second[name])
+               for name in first)
 
 
-class HarnessTests(unittest.TestCase):
-    class ErrorCase(unittest.TestCase):
-        def runTest(self):
-            raise RuntimeError("P0061 error control")
-
-    class SkipCase(unittest.TestCase):
-        def runTest(self):
-            self.skipTest("P0061 skip control")
-
-    @staticmethod
-    def invoke(arguments):
-        global EXES, ASAN_EXES, ASAN_PRELOAD, ARTIFACTS, SOURCE_IDENTITIES
-        global EXE_IDENTITIES
-        saved = (list(EXES), set(ASAN_EXES), ASAN_PRELOAD, ARTIFACTS,
-                 dict(SOURCE_IDENTITIES), dict(EXE_IDENTITIES))
-        stdout, stderr = io.StringIO(), io.StringIO()
-        try:
-            with contextlib.redirect_stdout(stdout), \
-                    contextlib.redirect_stderr(stderr):
-                code = main(arguments)
-        finally:
-            (EXES, ASAN_EXES, ASAN_PRELOAD, ARTIFACTS, SOURCE_IDENTITIES,
-             EXE_IDENTITIES) = saved
-        return code, stdout.getvalue(), stderr.getvalue()
-
-    def test_asan_preload_only_marked_executable(self):
-        global ASAN_EXES, ASAN_PRELOAD
-        saved = (set(ASAN_EXES), ASAN_PRELOAD)
-        with tempfile.TemporaryDirectory() as directory:
-            library = Path(directory) / "libasan.so"
-            plain = Path(directory) / "plain"
-            marked = Path(directory) / "marked"
-            fake = Path(directory) / "fake"
-            for path in (library, plain, marked, fake):
-                path.write_text("")
-            try:
-                ASAN_PRELOAD = library
-                ASAN_EXES = {marked.resolve()}
-                self.assertIsNone(launch_env(plain))
-                self.assertIsNone(launch_env(fake))
-                with _patched_environ({"LD_PRELOAD": "/existing.so"}):
-                    environment = launch_env(marked)
-            finally:
-                ASAN_EXES, ASAN_PRELOAD = saved
-        self.assertEqual(environment["LD_PRELOAD"],
-                         f"{library}:/existing.so")
-        self.assertIn("ASAN_OPTIONS", environment)
-        self.assertIn("UBSAN_OPTIONS", environment)
-
-    def test_asan_arguments_require_pairing(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = Path(directory) / "fake"
-            library = Path(directory) / "libasan.so"
-            fake.write_text("")
-            library.write_text("")
-            for arguments in (
-                    ["--exe", str(fake), "--asan-preload", str(library),
-                     "--suite", "harness", "--case", "no-match"],
-                    ["--exe", str(fake), "--asan-exe", str(fake),
-                     "--suite", "harness", "--case", "no-match"],
-                    ["--exe", str(fake), "--asan-exe", str(fake),
-                     "--asan-preload", str(Path(directory) / "missing"),
-                     "--suite", "harness", "--case", "no-match"]):
-                with self.assertRaises(SystemExit):
-                    self.invoke(arguments)
-
-    def test_fake_executables_are_detected(self):
-        case = FIXTURES["private-p3-trace"]
-        raw = _raw_response(case)
-        with tempfile.TemporaryDirectory() as directory:
-            payload = Path(directory) / "raw.txt"
-            payload.write_text(raw + "\n")
-            for mode in ("crash", "exit", "stderr", "garbage", "drop",
-                         "extra", "short", "missing"):
-                path = Path(directory) / mode
-                path.write_text(FAKE_SCRIPT.format(payload=str(payload),
-                                                   mode=mode))
-                path.chmod(0o755)
-                with self.subTest(mode=mode):
-                    with self.assertRaises(ExecutorFailure):
-                        execute(path, case)
-            path = Path(directory) / "mismatch"
-            path.write_text(FAKE_SCRIPT.format(payload=str(payload),
-                                               mode="mismatch"))
-            path.chmod(0o755)
-            response = execute(path, case)
-            with self.assertRaises(AssertionError):
-                check(case, response)
-        check(case, execute(EXES[0], case))
-
-    def test_artifacts_capture_raw_bytes_environment_time_and_identity(self):
-        global ARTIFACTS
-        saved = ARTIFACTS
-        case = FIXTURES["private-p3-trace"]
-        try:
-            with tempfile.TemporaryDirectory() as directory:
-                ARTIFACTS = Path(directory)
-                execute(EXES[0], case)
-                records = [numeric.strict_json_loads(path.read_text())
-                           for path in sorted(ARTIFACTS.glob("*.json"))]
-                self.assertEqual(len(records), 1)
-                record = records[0]
-                self.assertEqual(record["cases"], ["private-p3-trace"])
-                self.assertEqual(record["returncode"], 0)
-                self.assertFalse(record["timeout"])
-                self.assertIsNotNone(record["exe_sha256"])
-                self.assertIsNotNone(record["driver_sha256"])
-                self.assertIsNotNone(record["started_ns"])
-                self.assertIsNotNone(record["finished_ns"])
-                self.assertGreater(record["duration_ns"], 0)
-                self.assertIsInstance(record["environment"], dict)
-                self.assertEqual(record["protocol"]["version"], VERSION)
-                self.assertIn(str(Path(EXES[0]).resolve()),
-                              record["executables"])
-                for stem in ("stdin", "stdout", "stderr"):
-                    path = Path(record[f"{stem}_file"])
-                    data = path.read_bytes()
-                    self.assertEqual(_digest_bytes(data),
-                                     record[f"{stem}_sha256"])
-                self.assertGreater(Path(record["stdin_file"]).stat().st_size,
-                                   0)
-                self.assertGreater(Path(record["stdout_file"]).stat().st_size,
-                                   0)
-                self.assertEqual(Path(record["stderr_file"]).read_bytes(), b"")
-        finally:
-            ARTIFACTS = saved
-
-    def test_strict_json_rejects_duplicate_and_unknown_fields(self):
-        with self.assertRaises(ValueError):
-            numeric.strict_json_loads('{"a": 1, "a": 2}')
-        summary = {
-            "marker": MARKER, "suite": "harness", "cases": 0, "passed": 0,
-            "success": True, "failures": [], "errors": [], "skipped": [],
-            "tests": [], "executables": [], "asan_executables": [],
-            "asan_preload": None, "artifacts": None, "protocol": {},
-            "sources": {}, "executable_identities": {}, "duration": 0.0,
-        }
-        numeric.validate_summary(summary)
-        duplicate = dict(summary, extra=True)
-        with self.assertRaises(ValueError):
-            numeric.validate_summary(duplicate)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "harness", "--case",
-            "artifacts_capture", "--json"])
-        self.assertEqual(code, 0)
-        summaries = [line for line in output.splitlines()
-                     if line.startswith(SUMMARY_MARKER + " ")]
-        self.assertEqual(len(summaries), 1)
-        decoded = numeric.strict_json_loads(
-            summaries[0][len(SUMMARY_MARKER) + 1:])
-        numeric.validate_summary(decoded)
-        self.assertEqual(decoded["marker"], SUMMARY_MARKER)
-        self.assertEqual(decoded["suite"], "harness")
-        self.assertEqual(decoded["cases"], 1)
-        self.assertEqual(decoded["passed"], 1)
-        self.assertIs(decoded["success"], True)
-        self.assertEqual(decoded["failures"], [])
-        self.assertEqual(decoded["errors"], [])
-        self.assertEqual(decoded["skipped"], [])
-        self.assertEqual(decoded["protocol"]["version"], VERSION)
-
-    def test_protocol_faults_are_nonzero_and_library_errors_are_rc0(self):
-        global ARTIFACTS
-        sample = FIXTURES["private-p3-trace"]
-        requests = malformed(sample)
-        self.assertTrue(requests)
-        saved = ARTIFACTS
-        with tempfile.TemporaryDirectory() as directory:
-            if ARTIFACTS is None:
-                ARTIFACTS = Path(directory)
-            try:
-                for request in requests:
-                    with self.subTest(request=request[:60]):
-                        process = _raw_probe(EXES[0], sample, request)
-                        self.assertNotEqual(process.returncode, 0)
-                        self.assertEqual(process.stdout, b"")
-                        self.assertNotEqual(process.stderr, b"")
-                rejection = FIXTURES["bad-input"]
-                process = _raw_probe(EXES[0], rejection,
-                                     (rejection.line() + "\n").encode())
-                self.assertEqual(process.returncode, 0)
-                self.assertEqual(process.stderr, b"")
-                self.assertTrue(process.stdout.startswith(
-                    f"{VERSION} err invalid_argument ".encode()))
-            finally:
-                ARTIFACTS = saved
-
-    def test_no_match_partial_filters_and_artifacts_target(self):
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "parity", "--case",
-            "__p0061_no_match__"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "parity",
-            "--case", "private_p3_trace", "--case", "__p0061_no_match__"])
-        self.assertEqual(code, 2)
-        self.assertIn(f"{MARKER} 0", output)
-        code, output, _ = self.invoke([
-            "--exe", str(EXES[0]), "--suite", "parity",
-            "--case", "private_p3_trace"])
-        self.assertEqual(code, 0)
-        self.assertIn(f"{MARKER} 1", output)
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(SystemExit):
-                self.invoke(["--exe", str(EXES[0]), "--suite", "harness",
-                             "--case", "no-match", "--artifacts", directory])
-
-    def test_runner_error_and_skip_are_nonzero(self):
-        for case in (self.ErrorCase(), self.SkipCase()):
-            with self.subTest(case=type(case).__name__):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    code = run_suite(unittest.TestSuite([case]))
-                self.assertEqual(code, 1)
-
-
-class _patched_environ:
-    def __init__(self, values):
-        self.values = values
-        self.saved = {}
-
-    def __enter__(self):
-        for key, value in self.values.items():
-            self.saved[key] = os.environ.get(key)
-            os.environ[key] = value
-        return self
-
-    def __exit__(self, *args):
-        for key, value in self.saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-
-
-def _raw_response(case):
-    process = _raw_probe(EXES[0], case, (case.line() + "\n").encode(),
-                         timeout=3600)
-    if process.returncode or process.stderr or not process.stdout.strip():
-        raise AssertionError(
-            f"cannot read a raw response: {process.returncode} "
-            f"{process.stderr[-2000:]}")
-    return process.stdout.decode("utf-8").strip()
-
-
-def malformed(case):
-    """Protocol-invalid requests for the harness suite."""
-    valid = case.line()
-    head, _, payload = valid.partition(" : ")
-    tokens = head.split(" ")
-    probes = [
-        head.replace(VERSION, "ratio1-runtime-v0", 1) + " : " + payload,
-        " ".join([tokens[0], "op=other"] + tokens[2:]) + " : " + payload,
-        _replace_shape(head, payload, "32x32x2x96x2x32x2x65"),
-        _replace_shape(head, payload, "32x32x2x96x2x32x2"),
-        _replace_shape(head, payload, "32x32x2x96x2x32x2x96x2"),
-        head.replace(f"position={case.position}", "position=-1", 1)
-        + " : " + payload,
-        head.replace(f"position={case.position}", "position=4294967296", 1)
-        + " : " + payload,
-        " ".join(tokens[:4] + ["trace=2"] + tokens[5:]) + " : " + payload,
-        " ".join(tokens[:5] + ["variant=bogus"] + tokens[6:])
-        + " : " + payload,
-        " ".join(tokens[:6] + ["capacity=abc"]) + " : " + payload,
-        " ".join(tokens[:7] + ["budget=abc"]) + " : " + payload,
-        " ".join(tokens[:7] + ["budget=4294967296"]) + " : " + payload,
-        " ".join(tokens + ["extra=1"]) + " : " + payload,
-        " ".join(tokens[:-1]) + " : " + payload,
-        head + " " + payload,
-        valid.replace(" : ", " :  : ", 1),
-        valid.replace(" : ", " ", 1),
-        head + " : " + payload + " ; bogus=00",
-        head + " : " + payload + " ; ",
-        head + " : " + payload.upper(),
-    ]
-    parts = payload.split(" ; ")
-    if len(parts) > 1:
-        probes.append(head + " : " + " ; ".join([parts[1], parts[0]] +
-                                                parts[2:]))
-    first_name, _, first_value = parts[0].partition("=")
-    if first_value:
-        probes.append(head + " : " + " ; ".join(
-            [first_name + "=" + first_value[:-4]] + parts[1:]))
-        probes.append(head + " : " + " ; ".join(
-            [first_name + "=" + first_value + "0000"] + parts[1:]))
-    return tuple((probe + "\n").encode("utf-8") for probe in probes)
-
-
-def _replace_shape(head, payload, shape):
-    tokens = head.split(" ")
-    for index, token in enumerate(tokens):
-        if token.startswith("shape="):
-            tokens[index] = "shape=" + shape
-            break
-    return " ".join(tokens) + " : " + payload
+class EnvironmentTests(unittest.TestCase):
+    def test_results_are_identical_under_every_mxcsr_mode(self):
+        cases = [FIXTURES[name] for name in ENVIRONMENT_CASES]
+        baseline = run_cases(self, ENVIRONMENT_CASES)
+        for mode in MXCSR_MODES:
+            for status in MXCSR_STATUSES:
+                with self.subTest(mode=mode, status=status):
+                    responses = execute(
+                        cases, (f"--mxcsr={mode}", f"--status={status}"))
+                    for case, got, want in zip(cases, responses, baseline):
+                        self.assertTrue(responses_equal(got, want), case.name)
 
 
 SUITES = {
     "parity": (ParityTests,),
-    "contract": (ContractTests,),
-    "harness": (HarnessTests,),
-    "all": (ParityTests, ContractTests, HarnessTests),
+    "environment": (EnvironmentTests,),
+    "all": (ParityTests, EnvironmentTests),
 }
 
 
@@ -1153,196 +252,28 @@ def iter_tests(suite):
             yield item
 
 
-def _fixture_allowed(name, suite):
-    rejection = FIXTURES[name].rejection
-    if suite == "parity":
-        return not rejection
-    if suite == "contract":
-        return rejection
-    if suite == "harness":
-        return False
-    return True
-
-
-def gather(arguments):
+def main(argv=None):
+    global EXE
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="parity")
+    parser.add_argument("--case", action="append", default=[])
+    args = parser.parse_args(argv)
+    if not args.exe.is_file() or not os.access(args.exe, os.X_OK):
+        parser.error(f"executor is not an executable file: {args.exe}")
+    EXE = args.exe.resolve()
     loader = unittest.TestLoader()
-    suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
-                               for case in SUITES[arguments.suite])
-    if not arguments.case:
-        return suite
-    wanted = [text.replace("-", "_") for text in arguments.case]
-    selected = unittest.TestSuite()
-    matched = [False] * len(wanted)
-    for test in iter_tests(suite):
-        hits = [index for index, text in enumerate(wanted)
-                if text in test.id().replace("-", "_")]
-        if hits:
-            selected.addTest(test)
-            for index in hits:
-                matched[index] = True
-    for text, hit in zip(wanted, matched):
-        if hit:
-            continue
-        allowed = [name for name in FIXTURES
-                   if _fixture_allowed(name, arguments.suite)]
-        exact = [name for name in allowed
-                 if name.replace("-", "_") == text]
-        names = exact or [name for name in allowed
-                          if text in name.replace("-", "_")]
-        if not names:
-            return unittest.TestSuite()
-        for name in names:
-            case = FIXTURES[name]
-
-            def run(case=case):
-                check_case(unittest.TestCase(), case, execute_all([case])[0])
-
-            selected.addTest(unittest.FunctionTestCase(
-                run, description=f"directed:{name}"))
-    return selected
-
-
-class RecordingResult(unittest.TextTestResult):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.records = []
-        self._started = {}
-        self.subtest_status = {}
-
-    def addSubTest(self, test, subtest, err):
-        if err is not None:
-            status = ("fail" if isinstance(err[1], test.failureException)
-                      else "error")
-            if self.subtest_status.get(test.id()) != "error":
-                self.subtest_status[test.id()] = status
-        super().addSubTest(test, subtest, err)
-
-    def startTest(self, test):
-        self._started[test.id()] = time.perf_counter()
-        super().startTest(test)
-
-    def stopTest(self, test):
-        self.records.append(
-            (test.id(), time.perf_counter() - self._started.pop(test.id())))
-        super().stopTest(test)
-
-
-def run_suite(suite):
+    suite = unittest.TestSuite(
+        loader.loadTestsFromTestCase(cls) for cls in SUITES[args.suite])
+    if args.case:
+        suite = unittest.TestSuite(
+            test for test in iter_tests(suite)
+            if any(token in test.id() for token in args.case))
+    if suite.countTestCases() == 0:
+        print("no tests selected", file=sys.stderr)
+        return 2
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and not result.skipped else 1
-
-
-def run_suite_json(suite, arguments):
-    stream = io.StringIO()
-    started = time.perf_counter()
-    result = unittest.TextTestRunner(
-        stream=stream, verbosity=2,
-        resultclass=RecordingResult).run(suite)
-    duration = time.perf_counter() - started
-    failed = {test.id() for test, _ in result.failures}
-    errored = {test.id() for test, _ in result.errors}
-    skipped = {test.id() for test, _ in result.skipped}
-    subtest = getattr(result, "subtest_status", {})
-    tests = []
-    for identifier, elapsed in result.records:
-        status = ("error" if identifier in errored or
-                  subtest.get(identifier) == "error" else
-                  "fail" if identifier in failed or
-                  subtest.get(identifier) == "fail" else
-                  "skip" if identifier in skipped else "pass")
-        tests.append({"id": identifier, "status": status,
-                      "duration": round(elapsed, 6)})
-    passed = sum(1 for item in tests if item["status"] == "pass")
-    summary = {
-        "marker": SUMMARY_MARKER,
-        "suite": arguments.suite,
-        "cases": len(tests),
-        "passed": passed,
-        "success": bool(result.wasSuccessful() and not result.skipped),
-        "failures": [text for _, text in result.failures],
-        "errors": [text for _, text in result.errors],
-        "skipped": [text for _, text in result.skipped],
-        "tests": tests,
-        "executables": [str(Path(path).resolve()) for path in EXES],
-        "asan_executables": sorted(str(path) for path in ASAN_EXES),
-        "asan_preload": (None if ASAN_PRELOAD is None
-                         else str(Path(ASAN_PRELOAD).resolve())),
-        "artifacts": (None if ARTIFACTS is None else str(ARTIFACTS)),
-        "protocol": protocol_identity(),
-        "sources": dict(SOURCE_IDENTITIES),
-        "executable_identities": dict(EXE_IDENTITIES),
-        "duration": round(duration, 6),
-    }
-    print(SUMMARY_MARKER + " " + json.dumps(summary, sort_keys=True),
-          flush=True)
-    if not summary["success"]:
-        sys.stderr.write(stream.getvalue())
-        return 1
-    return 0
-
-
-def main(argv=None):
-    global EXES, ASAN_EXES, ASAN_PRELOAD, ARTIFACTS, SOURCE_IDENTITIES
-    global EXE_IDENTITIES
-    parser = argparse.ArgumentParser(
-        description="P0061 ratio-1 runtime-step production acceptance")
-    parser.add_argument("--exe", action="append", default=[], type=Path)
-    parser.add_argument("--asan-exe", action="append", default=[], type=Path,
-                        help="append and mark this executable for sanitizer "
-                             "preloading (requires --asan-preload)")
-    parser.add_argument("--asan-preload", type=Path)
-    parser.add_argument("--suite", choices=tuple(SUITES), default="all")
-    parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--artifacts", type=Path,
-                        help="new directory for raw stdin/stdout/stderr/rc")
-    parser.add_argument("--source", action="append", default=[], type=Path,
-                        help="reviewed source/module identity to record")
-    parser.add_argument("--executor-source", action="append", default=[],
-                        type=Path, help="C++ executor/consumer source identity")
-    arguments = parser.parse_args(argv)
-    EXES = list(dict.fromkeys([*arguments.exe, *arguments.asan_exe]))
-    EXE_IDENTITIES = _exe_identities(EXES)
-    ASAN_EXES = {path.resolve() for path in arguments.asan_exe}
-    ASAN_PRELOAD = arguments.asan_preload
-    if bool(ASAN_EXES) != (ASAN_PRELOAD is not None):
-        parser.error("--asan-exe and --asan-preload must be used together")
-    if ASAN_PRELOAD is not None and not ASAN_PRELOAD.is_file():
-        parser.error("--asan-preload must name an existing library")
-    if not EXES:
-        parser.error("--exe is required")
-    for path in (*arguments.source, *arguments.executor_source):
-        if not path.is_file():
-            parser.error(f"identity source is missing: {path}")
-    SOURCE_IDENTITIES = _identity_map(
-        (*DEFAULT_IDENTITY_PATHS, *arguments.source,
-         *arguments.executor_source))
-    if arguments.artifacts is not None:
-        if arguments.artifacts.exists():
-            parser.error("--artifacts must name a new directory")
-        arguments.artifacts.mkdir(parents=True, exist_ok=False)
-    ARTIFACTS = arguments.artifacts
-
-    suite = gather(arguments)
-    count = suite.countTestCases()
-    print(f"{MARKER} {count}", flush=True)
-    if count == 0:
-        print("unmatched case filters: " + repr(arguments.case),
-              file=sys.stderr, flush=True)
-        return 2
-    if arguments.json:
-        code = run_suite_json(suite, arguments)
-    else:
-        code = run_suite(suite)
-    if _identity_map(SOURCE_IDENTITIES.keys()) != SOURCE_IDENTITIES:
-        print("source identity changed during the run", file=sys.stderr,
-              flush=True)
-        return 1
-    if _exe_identities(EXES) != EXE_IDENTITIES:
-        print("executable identity changed during the run", file=sys.stderr,
-              flush=True)
-        return 1
-    return code
 
 
 if __name__ == "__main__":

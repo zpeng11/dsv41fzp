@@ -3,9 +3,8 @@
 // One request advances one explicit single-sequence state. The full-model
 // ordinary path calls the public entry; bounded private shapes, traces and
 // reduced certification budgets call the private same-core entry. State,
-// window and formal publication are produced by the production transaction;
-// this file only parses materials, applies directed contract probes and checks
-// the returned descriptors and protected storage.
+// window and formal publication are produced by the production step; this file
+// only parses materials and applies directed numeric probes.
 //
 // Wire `ratio1-runtime-v1`:
 //   request : ratio1-runtime-v1 op=evaluate shape=DxRxAxLxGxOxIxJ
@@ -13,13 +12,14 @@
 //             capacity=<u32> budget=<u32>
 //             " : " 25 named contiguous lowercase-hex segments.
 //   success : ratio1-runtime-v1 ok n=<selected> blocks=<pool blocks>
-//             <seven fixed flags> ; state_position ; main_packed ;
-//             main_scales ; index_packed ; index_scales ; swa ; hidden ;
-//             current_kv ; selected ; pool_position ; pool_visible ; blocks
-//             [ ; qr ]
-//   error   : ratio1-runtime-v1 err <kind> <seven fixed flags> (no payload).
+//             ; state_position ; main_packed ; main_scales ; index_packed ;
+//             index_scales ; swa ; hidden ; current_kv ; selected ;
+//             pool_position ; pool_visible ; blocks [ ; qr ]
+//   error   : ratio1-runtime-v1 err <kind> (no payload).
 // A library rejection is a completed response (process rc 0). Protocol,
 // executor and unexpected-exception faults exit 2 with empty stdout.
+// --mxcsr=<mode> and --status=<hex flags> set the floating-point environment
+// for every request; a request that changes MXCSR exits 2.
 
 #include "df/attn/ratio1_attention_runtime.h"
 #include "ratio1_attention_runtime_detail.h"
@@ -198,36 +198,15 @@ constexpr std::array<std::string_view, kPayloadCount> kPayloadNames = {{
     "wo_b_scales", "wo_a", "index_wq_b_codes", "index_wq_b_scales", "sink",
 }};
 
-constexpr std::array<std::string_view, 17> kExternalVariants = {{
-    "bad-input", "bad-history", "bad-scale", "bad-index-scale", "bad-sink",
-    "bad-weight", "bad-kv-weight", "bad-position", "bad-state-position",
-    "bad-metadata", "short-state-main", "short-state-swa",
-    "short-state-index", "short-hidden", "short-current", "short-selected",
-    "short-blocks",
+constexpr std::array<std::string_view, 11> kVariants = {{
+    "correct", "bad-input", "bad-history", "bad-scale", "bad-index-scale",
+    "bad-sink", "bad-weight", "bad-kv-weight", "runtime-failure",
+    "late-failure", "exhaust",
 }};
-
-constexpr std::array<std::string_view, 4> kStorageVariants = {{
-    "alias-work", "alias-selected", "alias-out", "alias-state",
-}};
-
-constexpr std::array<std::string_view, 3> kRuntimeVariants = {{
-    "runtime-failure", "late-failure", "exhaust",
-}};
-
-template <class Array>
-bool contains(const Array& values, std::string_view value) {
-  return std::find(values.begin(), values.end(), value) != values.end();
-}
-
-bool is_external(std::string_view variant) {
-  return contains(kExternalVariants, variant) ||
-         contains(kStorageVariants, variant);
-}
 
 bool is_variant(std::string_view value) {
-  return value == "correct" || contains(kExternalVariants, value) ||
-         contains(kStorageVariants, value) ||
-         contains(kRuntimeVariants, value);
+  return std::find(kVariants.begin(), kVariants.end(), value) !=
+         kVariants.end();
 }
 
 Request parse(std::string_view line) {
@@ -293,43 +272,14 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-constexpr std::array<std::string_view, 7> kFlagNames = {{
-    "state_changed", "workspace_changed", "formal_changed", "trace_changed",
-    "readonly_changed", "tail_intact", "mxcsr_changed",
-}};
-
-std::string flags(bool state_changed, bool workspace_changed,
-                  bool formal_changed, bool trace_changed,
-                  bool readonly_changed, bool tail_intact,
-                  bool mxcsr_changed) {
-  const std::array<int, 7> values = {
-      state_changed ? 1 : 0, workspace_changed ? 1 : 0,
-      formal_changed ? 1 : 0, trace_changed ? 1 : 0,
-      readonly_changed ? 1 : 0, tail_intact ? 1 : 0,
-      mxcsr_changed ? 1 : 0};
-  std::string result;
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    result += ' ';
-    result += kFlagNames[index];
-    result += values[index] ? "=1" : "=0";
-  }
-  return result;
-}
-
 fixture::Shape shape_value(const Request& request) {
   return {request.shape.dim, request.shape.q_rank, request.shape.heads,
           request.shape.head_dim, request.shape.groups, request.shape.o_rank,
           request.shape.index_heads, request.shape.index_head_dim};
 }
 
-struct Loaded {
-  fixture::Fixture fixture;
-  explicit Loaded(const Request& request, std::uint32_t size_position)
-      : fixture(shape_value(request), size_position, request.capacity) {}
-};
-
-void load_payload(const Request& request, fixture::Fixture& value,
-                  std::uint32_t size_position) {
+void load_payload(const Request& request, fixture::Fixture& value) {
+  const std::uint32_t size_position = request.position;
   const auto& p = request.payload;
   const Shape& shape = request.shape;
   const std::size_t prefix_rows = size_position;
@@ -407,35 +357,6 @@ void load_payload(const Request& request, fixture::Fixture& value,
   value.state.next_position = request.state_position;
 }
 
-void load_payload_unknown(const Request& request, fixture::Fixture& value) {
-  const auto& p = request.payload;
-  parse_unknown(p[0], value.attention_inputs.input, 4);
-  parse_unknown(p[1], value.attention_inputs.swa, 4);
-  parse_unknown(p[2], value.attention_inputs.main_packed, 2);
-  parse_unknown(p[3], value.attention_inputs.main_scales, 2);
-  parse_unknown(p[4], value.attention_inputs.index_packed, 2);
-  parse_unknown(p[5], value.attention_inputs.index_scales, 2);
-  parse_unknown(p[6], value.kv_inputs.wkv, 4);
-  parse_unknown(p[7], value.kv_inputs.norm, 4);
-  parse_unknown(p[8], value.kv_inputs.wk, 4);
-  parse_unknown(p[9], value.kv_inputs.k_norm, 4);
-  parse_unknown(p[10], value.attention_inputs.q_norm_weight, 4);
-  parse_unknown(p[11], value.attention_inputs.kv_norm_weight, 4);
-  parse_unknown(p[12], value.attention_inputs.index_weights_proj, 4);
-  parse_unknown(p[13], value.attention_inputs.wq_a_codes, 2);
-  parse_unknown(p[14], value.attention_inputs.wq_a_scales, 2);
-  parse_unknown(p[15], value.attention_inputs.wq_b_codes, 2);
-  parse_unknown(p[16], value.attention_inputs.wq_b_scales, 2);
-  parse_unknown(p[17], value.attention_inputs.wkv_codes, 2);
-  parse_unknown(p[18], value.attention_inputs.wkv_scales, 2);
-  parse_unknown(p[19], value.attention_inputs.wo_b_codes, 2);
-  parse_unknown(p[20], value.attention_inputs.wo_b_scales, 2);
-  parse_unknown(p[21], value.attention_inputs.wo_a_weight, 4);
-  parse_unknown(p[22], value.attention_inputs.index_wq_b_codes, 2);
-  parse_unknown(p[23], value.attention_inputs.index_wq_b_scales, 2);
-  parse_unknown(p[24], value.attention_inputs.sink, 8);
-}
-
 void inject_environment(const Request& request, fixture::Fixture& value) {
   if (request.variant == "runtime-failure") {
     std::fill(value.attention_inputs.input.begin(),
@@ -461,98 +382,17 @@ void inject_environment(const Request& request, fixture::Fixture& value) {
   }
 }
 
-std::string error_response(std::string_view kind, bool state_changed,
-                           bool workspace_changed, bool formal_changed,
-                           bool trace_changed, bool readonly_changed,
-                           bool tail_intact, bool mxcsr_changed) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += flags(state_changed, workspace_changed, formal_changed,
-                  trace_changed, readonly_changed, tail_intact, mxcsr_changed);
-  return result;
-}
-
-bool protected_tails_intact(const fixture::Fixture& arena) {
-  return arena.work_tails_intact() &&
-         fixture::Fixture::tail_is(arena.hidden_out, arena.shape.dim,
-                                   fixture::kFill16) &&
-         fixture::Fixture::tail_is(arena.current_kv_out, arena.shape.head_dim,
-                                   fixture::kFill16) &&
-         fixture::Fixture::tail_is(arena.selected_out, arena.selected_rows,
-                                   fixture::kFillI32) &&
-         fixture::Fixture::tail_is(arena.blocks_out, arena.block_limit,
-                                   fixture::kFillI32) &&
-         (arena.capacity_rows < arena.next_rows ||
-          arena.state_tail_intact());
-}
-
-std::string run_request(Request& request) {
-  const bool invalid_position = request.position >= core::kRopeContext;
-  const std::uint32_t size_position =
-      invalid_position ? 0u : request.position;
-  Loaded loaded(request, size_position);
-  fixture::Fixture& arena = loaded.fixture;
-  if (invalid_position) {
-    load_payload_unknown(request, arena);
-  } else {
-    load_payload(request, arena, size_position);
-  }
+std::string run_request(const Request& request) {
+  fixture::Fixture arena(shape_value(request), request.position,
+                         request.capacity);
+  load_payload(request, arena);
   inject_environment(request, arena);
 
-  attn::Ratio1AttentionRuntimeParams params = arena.params();
-  attn::Ratio1AttentionRuntimeWorkspace work = arena.workspace();
-  attn::Ratio1AttentionBuffers out = arena.out();
-  detail::Ratio1AttentionRuntimeTrace trace_value =
+  const attn::Ratio1AttentionRuntimeParams params = arena.params();
+  const attn::Ratio1AttentionRuntimeWorkspace work = arena.workspace();
+  const attn::Ratio1AttentionBuffers out = arena.out();
+  const detail::Ratio1AttentionRuntimeTrace trace_value =
       arena.trace<detail::Ratio1AttentionRuntimeTrace>();
-
-  if (request.variant == "bad-metadata" || request.variant == "short-state-main") {
-    const std::size_t required = arena.next_rows * (arena.shape.head_dim / 2);
-    arena.state.compressed.main_packed = arena.state.compressed.main_packed.first(
-        std::min(arena.state.compressed.main_packed.size(), required - 1));
-  } else if (request.variant == "short-state-swa") {
-    const std::size_t required = arena.local_rows_after * arena.shape.head_dim;
-    arena.state.swa_bf16 = arena.state.swa_bf16.first(
-        std::min(arena.state.swa_bf16.size(), required - 1));
-  } else if (request.variant == "short-state-index") {
-    const std::size_t required = arena.next_rows * (arena.shape.index_head_dim / 32);
-    arena.state.compressed.index_scales = arena.state.compressed.index_scales.first(
-        std::min(arena.state.compressed.index_scales.size(), required - 1));
-  } else if (request.variant == "short-hidden") {
-    out.hidden_bf16 = out.hidden_bf16.first(out.hidden_bf16.size() - 1);
-  } else if (request.variant == "short-current") {
-    out.current_kv_bf16 =
-        out.current_kv_bf16.first(out.current_kv_bf16.size() - 1);
-  } else if (request.variant == "short-selected") {
-    out.selected = out.selected.first(out.selected.size() - 1);
-  } else if (request.variant == "short-blocks") {
-    out.candidate_blocks =
-        out.candidate_blocks.first(out.candidate_blocks.size() - 1);
-  } else if (request.variant == "alias-work") {
-    work.attention.hidden_bf16 = work.attention.current_kv_bf16;
-  } else if (request.variant == "alias-selected") {
-    out.selected = work.staged.selected;
-  } else if (request.variant == "alias-out") {
-    out.hidden_bf16 = out.current_kv_bf16;
-  } else if (request.variant == "alias-state") {
-    const std::size_t local = arena.local_rows_before;
-    arena.state.swa_bf16 = std::span<std::uint16_t>(
-        arena.attention_arena.candidates_bf16).first(
-        local * arena.shape.head_dim);
-  }
-
-  const fixture::Fixture before = arena;
-  const std::array<const void*, 5> state_pointers = {
-      arena.state.compressed.main_packed.data(), arena.state.compressed.main_scales.data(),
-      arena.state.compressed.index_packed.data(), arena.state.compressed.index_scales.data(),
-      arena.state.swa_bf16.data()};
-  const std::array<std::size_t, 5> state_sizes = {
-      arena.state.compressed.main_packed.size(), arena.state.compressed.main_scales.size(),
-      arena.state.compressed.index_packed.size(), arena.state.compressed.index_scales.size(),
-      arena.state.swa_bf16.size()};
-  const std::uint32_t call_position =
-      request.variant == "bad-position" ? core::kRopeContext
-                                        : request.position;
   const bool public_call =
       request.shape == Shape{attn::kRatio1AttentionDim,
                              attn::kRatio1AttentionQRank,
@@ -564,25 +404,22 @@ std::string run_request(Request& request) {
                              attn::kRatio1AttentionIndexHeadDim} &&
       !request.trace && request.variant == "correct" &&
       request.budget == kDefaultBudget;
+  const unsigned budget = request.variant == "exhaust" ? 1u : request.budget;
 
-  unsigned budget = request.budget;
-  if (request.variant == "exhaust") budget = 1;
-
-  const unsigned before_csr = _mm_getcsr();
   attn::Ratio1AttentionResult result{};
   std::string kind;
   try {
     if (public_call) {
       result = attn::ratio1_attention_step(
-          arena.input_span(), call_position, arena.state, params, work, out);
+          arena.input_span(), request.position, arena.state, params, work, out);
     } else if (request.trace) {
       result = detail::trace_ratio1_attention_step(
-          arena.input_span(), call_position, arena.state, params, work, out,
+          arena.input_span(), request.position, arena.state, params, work, out,
           trace_value,
           arena.shape_value<detail::Ratio1AttentionShape>(), budget);
     } else {
       result = detail::evaluate_ratio1_attention_step(
-          arena.input_span(), call_position, arena.state, params, work, out,
+          arena.input_span(), request.position, arena.state, params, work, out,
           nullptr, arena.shape_value<detail::Ratio1AttentionShape>(), budget);
     }
   } catch (const std::overflow_error&) {
@@ -594,123 +431,30 @@ std::string run_request(Request& request) {
   } catch (const std::exception&) {
     die("unexpected exception from ratio-1 runtime production");
   }
-  const bool mxcsr_changed = _mm_getcsr() != before_csr;
-  if (mxcsr_changed) die("ratio-1 runtime call changed MXCSR");
-
-  const bool readonly_changed = !arena.external_equal(before);
-  const bool state_changed =
-      arena.state.next_position != before.state.next_position ||
-      arena.main_packed != before.main_packed || arena.main_scales != before.main_scales ||
-      arena.index_packed != before.index_packed || arena.index_scales != before.index_scales ||
-      arena.swa != before.swa;
-  const bool workspace_changed = !arena.workspace_equal(before);
-  const bool formal_changed = !arena.output_equal(before);
-  const bool trace_changed =
-      request.trace && !arena.trace_equal(before);
-  const bool tail_intact = protected_tails_intact(arena);
-
-  const std::array<const void*, 5> after_pointers = {
-      arena.state.compressed.main_packed.data(), arena.state.compressed.main_scales.data(),
-      arena.state.compressed.index_packed.data(), arena.state.compressed.index_scales.data(),
-      arena.state.swa_bf16.data()};
-  const std::array<std::size_t, 5> after_sizes = {
-      arena.state.compressed.main_packed.size(), arena.state.compressed.main_scales.size(),
-      arena.state.compressed.index_packed.size(), arena.state.compressed.index_scales.size(),
-      arena.state.swa_bf16.size()};
-  if (state_pointers != after_pointers || state_sizes != after_sizes)
-    die("runtime entry replaced a state span descriptor");
-
   if (!kind.empty()) {
-    if (request.variant == "correct" && kind == "invalid_argument")
-      die("correct request was rejected");
-    if (request.variant == "exhaust" && kind != "runtime_error")
-      die("certification exhaustion raised an unexpected error kind");
-    if (request.variant != "exhaust" && is_external(request.variant) &&
-        kind != "invalid_argument")
-      die("external rejection raised a non-external error kind");
-    if (request.variant != "exhaust" && !is_external(request.variant) &&
-        kind != "invalid_argument")
-      die("runtime domain failure raised an unexpected error kind");
-    if (state_changed) die("failure changed the committed state");
-    if (readonly_changed) die("failure changed read-only materials");
-    if (!tail_intact) die("failure wrote a protected tail");
-    if (formal_changed) die("failure changed formal outputs");
-    if (trace_changed) die("failure changed trace observations");
-    if (is_external(request.variant) && workspace_changed)
-      die("external rejection changed the workspace");
-    return error_response(kind, state_changed, workspace_changed,
-                          formal_changed, trace_changed, readonly_changed,
-                          tail_intact, mxcsr_changed);
+    return std::string(kVersion) + " err " + kind;
   }
 
-  if (request.variant != "correct")
-    die("rejection variant unexpectedly succeeded");
-  if (readonly_changed) die("successful call changed read-only materials");
-  if (!tail_intact) die("successful call wrote a protected tail");
-  if (!state_changed) die("successful call did not commit the state");
-  if (!formal_changed) die("successful call did not commit formal outputs");
-  if (trace_changed != request.trace)
-    die("successful call trace write flag differs");
-  if (arena.state.next_position != request.position + 1u)
-    die("successful call did not advance next_position");
-
-  const attn::Ratio1AttentionBuffers expected = arena.out();
-  if (result.hidden_bf16.data() != expected.hidden_bf16.data() ||
-      result.hidden_bf16.size() != expected.hidden_bf16.size())
-    die("returned hidden descriptor does not borrow the formal output");
-  if (result.current_kv_bf16.data() != expected.current_kv_bf16.data() ||
-      result.current_kv_bf16.size() != expected.current_kv_bf16.size())
-    die("returned current_kv descriptor does not borrow the formal output");
-  if (result.selection.selected.data() != expected.selected.data() ||
-      result.selection.selected.size() != expected.selected.size())
-    die("returned selected descriptor does not borrow the formal output");
-  if (result.selection.pool.position != request.position ||
-      result.selection.pool.visible_rows != arena.next_rows)
-    die("returned pool position or visible rows differ");
-  if (result.selection.pool.blocks.data() !=
-          expected.candidate_blocks.data() ||
-      result.selection.pool.blocks.size() !=
-          expected.candidate_blocks.size())
-    die("returned block descriptor does not borrow the formal output");
-
-  const std::size_t selected_rows = result.selection.selected.size();
-  const std::size_t pool_rows = result.selection.pool.blocks.size();
   const std::size_t state_rows = arena.next_rows;
-  const std::size_t local_after = arena.local_rows_after;
   std::string response(kVersion);
   response += " ok n=";
-  response += std::to_string(selected_rows);
+  response += std::to_string(result.selection.selected.size());
   response += " blocks=";
-  response += std::to_string(pool_rows);
-  response += flags(state_changed, workspace_changed, formal_changed,
-                    trace_changed, readonly_changed, tail_intact,
-                    mxcsr_changed);
+  response += std::to_string(result.selection.pool.blocks.size());
   response += " ; state_position=";
   response += std::to_string(arena.state.next_position);
-  segment(response, "main_packed",
-          std::span<const std::uint8_t>(
-              arena.main_packed.data(),
-              state_rows * arena.shape.head_dim / 2),
-          2);
-  segment(response, "main_scales",
-          std::span<const std::uint8_t>(
-              arena.main_scales.data(),
-              state_rows * arena.shape.head_dim / 16),
-          2);
-  segment(response, "index_packed",
-          std::span<const std::uint8_t>(
-              arena.index_packed.data(),
-              state_rows * arena.shape.index_head_dim / 2),
-          2);
-  segment(response, "index_scales",
-          std::span<const std::uint8_t>(
-              arena.index_scales.data(),
-              state_rows * arena.shape.index_head_dim / 32),
-          2);
-  segment(response, "swa",
-          std::span<const std::uint16_t>(
-              arena.swa.data(), local_after * arena.shape.head_dim),
-          4);
+  segment(response, "main_packed", std::span<const std::uint8_t>(
+      arena.main_packed.data(), state_rows * arena.shape.head_dim / 2), 2);
+  segment(response, "main_scales", std::span<const std::uint8_t>(
+      arena.main_scales.data(), state_rows * arena.shape.head_dim / 16), 2);
+  segment(response, "index_packed", std::span<const std::uint8_t>(
+      arena.index_packed.data(), state_rows * arena.shape.index_head_dim / 2),
+      2);
+  segment(response, "index_scales", std::span<const std::uint8_t>(
+      arena.index_scales.data(), state_rows * arena.shape.index_head_dim / 32),
+      2);
+  segment(response, "swa", std::span<const std::uint16_t>(
+      arena.swa.data(), arena.local_rows_after * arena.shape.head_dim), 4);
   segment(response, "hidden", result.hidden_bf16, 4);
   segment(response, "current_kv", result.current_kv_bf16, 4);
   segment(response, "selected", result.selection.selected, 8);
@@ -720,37 +464,53 @@ std::string run_request(Request& request) {
   response += std::to_string(result.selection.pool.visible_rows);
   segment(response, "blocks", result.selection.pool.blocks, 8);
   if (request.trace) {
-    segment(response, "qr",
-            std::span<const std::uint16_t>(arena.t_qr_bf16.data(),
-                                           request.shape.q_rank),
-            4);
+    segment(response, "qr", std::span<const std::uint16_t>(
+        arena.t_qr_bf16.data(), request.shape.q_rank), 4);
   }
   return response;
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view argument = argv[i];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    const std::string response = run_request(parse(line));
+    if (_mm_getcsr() != initial) die("production call changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

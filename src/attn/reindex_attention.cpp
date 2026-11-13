@@ -6,16 +6,15 @@
 #include "reindex_indexer_detail.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <stdexcept>
 
 // P0059 single-token ratio-1 Reindex main attention over an explicit source
-// pool. Every descriptor, external payload and capacity is preflighted before
-// the first caller write; the pooled selection is staged in
-// the workspace and hidden, current KV, selection and observation spans commit
-// only after every numerical stage succeeds.
+// pool. The pooled indexer selection is copied into the formal selection and
+// the shared core writes hidden and current KV straight into the caller's
+// buffers; each stage checks the encodings it consumes.
 namespace df::attn {
 namespace {
 
@@ -28,53 +27,20 @@ using detail::ReindexIndexerShape;
 constexpr std::size_t kRopeWidth = df::core::kRopeDim;
 constexpr std::size_t kIndexGroup = 32;
 constexpr std::size_t kPrivateRowCapacity = 128;
-constexpr std::uint8_t kPositiveScaleLimit = 0x7Fu;
 constexpr unsigned kMaximumPrecision = 12288;
 
-struct Counts {
-  AttentionCoreCounts core;
-  std::size_t rows;
-  std::size_t index_packed_stride, index_scale_stride;
-};
-
-Counts counts(ReindexAttentionShape shape, std::uint32_t position,
-              unsigned max_precision) {
-  if (max_precision == 0 || max_precision > kMaximumPrecision) {
-    throw std::invalid_argument(
-        "reindex attention precision must be between 1 and 12288");
-  }
-  if (position >= df::core::kRopeContext) {
-    throw std::invalid_argument(
-        "reindex attention position is outside the model context");
-  }
-  if (shape.index_head_dim < kRopeWidth ||
-      shape.index_head_dim % kIndexGroup != 0) {
-    throw std::invalid_argument(
-        "reindex attention index_head_dim is outside the index domain");
-  }
-  if (shape.index_head_dim > kPrivateRowCapacity) {
-    throw std::overflow_error(
-        "reindex attention private index row capacity is insufficient");
-  }
-
-  Counts size{};
-  size.rows = static_cast<std::size_t>(position) + 1;
-  size.core = detail::attention_core_counts_rows(
-      {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
-       shape.o_rank},
-      position, size.rows);
-  size.index_packed_stride = shape.index_head_dim / 2;
-  size.index_scale_stride = shape.index_head_dim / kIndexGroup;
-  (void)detail::checked_product(
-      size.rows, size.index_packed_stride,
-      "reindex attention count overflows size_t");
-  (void)detail::checked_product(
-      size.rows, size.index_scale_stride,
-      "reindex attention count overflows size_t");
-  return size;
+[[maybe_unused]] bool in_domain(ReindexAttentionShape shape,
+                                std::uint32_t position,
+                                unsigned max_precision) {
+  return max_precision != 0 && max_precision <= kMaximumPrecision &&
+         position < df::core::kRopeContext &&
+         shape.index_head_dim >= kRopeWidth &&
+         shape.index_head_dim % kIndexGroup == 0 &&
+         shape.index_head_dim <= kPrivateRowCapacity;
 }
 
-AttentionCoreWorkspace core_workspace(const ReindexAttentionWorkspace& work) {
+AttentionCoreWorkspace core_workspace(const ReindexAttentionWorkspace& work,
+                                      std::span<std::uint16_t> current_kv) {
   return {work.projection,
           work.projected_q_bf16,
           work.projected_kv_bf16,
@@ -84,7 +50,7 @@ AttentionCoreWorkspace core_workspace(const ReindexAttentionWorkspace& work) {
           work.rotated_kv_bf16,
           work.kv_codes,
           work.kv_scales,
-          work.current_kv_bf16,
+          current_kv,
           work.candidates_bf16,
           work.indices,
           work.attention,
@@ -98,185 +64,6 @@ ReindexIndexerShape index_shape(ReindexAttentionShape shape) {
   return {shape.d, shape.q_rank, shape.index_heads, shape.index_head_dim};
 }
 
-template <class T>
-void require_capacity(std::span<T> values, std::size_t required,
-                      const char* message) {
-  if (values.size() < required) {
-    throw std::invalid_argument(message);
-  }
-}
-
-void metadata(std::span<const std::uint16_t> input,
-              const ReindexAttentionHistory& history,
-              const ReindexAttentionParams& params, const Counts& size) {
-  const AttentionCoreCounts& core = size.core;
-  if (input.size() != core.d) {
-    throw std::invalid_argument(
-        "reindex attention input length does not match the shape");
-  }
-  if (history.swa_bf16.size() != core.local_rows * core.head_dim) {
-    throw std::invalid_argument(
-        "reindex attention local history length does not match the position");
-  }
-  if (history.main_packed.size() != size.rows * core.main_packed_stride) {
-    throw std::invalid_argument(
-        "reindex attention main history length does not match the position");
-  }
-  if (history.main_scales.size() != size.rows * core.main_scale_stride) {
-    throw std::invalid_argument(
-        "reindex attention main scales length does not match the position");
-  }
-  if (history.index.packed.size() !=
-      size.rows * size.index_packed_stride) {
-    throw std::invalid_argument(
-        "reindex attention index history length does not match the position");
-  }
-  if (history.index.scales.size() !=
-      size.rows * size.index_scale_stride) {
-    throw std::invalid_argument(
-        "reindex attention index scales length does not match the position");
-  }
-  detail::validate_attention_core_metadata(
-      core, params.projection, params.output_projection, params.sink);
-}
-
-void check_trace_capacity(const ReindexAttentionTrace* trace,
-                          const Counts& size) {
-  constexpr const char* kCapacity =
-      "reindex attention trace capacity is too small";
-  const std::size_t candidate_values = detail::checked_product(
-      size.core.candidate_rows, size.core.head_dim,
-      "reindex attention count overflows size_t");
-  require_capacity(trace->qr_bf16, size.core.q_rank, kCapacity);
-  require_capacity(trace->rotated_q_bf16, size.core.q_count, kCapacity);
-  require_capacity(trace->candidates_bf16, candidate_values, kCapacity);
-  require_capacity(trace->indices, size.core.slots, kCapacity);
-  require_capacity(trace->attention_bf16, size.core.q_count, kCapacity);
-  require_capacity(trace->inverse_bf16, size.core.q_count, kCapacity);
-}
-
-void check_capacity(std::span<const std::uint16_t> input,
-                    std::uint32_t position,
-                    const ReindexAttentionHistory& history,
-                    CandidatePool pool,
-                    const ReindexAttentionParams& params,
-                    const ReindexAttentionWorkspace& work,
-                    ReindexAttentionBuffers out,
-                    const ReindexAttentionTrace* trace, const Counts& size,
-                    ReindexAttentionShape shape, unsigned max_precision) {
-  constexpr const char* kWorkspace =
-      "reindex attention workspace capacity is too small";
-  detail::check_attention_core_capacity(size.core, core_workspace(work),
-                                        out.hidden_bf16, out.current_kv_bf16,
-                                        kWorkspace);
-
-  require_capacity(work.qr_bf16, size.core.q_rank, kWorkspace);
-  require_capacity(out.selected, size.core.selected, kWorkspace);
-
-  detail::preflight_reindex_indexer_rows_metadata(
-      input, work.qr_bf16.first(size.core.q_rank), position, history.index,
-      pool, params.indexer, work.indexer, work.selected, nullptr,
-      index_shape(shape), max_precision);
-
-  if (trace != nullptr) {
-    check_trace_capacity(trace, size);
-  }
-}
-
-void check_main_pool_scales(std::span<const std::uint8_t> scales,
-                            CandidatePool pool, const Counts& size) {
-  for (const std::int32_t block : pool.blocks) {
-    const std::size_t begin =
-        static_cast<std::size_t>(block) * kCandidateBlockSize;
-    const std::size_t end = std::min(begin + kCandidateBlockSize, size.rows);
-    for (std::size_t slot = begin; slot < end; ++slot) {
-      const auto codes = scales.subspan(
-          slot * size.core.main_scale_stride, size.core.main_scale_stride);
-      for (const std::uint8_t code : codes) {
-        if (code == 0 || code >= kPositiveScaleLimit) {
-          throw std::invalid_argument(
-              "reindex attention main KV scales must be strictly positive "
-              "E4M3FN");
-        }
-      }
-    }
-  }
-}
-
-void contents(std::span<const std::uint16_t> input, std::uint32_t position,
-              const ReindexAttentionHistory& history, CandidatePool pool,
-              const ReindexAttentionParams& params,
-              ReindexAttentionShape shape, const Counts& size) {
-  detail::require_finite_bf16(
-      input, "reindex attention requires finite input BF16");
-  detail::require_finite_bf16(
-      history.swa_bf16, "reindex attention requires finite local history");
-  detail::validate_attention_core_contents(
-      params.projection, params.output_projection, params.sink);
-  detail::validate_reindex_indexer_rows_contents(
-      input, {}, position, history.index, pool, params.indexer,
-      index_shape(shape), true);
-  check_main_pool_scales(history.main_scales, pool, size);
-}
-
-ReindexAttentionResult run(std::span<const std::uint16_t> input,
-                           std::uint32_t position,
-                           const ReindexAttentionHistory& history,
-                           CandidatePool pool,
-                           const ReindexAttentionParams& params,
-                           const ReindexAttentionWorkspace& work,
-                           ReindexAttentionBuffers out,
-                           const ReindexAttentionTrace* trace,
-                           ReindexAttentionShape shape, const Counts& size,
-                           unsigned max_precision) {
-  const AttentionCoreCounts& core = size.core;
-  const AttentionCoreWorkspace workspace = core_workspace(work);
-  const auto qr = work.qr_bf16.first(core.q_rank);
-  const auto candidates = work.candidates_bf16.first(
-      detail::checked_product(core.candidate_rows, core.head_dim,
-                              "reindex attention count overflows size_t"));
-  const auto indices = work.indices.first(core.slots);
-  const auto attention = work.attention_bf16.first(core.q_count);
-  const auto inverse = work.inverse_bf16.first(core.q_count);
-
-  detail::run_projection_stage(input, position, params.projection, workspace,
-                               qr, core, max_precision);
-
-  detail::run_reindex_indexer_core_rows(
-      input, qr, position, history.index, pool, params.indexer, work.indexer,
-      index_shape(shape), max_precision);
-  std::copy_n(work.indexer.selected.begin(), core.selected,
-              work.selected.begin());
-
-  detail::run_consume_stage(
-      core, work.rotated_q_bf16.first(core.q_count), history.swa_bf16,
-      {history.main_packed, {}, size.rows},
-      {history.main_scales, {}, size.rows}, false,
-      work.selected.first(core.selected), position, params.sink,
-      params.output_projection, workspace, work.hidden_bf16.first(core.d),
-      max_precision);
-
-  std::copy_n(work.hidden_bf16.begin(), core.d, out.hidden_bf16.begin());
-  std::copy_n(work.current_kv_bf16.begin(), core.head_dim,
-              out.current_kv_bf16.begin());
-  std::copy_n(work.selected.begin(), core.selected, out.selected.begin());
-  if (trace != nullptr) {
-    std::copy_n(work.qr_bf16.begin(), core.q_rank, trace->qr_bf16.begin());
-    std::copy_n(work.rotated_q_bf16.begin(), core.q_count,
-                trace->rotated_q_bf16.begin());
-    std::copy_n(candidates.begin(), core.candidate_rows * core.head_dim,
-                trace->candidates_bf16.begin());
-    std::copy_n(indices.begin(), core.slots, trace->indices.begin());
-    std::copy_n(attention.begin(), core.q_count, trace->attention_bf16.begin());
-    std::copy_n(inverse.begin(), core.q_count, trace->inverse_bf16.begin());
-  }
-
-  return {out.hidden_bf16.first(core.d),
-          out.current_kv_bf16.first(core.head_dim),
-          ReindexAttentionSelection{position, size.rows,
-                                    out.selected.first(core.selected)}};
-}
-
 }  // namespace
 
 namespace detail {
@@ -287,17 +74,57 @@ ReindexAttentionResult evaluate_reindex_attention(
     ReindexAttentionParams params, ReindexAttentionWorkspace work,
     ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
     ReindexAttentionShape shape, unsigned max_precision) {
-  const ReindexAttentionTrace snapshot =
-      trace != nullptr ? *trace : ReindexAttentionTrace{};
-  const ReindexAttentionTrace* observation =
-      trace != nullptr ? &snapshot : nullptr;
-  const Counts size = counts(shape, position, max_precision);
-  metadata(input_bf16, history, params, size);
-  check_capacity(input_bf16, position, history, pool, params, work, out,
-                 observation, size, shape, max_precision);
-  contents(input_bf16, position, history, pool, params, shape, size);
-  return run(input_bf16, position, history, pool, params, work, out,
-             observation, shape, size, max_precision);
+  assert(in_domain(shape, position, max_precision));
+  const std::size_t rows = static_cast<std::size_t>(position) + 1;
+  const AttentionCoreCounts core = attention_core_counts_rows(
+      {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
+       shape.o_rank},
+      position, rows);
+  assert(input_bf16.size() == core.d &&
+         history.swa_bf16.size() == core.local_rows * core.head_dim &&
+         history.main_packed.size() == rows * core.main_packed_stride &&
+         history.main_scales.size() == rows * core.main_scale_stride);
+  assert(out.hidden_bf16.size() >= core.d &&
+         out.current_kv_bf16.size() >= core.head_dim &&
+         out.selected.size() >= core.selected);
+  const auto hidden = out.hidden_bf16.first(core.d);
+  const auto current_kv = out.current_kv_bf16.first(core.head_dim);
+  const auto selected = out.selected.first(core.selected);
+  const AttentionCoreWorkspace workspace = core_workspace(work, current_kv);
+  const auto qr = work.qr_bf16.first(core.q_rank);
+
+  run_projection_stage(input_bf16, position, params.projection, workspace, qr,
+                       core, max_precision);
+  run_reindex_indexer_core_rows(input_bf16, qr, position, history.index, pool,
+                                params.indexer, work.indexer,
+                                index_shape(shape), max_precision);
+  std::copy_n(work.indexer.selected.begin(), core.selected, selected.begin());
+  run_consume_stage(core, work.rotated_q_bf16.first(core.q_count),
+                    history.swa_bf16, {history.main_packed, {}, rows},
+                    {history.main_scales, {}, rows}, false, selected, position,
+                    params.sink, params.output_projection, workspace, hidden,
+                    max_precision);
+
+  if (trace != nullptr) {
+    const std::size_t candidate_values = core.candidate_rows * core.head_dim;
+    assert(trace->qr_bf16.size() >= core.q_rank &&
+           trace->rotated_q_bf16.size() >= core.q_count &&
+           trace->candidates_bf16.size() >= candidate_values &&
+           trace->indices.size() >= core.slots &&
+           trace->attention_bf16.size() >= core.q_count &&
+           trace->inverse_bf16.size() >= core.q_count);
+    std::copy_n(work.qr_bf16.begin(), core.q_rank, trace->qr_bf16.begin());
+    std::copy_n(work.rotated_q_bf16.begin(), core.q_count,
+                trace->rotated_q_bf16.begin());
+    std::copy_n(work.candidates_bf16.begin(), candidate_values,
+                trace->candidates_bf16.begin());
+    std::copy_n(work.indices.begin(), core.slots, trace->indices.begin());
+    std::copy_n(work.attention_bf16.begin(), core.q_count,
+                trace->attention_bf16.begin());
+    std::copy_n(work.inverse_bf16.begin(), core.q_count,
+                trace->inverse_bf16.begin());
+  }
+  return {hidden, current_kv, ReindexAttentionSelection{position, rows, selected}};
 }
 
 ReindexAttentionResult trace_reindex_attention(
@@ -309,38 +136,6 @@ ReindexAttentionResult trace_reindex_attention(
   return evaluate_reindex_attention(input_bf16, position, history, pool,
                                     params, work, out, &trace, shape,
                                     max_precision);
-}
-
-void preflight_reindex_attention_metadata(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    ReindexAttentionHistory history, CandidatePool pool,
-    ReindexAttentionParams params, ReindexAttentionWorkspace work,
-    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
-    ReindexAttentionShape shape, unsigned max_precision) {
-  const Counts size = counts(shape, position, max_precision);
-  metadata(input_bf16, history, params, size);
-  check_capacity(input_bf16, position, history, pool, params, work, out,
-                 trace, size, shape, max_precision);
-}
-
-void validate_reindex_attention_contents(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    ReindexAttentionHistory history, CandidatePool pool,
-    ReindexAttentionParams params, ReindexAttentionShape shape,
-    unsigned max_precision) {
-  const Counts size = counts(shape, position, max_precision);
-  contents(input_bf16, position, history, pool, params, shape, size);
-}
-
-ReindexAttentionResult run_reindex_attention(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    ReindexAttentionHistory history, CandidatePool pool,
-    ReindexAttentionParams params, ReindexAttentionWorkspace work,
-    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
-    ReindexAttentionShape shape, unsigned max_precision) {
-  const Counts size = counts(shape, position, max_precision);
-  return run(input_bf16, position, history, pool, params, work, out, trace,
-             shape, size, max_precision);
 }
 
 }  // namespace detail

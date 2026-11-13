@@ -43,26 +43,4 @@ ReindexAttentionResult trace_reindex_attention(
     ReindexAttentionShape shape = kReindexAttentionModelShape,
     unsigned max_precision = 12288);
 
-// Split metadata, content and run seams for callers that stage the formal
-// result in their own workspace.
-void preflight_reindex_attention_metadata(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    ReindexAttentionHistory history, CandidatePool pool,
-    ReindexAttentionParams params, ReindexAttentionWorkspace work,
-    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
-    ReindexAttentionShape shape, unsigned max_precision);
-
-void validate_reindex_attention_contents(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    ReindexAttentionHistory history, CandidatePool pool,
-    ReindexAttentionParams params, ReindexAttentionShape shape,
-    unsigned max_precision);
-
-ReindexAttentionResult run_reindex_attention(
-    std::span<const std::uint16_t> input_bf16, std::uint32_t position,
-    ReindexAttentionHistory history, CandidatePool pool,
-    ReindexAttentionParams params, ReindexAttentionWorkspace work,
-    ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
-    ReindexAttentionShape shape, unsigned max_precision);
-
 }  // namespace df::attn::detail

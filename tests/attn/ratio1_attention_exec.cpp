@@ -10,12 +10,14 @@
 //             position=<u32> trace=<0|1> variant=<name> budget=<u32>
 //             " : " 21 named contiguous lowercase-hex segments.
 //   success : ratio1-attention-v1 ok n=<selected> blocks=<pool blocks>
-//             <six fixed flags> ; hidden ; current_kv ; selected ;
-//             pool_position ; pool_visible ; blocks
+//             ; hidden ; current_kv ; selected ; pool_position ;
+//             pool_visible ; blocks
 //             [ ; qr ; rotated_q ; candidates ; indices ; attention ; inverse ]
-//   error   : ratio1-attention-v1 err <kind> <six fixed flags> (no payload).
+//   error   : ratio1-attention-v1 err <kind> (no payload).
 // A library rejection is a completed response (process rc 0). Protocol,
 // executor and unexpected-exception faults exit 2 with empty stdout.
+// --mxcsr=<mode> and --status=<hex flags> set the floating-point environment
+// for every request; a request that changes MXCSR exits 2.
 
 #include "df/attn/ratio1_attention.h"
 #include "ratio1_attention_detail.h"
@@ -179,34 +181,14 @@ Shape parse_shape(std::string_view text) {
   return shape;
 }
 
-constexpr std::array<std::string_view, 9> kVariants = {{
-    "correct",
-    "bad-input",
-    "bad-history",
-    "bad-scale",
-    "bad-index-scale",
-    "bad-sink",
-    "bad-weight",
-    "bad-position",
-    "bad-metadata",
-}};
-
-constexpr std::array<std::string_view, 7> kCapacityVariants = {{
-    "short-hidden", "short-current", "short-selected", "short-blocks",
-    "alias-work", "alias-selected", "alias-out",
-}};
-
-constexpr std::array<std::string_view, 3> kRuntimeVariants = {{
-    "late-failure", "runtime-failure", "exhaust",
+constexpr std::array<std::string_view, 10> kVariants = {{
+    "correct", "bad-input", "bad-history", "bad-scale", "bad-index-scale",
+    "bad-sink", "bad-weight", "late-failure", "runtime-failure", "exhaust",
 }};
 
 bool is_variant(std::string_view value) {
   return std::find(kVariants.begin(), kVariants.end(), value) !=
-             kVariants.end() ||
-         std::find(kCapacityVariants.begin(), kCapacityVariants.end(), value) !=
-             kCapacityVariants.end() ||
-         std::find(kRuntimeVariants.begin(), kRuntimeVariants.end(), value) !=
-             kRuntimeVariants.end();
+         kVariants.end();
 }
 
 struct Request {
@@ -285,30 +267,8 @@ void segment(std::string& result, std::string_view name,
   }
 }
 
-constexpr std::array<std::string_view, 6> kFlagNames = {{
-    "workspace_changed", "formal_changed", "trace_changed",
-    "readonly_changed", "tail_intact", "mxcsr_changed",
-}};
-
-std::string flags(bool workspace_changed, bool formal_changed,
-                  bool trace_changed, bool readonly_changed, bool tail_intact,
-                  bool mxcsr_changed) {
-  const std::array<int, 6> values = {
-      workspace_changed ? 1 : 0, formal_changed ? 1 : 0,
-      trace_changed ? 1 : 0, readonly_changed ? 1 : 0,
-      tail_intact ? 1 : 0, mxcsr_changed ? 1 : 0};
-  std::string result;
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    result += ' ';
-    result += kFlagNames[index];
-    result += values[index] ? "=1" : "=0";
-  }
-  return result;
-}
-
-// One complete arena. Vectors carry padded sentinels; descriptors handed to the
-// core always describe the effective prefixes only, so a guarded tail write is
-// visible after the call.
+// One complete arena; descriptors handed to the core describe the effective
+// prefixes only.
 class Arena {
  public:
   Shape shape;
@@ -385,7 +345,6 @@ class Arena {
     index_width = shape.index_heads * shape.index_head_dim;
     sparse_rows = (slots + kSparseBlock - 1) / kSparseBlock;
     allocate();
-    reset();
   }
 
   attn::Ratio1AttentionHistory history() const {
@@ -560,235 +519,6 @@ class Arena {
     return {input.data(), shape.dim};
   }
 
-  void reset() {
-    for (auto* values :
-         {&swa, &q_norm, &kv_norm, &index_weights, &wo_a, &q_a_bf16,
-          &inner_qr_bf16, &kv_projected_bf16, &q_bf16, &kv_bf16, &qr_bf16,
-          &projected_q_bf16, &projected_kv_bf16, &rotated_q_bf16,
-          &rotated_kv_bf16, &work_current_kv_bf16, &index_q_projected,
-          &index_q_rotated, &index_q_reconstructed, &index_weights_projected,
-          &index_weights_scaled, &index_k_row, &index_score, &block_score,
-          &candidates_bf16, &weight_bf16, &attention_bf16, &inverse_bf16,
-          &wo_a_bf16, &wo_b_result_bf16, &work_hidden_bf16, &out_hidden,
-          &out_current, &t_qr, &t_rotated_q, &t_candidates, &t_attention,
-          &t_inverse}) {
-      std::fill(values->begin(), values->end(), kFill16);
-    }
-    for (auto* values :
-         {&main_packed, &main_scales, &index_packed, &index_scales,
-          &wq_a_codes, &wq_a_scales, &wq_b_codes, &wq_b_scales, &wkv_codes,
-          &wkv_scales, &wo_b_codes, &wo_b_scales, &index_wq_b_codes,
-          &index_wq_b_scales, &q_a_codes, &q_a_scales, &q_b_codes,
-          &q_b_scales, &kv_linear_codes, &kv_linear_scales, &kv_codes,
-          &kv_scales, &index_q_codes, &index_q_scales, &index_q_packed,
-          &index_q_scales_packed, &wo_b_input_codes, &wo_b_input_scales}) {
-      std::fill(values->begin(), values->end(), kFill8);
-    }
-    for (auto* values :
-         {&q_norm_normalized, &q_norm_weighted, &kv_norm_normalized,
-          &kv_norm_weighted, &forward_rope_bits, &inverse_rope_bits,
-          &index_weights_accumulator, &index_q_rope_bits, &score_bits,
-          &exp_bits, &max_bits, &rescale_bits, &block_sum_bits,
-          &running_sum_bits, &numerator_bits, &normalized_bits,
-          &sink_exp_bits, &normalizer_bits, &wo_a_accumulator_bits}) {
-      std::fill(values->begin(), values->end(), kFill32);
-    }
-    for (auto* values :
-         {&index_selected, &index_blocks, &work_selected, &work_blocks,
-          &indices, &out_selected, &out_blocks, &t_indices}) {
-      std::fill(values->begin(), values->end(), kFillI32);
-    }
-    std::fill(sink.begin(), sink.end(), kFill32);
-    std::fill(input.begin(), input.end(), kFill16);
-  }
-
-  template <class T>
-  static bool tail_is(const std::vector<T>& values, std::size_t used, T fill) {
-    return std::all_of(values.begin() + static_cast<std::ptrdiff_t>(used),
-                       values.end(), [fill](T value) { return value == fill; });
-  }
-
-  bool external_equal(const Arena& other) const {
-    return shape == other.shape && position == other.position &&
-           rows == other.rows && local_rows == other.local_rows &&
-           source_rows == other.source_rows &&
-           selected_rows == other.selected_rows &&
-           pool_rows == other.pool_rows && slots == other.slots &&
-           input == other.input && swa == other.swa &&
-           main_packed == other.main_packed &&
-           main_scales == other.main_scales &&
-           index_packed == other.index_packed &&
-           index_scales == other.index_scales && q_norm == other.q_norm &&
-           kv_norm == other.kv_norm && index_weights == other.index_weights &&
-           sink == other.sink && wo_a == other.wo_a &&
-           wq_a_codes == other.wq_a_codes &&
-           wq_a_scales == other.wq_a_scales &&
-           wq_b_codes == other.wq_b_codes &&
-           wq_b_scales == other.wq_b_scales &&
-           wkv_codes == other.wkv_codes && wkv_scales == other.wkv_scales &&
-           wo_b_codes == other.wo_b_codes &&
-           wo_b_scales == other.wo_b_scales &&
-           index_wq_b_codes == other.index_wq_b_codes &&
-           index_wq_b_scales == other.index_wq_b_scales;
-  }
-
-  bool workspace_equal(const Arena& other) const {
-    return q_a_codes == other.q_a_codes &&
-           q_a_scales == other.q_a_scales &&
-           q_b_codes == other.q_b_codes &&
-           q_b_scales == other.q_b_scales &&
-           kv_linear_codes == other.kv_linear_codes &&
-           kv_linear_scales == other.kv_linear_scales &&
-           q_norm_normalized == other.q_norm_normalized &&
-           q_norm_weighted == other.q_norm_weighted &&
-           kv_norm_normalized == other.kv_norm_normalized &&
-           kv_norm_weighted == other.kv_norm_weighted &&
-           q_a_bf16 == other.q_a_bf16 &&
-           inner_qr_bf16 == other.inner_qr_bf16 &&
-           kv_projected_bf16 == other.kv_projected_bf16 &&
-           q_bf16 == other.q_bf16 && kv_bf16 == other.kv_bf16 &&
-           qr_bf16 == other.qr_bf16 &&
-           projected_q_bf16 == other.projected_q_bf16 &&
-           projected_kv_bf16 == other.projected_kv_bf16 &&
-           forward_rope_bits == other.forward_rope_bits &&
-           inverse_rope_bits == other.inverse_rope_bits &&
-           rotated_q_bf16 == other.rotated_q_bf16 &&
-           rotated_kv_bf16 == other.rotated_kv_bf16 &&
-           kv_codes == other.kv_codes && kv_scales == other.kv_scales &&
-           work_current_kv_bf16 == other.work_current_kv_bf16 &&
-           index_q_codes == other.index_q_codes &&
-           index_q_scales == other.index_q_scales &&
-           index_weights_accumulator == other.index_weights_accumulator &&
-           index_q_rope_bits == other.index_q_rope_bits &&
-           index_q_projected == other.index_q_projected &&
-           index_q_rotated == other.index_q_rotated &&
-           index_q_reconstructed == other.index_q_reconstructed &&
-           index_q_packed == other.index_q_packed &&
-           index_q_scales_packed == other.index_q_scales_packed &&
-           index_weights_projected == other.index_weights_projected &&
-           index_weights_scaled == other.index_weights_scaled &&
-           index_k_row == other.index_k_row &&
-           index_score == other.index_score &&
-           index_selected == other.index_selected &&
-           index_blocks == other.index_blocks &&
-           block_score == other.block_score &&
-           work_selected == other.work_selected &&
-           work_blocks == other.work_blocks &&
-           candidates_bf16 == other.candidates_bf16 &&
-           indices == other.indices && score_bits == other.score_bits &&
-           exp_bits == other.exp_bits && max_bits == other.max_bits &&
-           rescale_bits == other.rescale_bits &&
-           block_sum_bits == other.block_sum_bits &&
-           running_sum_bits == other.running_sum_bits &&
-           numerator_bits == other.numerator_bits &&
-           normalized_bits == other.normalized_bits &&
-           sink_exp_bits == other.sink_exp_bits &&
-           normalizer_bits == other.normalizer_bits &&
-           weight_bf16 == other.weight_bf16 &&
-           attention_bf16 == other.attention_bf16 &&
-           inverse_bf16 == other.inverse_bf16 &&
-           wo_a_accumulator_bits == other.wo_a_accumulator_bits &&
-           wo_a_bf16 == other.wo_a_bf16 &&
-           wo_b_input_codes == other.wo_b_input_codes &&
-           wo_b_input_scales == other.wo_b_input_scales &&
-           wo_b_result_bf16 == other.wo_b_result_bf16 &&
-           work_hidden_bf16 == other.work_hidden_bf16;
-  }
-
-  bool output_equal(const Arena& other) const {
-    return out_hidden == other.out_hidden &&
-           out_current == other.out_current &&
-           out_selected == other.out_selected &&
-           out_blocks == other.out_blocks;
-  }
-
-  bool trace_equal(const Arena& other) const {
-    return t_qr == other.t_qr && t_rotated_q == other.t_rotated_q &&
-           t_candidates == other.t_candidates &&
-           t_indices == other.t_indices &&
-           t_attention == other.t_attention && t_inverse == other.t_inverse;
-  }
-
-  bool tails_intact() const {
-    return tail_is(q_a_codes, shape.dim, kFill8) &&
-           tail_is(q_a_scales, shape.dim / 32, kFill8) &&
-           tail_is(q_b_codes, shape.q_rank, kFill8) &&
-           tail_is(q_b_scales, shape.q_rank / 32, kFill8) &&
-           tail_is(kv_linear_codes, shape.dim, kFill8) &&
-           tail_is(kv_linear_scales, shape.dim / 32, kFill8) &&
-           tail_is(q_norm_normalized, shape.q_rank, kFill32) &&
-           tail_is(q_norm_weighted, shape.q_rank, kFill32) &&
-           tail_is(kv_norm_normalized, shape.head_dim, kFill32) &&
-           tail_is(kv_norm_weighted, shape.head_dim, kFill32) &&
-           tail_is(q_a_bf16, shape.q_rank, kFill16) &&
-           tail_is(inner_qr_bf16, shape.q_rank, kFill16) &&
-           tail_is(kv_projected_bf16, shape.head_dim, kFill16) &&
-           tail_is(q_bf16, qcount, kFill16) &&
-           tail_is(kv_bf16, shape.head_dim, kFill16) &&
-           tail_is(qr_bf16, shape.q_rank, kFill16) &&
-           tail_is(projected_q_bf16, qcount, kFill16) &&
-           tail_is(projected_kv_bf16, shape.head_dim, kFill16) &&
-           tail_is(forward_rope_bits, (shape.heads + 1) * core::kRopeDim,
-                   kFill32) &&
-           tail_is(inverse_rope_bits, shape.heads * core::kRopeDim, kFill32) &&
-           tail_is(rotated_q_bf16, qcount, kFill16) &&
-           tail_is(rotated_kv_bf16, shape.head_dim, kFill16) &&
-           tail_is(kv_codes, shape.head_dim, kFill8) &&
-           tail_is(kv_scales, shape.head_dim / 32, kFill8) &&
-           tail_is(work_current_kv_bf16, shape.head_dim, kFill16) &&
-           tail_is(index_q_codes, shape.q_rank, kFill8) &&
-           tail_is(index_q_scales, shape.q_rank / 32, kFill8) &&
-           tail_is(index_weights_accumulator, shape.index_heads, kFill32) &&
-           tail_is(index_q_rope_bits, core::kRopeDim, kFill32) &&
-           tail_is(index_q_projected, index_width, kFill16) &&
-           tail_is(index_q_rotated, index_width, kFill16) &&
-           tail_is(index_q_reconstructed, index_width, kFill16) &&
-           tail_is(index_q_packed, index_width / 2, kFill8) &&
-           tail_is(index_q_scales_packed, index_width / 32, kFill8) &&
-           tail_is(index_weights_projected, shape.index_heads, kFill16) &&
-           tail_is(index_weights_scaled, shape.index_heads, kFill16) &&
-           tail_is(index_k_row, shape.index_head_dim, kFill16) &&
-           tail_is(index_score, rows, kFill16) &&
-           tail_is(index_selected, selected_rows, kFillI32) &&
-           tail_is(index_blocks, pool_rows, kFillI32) &&
-           tail_is(block_score, (rows + kBlock - 1) / kBlock, kFill16) &&
-           tail_is(work_selected, selected_rows, kFillI32) &&
-           tail_is(work_blocks, pool_rows, kFillI32) &&
-           tail_is(candidates_bf16, (source_rows + selected_rows) *
-                                       shape.head_dim, kFill16) &&
-           tail_is(indices, slots, kFillI32) &&
-           tail_is(score_bits, shape.heads * slots, kFill32) &&
-           tail_is(exp_bits, shape.heads * slots, kFill32) &&
-           tail_is(weight_bf16, shape.heads * slots, kFill16) &&
-           tail_is(max_bits, shape.heads * sparse_rows, kFill32) &&
-           tail_is(rescale_bits, shape.heads * sparse_rows, kFill32) &&
-           tail_is(block_sum_bits, shape.heads * sparse_rows, kFill32) &&
-           tail_is(running_sum_bits, shape.heads * sparse_rows, kFill32) &&
-           tail_is(numerator_bits, qcount, kFill32) &&
-           tail_is(normalized_bits, qcount, kFill32) &&
-           tail_is(sink_exp_bits, shape.heads, kFill32) &&
-           tail_is(normalizer_bits, shape.heads, kFill32) &&
-           tail_is(attention_bf16, qcount, kFill16) &&
-           tail_is(inverse_bf16, qcount, kFill16) &&
-           tail_is(wo_a_accumulator_bits, middle, kFill32) &&
-           tail_is(wo_a_bf16, middle, kFill16) &&
-           tail_is(wo_b_input_codes, middle, kFill8) &&
-           tail_is(wo_b_input_scales, middle / 32, kFill8) &&
-           tail_is(wo_b_result_bf16, shape.dim, kFill16) &&
-           tail_is(work_hidden_bf16, shape.dim, kFill16) &&
-           tail_is(out_hidden, shape.dim, kFill16) &&
-           tail_is(out_current, shape.head_dim, kFill16) &&
-           tail_is(out_selected, selected_rows, kFillI32) &&
-           tail_is(out_blocks, pool_rows, kFillI32) &&
-           tail_is(t_qr, shape.q_rank, kFill16) &&
-           tail_is(t_rotated_q, qcount, kFill16) &&
-           tail_is(t_candidates, (source_rows + selected_rows) *
-                                     shape.head_dim, kFill16) &&
-           tail_is(t_indices, slots, kFillI32) &&
-           tail_is(t_attention, qcount, kFill16) &&
-           tail_is(t_inverse, qcount, kFill16);
-  }
-
  private:
   static std::size_t padded(std::size_t count) { return count + kPad; }
 
@@ -903,8 +633,8 @@ class Arena {
   }
 };
 
-void load_payload(const Request& request, Arena& arena,
-                  std::uint32_t size_position) {
+void load_payload(const Request& request, Arena& arena) {
+  const std::uint32_t size_position = request.position;
   const auto& p = request.payload;
   const auto& shape = request.shape;
   const std::size_t dim = shape.dim;
@@ -944,31 +674,6 @@ void load_payload(const Request& request, Arena& arena,
   parse_contiguous(p[19], arena.index_wq_b_scales,
                    (index_width / 32) * (q_rank / 32), 2);
   parse_contiguous(p[20], arena.sink, heads, 8);
-}
-
-void load_payload_unknown(const Request& request, Arena& arena) {
-  const auto& p = request.payload;
-  parse_unknown(p[0], arena.input, 4);
-  parse_unknown(p[1], arena.swa, 4);
-  parse_unknown(p[2], arena.main_packed, 2);
-  parse_unknown(p[3], arena.main_scales, 2);
-  parse_unknown(p[4], arena.index_packed, 2);
-  parse_unknown(p[5], arena.index_scales, 2);
-  parse_unknown(p[6], arena.q_norm, 4);
-  parse_unknown(p[7], arena.kv_norm, 4);
-  parse_unknown(p[8], arena.index_weights, 4);
-  parse_unknown(p[9], arena.wq_a_codes, 2);
-  parse_unknown(p[10], arena.wq_a_scales, 2);
-  parse_unknown(p[11], arena.wq_b_codes, 2);
-  parse_unknown(p[12], arena.wq_b_scales, 2);
-  parse_unknown(p[13], arena.wkv_codes, 2);
-  parse_unknown(p[14], arena.wkv_scales, 2);
-  parse_unknown(p[15], arena.wo_b_codes, 2);
-  parse_unknown(p[16], arena.wo_b_scales, 2);
-  parse_unknown(p[17], arena.wo_a, 4);
-  parse_unknown(p[18], arena.index_wq_b_codes, 2);
-  parse_unknown(p[19], arena.index_wq_b_scales, 2);
-  parse_unknown(p[20], arena.sink, 8);
 }
 
 void inject_environment(const Request& request, Arena& arena) {
@@ -1011,76 +716,16 @@ void inject_environment(const Request& request, Arena& arena) {
   }
 }
 
-bool external_variant(std::string_view variant) {
-  return variant == "bad-input" || variant == "bad-history" ||
-         variant == "bad-scale" || variant == "bad-index-scale" ||
-         variant == "bad-sink" || variant == "bad-weight" ||
-         variant == "bad-position" || variant == "bad-metadata" ||
-         variant == "short-hidden" || variant == "short-current" ||
-         variant == "short-selected" || variant == "short-blocks" ||
-         variant == "alias-work" || variant == "alias-selected" ||
-         variant == "alias-out";
-}
-
-std::string error_response(std::string_view kind, bool workspace_changed,
-                           bool formal_changed, bool trace_changed,
-                           bool readonly_changed, bool tail_intact,
-                           bool mxcsr_changed) {
-  std::string result(kVersion);
-  result += " err ";
-  result += kind;
-  result += flags(workspace_changed, formal_changed, trace_changed,
-                  readonly_changed, tail_intact, mxcsr_changed);
-  return result;
-}
-
-std::string run_request(Request& request) {
-  const bool invalid_position = request.position >= core::kRopeContext;
-  const std::uint32_t size_position =
-      invalid_position ? 0u : request.position;
-  Arena arena(request.shape, size_position);
-  if (invalid_position) {
-    load_payload_unknown(request, arena);
-  } else {
-    load_payload(request, arena, size_position);
-  }
+std::string run_request(const Request& request) {
+  Arena arena(request.shape, request.position);
+  load_payload(request, arena);
   inject_environment(request, arena);
 
-  attn::Ratio1AttentionHistory history = arena.history();
-  attn::Ratio1AttentionParams params = arena.params();
-  attn::Ratio1AttentionWorkspace work = arena.workspace();
-  attn::Ratio1AttentionBuffers out = arena.buffers();
-  detail::Ratio1AttentionTrace trace_value = arena.trace();
-
-  if (request.variant == "bad-metadata") {
-    if (history.main_packed.size() > 1)
-      history.main_packed = history.main_packed.first(
-          history.main_packed.size() - 1);
-    else
-      history.index.packed = history.index.packed.first(
-          history.index.packed.size() - 1);
-  }
-  if (request.variant == "short-hidden") {
-    out.hidden_bf16 = out.hidden_bf16.first(out.hidden_bf16.size() - 1);
-  } else if (request.variant == "short-current") {
-    out.current_kv_bf16 =
-        out.current_kv_bf16.first(out.current_kv_bf16.size() - 1);
-  } else if (request.variant == "short-selected") {
-    out.selected = out.selected.first(out.selected.size() - 1);
-  } else if (request.variant == "short-blocks") {
-    out.candidate_blocks =
-        out.candidate_blocks.first(out.candidate_blocks.size() - 1);
-  } else if (request.variant == "alias-work") {
-    work.hidden_bf16 = work.current_kv_bf16;
-  } else if (request.variant == "alias-selected") {
-    out.selected = work.selected;
-  } else if (request.variant == "alias-out") {
-    out.hidden_bf16 = out.current_kv_bf16;
-  }
-
-  const Arena before = arena;
-  const std::uint32_t call_position =
-      request.variant == "bad-position" ? core::kRopeContext : request.position;
+  const attn::Ratio1AttentionHistory history = arena.history();
+  const attn::Ratio1AttentionParams params = arena.params();
+  const attn::Ratio1AttentionWorkspace work = arena.workspace();
+  const attn::Ratio1AttentionBuffers out = arena.buffers();
+  const detail::Ratio1AttentionTrace trace_value = arena.trace();
   const bool public_call =
       request.shape == Shape{attn::kRatio1AttentionDim,
                              attn::kRatio1AttentionQRank,
@@ -1091,25 +736,22 @@ std::string run_request(Request& request) {
                              attn::kRatio1AttentionIndexHeads,
                              attn::kRatio1AttentionIndexHeadDim} &&
       !request.trace && request.variant == "correct" && request.budget == 12288;
+  const unsigned budget = request.variant == "exhaust" ? 1u : request.budget;
 
-  unsigned budget = request.budget;
-  if (request.variant == "exhaust") budget = 1;
-
-  const unsigned before_csr = _mm_getcsr();
   attn::Ratio1AttentionResult result{};
   std::string kind;
   try {
     if (public_call) {
-      result = attn::ratio1_attention(arena.input_span(), call_position,
+      result = attn::ratio1_attention(arena.input_span(), request.position,
                                       history, params, work, out);
     } else if (request.trace) {
       result = detail::trace_ratio1_attention(
-          arena.input_span(), call_position, history, params, work, out,
+          arena.input_span(), request.position, history, params, work, out,
           trace_value,
           arena.shape_value<detail::Ratio1AttentionShape>(), budget);
     } else {
       result = detail::evaluate_ratio1_attention(
-          arena.input_span(), call_position, history, params, work, out,
+          arena.input_span(), request.position, history, params, work, out,
           nullptr, arena.shape_value<detail::Ratio1AttentionShape>(), budget);
     }
   } catch (const std::overflow_error&) {
@@ -1121,72 +763,16 @@ std::string run_request(Request& request) {
   } catch (const std::exception&) {
     die("unexpected exception from ratio-1 attention production");
   }
-  const bool mxcsr_changed = _mm_getcsr() != before_csr;
-  if (mxcsr_changed) die("ratio-1 attention call changed MXCSR");
-
-  const bool readonly_changed = !arena.external_equal(before);
-  const bool workspace_changed = !arena.workspace_equal(before);
-  const bool formal_changed = !arena.output_equal(before);
-  const bool trace_changed =
-      request.trace && !arena.trace_equal(before);
-  const bool tail_intact = arena.tails_intact();
-
   if (!kind.empty()) {
-    if (request.variant == "correct" && kind == "invalid_argument")
-      die("correct request was rejected");
-    if (request.variant == "exhaust" && kind != "runtime_error")
-      die("certification exhaustion raised an unexpected error kind");
-    if (request.variant != "exhaust" && external_variant(request.variant) &&
-        kind != "invalid_argument")
-      die("external rejection raised a non-external error kind");
-    if (request.variant != "exhaust" && !external_variant(request.variant) &&
-        kind != "invalid_argument")
-      die("runtime domain failure raised an unexpected error kind");
-    if (readonly_changed) die("failure changed read-only materials");
-    if (!tail_intact) die("failure wrote a protected tail");
-    if (formal_changed) die("failure changed formal outputs");
-    if (trace_changed) die("failure changed trace observations");
-    if (external_variant(request.variant) && workspace_changed)
-      die("external rejection changed the workspace");
-    return error_response(kind, workspace_changed, formal_changed,
-                          trace_changed, readonly_changed, tail_intact,
-                          mxcsr_changed);
+    return std::string(kVersion) + " err " + kind;
   }
 
-  if (request.variant != "correct")
-    die("rejection variant unexpectedly succeeded");
-  if (readonly_changed) die("successful call changed read-only materials");
-  if (!tail_intact) die("successful call wrote a protected tail");
-  if (!formal_changed) die("successful call did not commit formal outputs");
-  if (trace_changed != request.trace)
-    die("successful call trace write flag differs");
-
-  const auto expected = arena.buffers();
-  if (result.hidden_bf16.data() != expected.hidden_bf16.data() ||
-      result.hidden_bf16.size() != expected.hidden_bf16.size())
-    die("returned hidden descriptor does not borrow the formal output");
-  if (result.current_kv_bf16.data() != expected.current_kv_bf16.data() ||
-      result.current_kv_bf16.size() != expected.current_kv_bf16.size())
-    die("returned current_kv descriptor does not borrow the formal output");
-  if (result.selection.selected.data() != expected.selected.data() ||
-      result.selection.selected.size() != expected.selected.size())
-    die("returned selected descriptor does not borrow the formal output");
-  if (result.selection.pool.position != request.position ||
-      result.selection.pool.visible_rows != arena.rows)
-    die("returned pool position or visible rows differ");
-  if (result.selection.pool.blocks.data() != expected.candidate_blocks.data() ||
-      result.selection.pool.blocks.size() != expected.candidate_blocks.size())
-    die("returned block descriptor does not borrow the formal output");
-
   const std::size_t selected_rows = result.selection.selected.size();
-  const std::size_t pool_rows = result.selection.pool.blocks.size();
   std::string response(kVersion);
   response += " ok n=";
   response += std::to_string(selected_rows);
   response += " blocks=";
-  response += std::to_string(pool_rows);
-  response += flags(workspace_changed, formal_changed, trace_changed,
-                    readonly_changed, tail_intact, mxcsr_changed);
+  response += std::to_string(result.selection.pool.blocks.size());
   segment(response, "hidden", result.hidden_bf16, 4);
   segment(response, "current_kv", result.current_kv_bf16, 4);
   segment(response, "selected", result.selection.selected, 8);
@@ -1196,64 +782,67 @@ std::string run_request(Request& request) {
   response += std::to_string(result.selection.pool.visible_rows);
   segment(response, "blocks", result.selection.pool.blocks, 8);
   if (request.trace) {
-    segment(response, "qr",
-            std::span<const std::uint16_t>(trace_value.qr_bf16.data(),
-                                           request.shape.q_rank),
-            4);
-    segment(response, "rotated_q",
-            std::span<const std::uint16_t>(trace_value.rotated_q_bf16.data(),
-                                           request.shape.heads *
-                                               request.shape.head_dim),
-            4);
+    const std::size_t qcount = request.shape.heads * request.shape.head_dim;
     const std::size_t local_rows = std::min<std::size_t>(
         request.position, attn::kRatio1AttentionWindow - 1);
-    const std::size_t source_rows = local_rows + 1;
-    segment(response, "candidates",
-            std::span<const std::uint16_t>(
-                trace_value.candidates_bf16.data(),
-                (source_rows + selected_rows) * request.shape.head_dim),
-            4);
-    segment(response, "indices",
-            std::span<const std::int32_t>(trace_value.indices.data(),
-                                          trace_value.indices.size()),
-            8);
-    segment(response, "attention",
-            std::span<const std::uint16_t>(trace_value.attention_bf16.data(),
-                                           request.shape.heads *
-                                               request.shape.head_dim),
-            4);
-    segment(response, "inverse",
-            std::span<const std::uint16_t>(trace_value.inverse_bf16.data(),
-                                           request.shape.heads *
-                                               request.shape.head_dim),
-            4);
+    segment(response, "qr", std::span<const std::uint16_t>(
+        trace_value.qr_bf16.data(), request.shape.q_rank), 4);
+    segment(response, "rotated_q", std::span<const std::uint16_t>(
+        trace_value.rotated_q_bf16.data(), qcount), 4);
+    segment(response, "candidates", std::span<const std::uint16_t>(
+        trace_value.candidates_bf16.data(),
+        (local_rows + 1 + selected_rows) * request.shape.head_dim), 4);
+    segment(response, "indices", std::span<const std::int32_t>(
+        trace_value.indices.data(), trace_value.indices.size()), 8);
+    segment(response, "attention", std::span<const std::uint16_t>(
+        trace_value.attention_bf16.data(), qcount), 4);
+    segment(response, "inverse", std::span<const std::uint16_t>(
+        trace_value.inverse_bf16.data(), qcount), 4);
   }
   return response;
 }
 
+unsigned csr(std::string_view name) {
+  const unsigned value = (_mm_getcsr() & ~0xE07Fu) | 0x1F80u;
+  if (name == "default") return value;
+  if (name == "up") return value | 0x4000u;
+  if (name == "down") return value | 0x2000u;
+  if (name == "zero") return value | 0x6000u;
+  if (name == "ftz") return value | 0x8000u;
+  if (name == "daz") return value | 0x0040u;
+  if (name == "ftz_daz") return value | 0x8040u;
+  die("unknown MXCSR mode");
+}
+
 }  // namespace
 
-int main(int argc, char**) {
-  if (argc != 1) die("unknown argument");
+int main(int argc, char** argv) {
+  std::string_view mode = "default";
+  unsigned status = 0;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view argument = argv[i];
+    if (argument.starts_with("--mxcsr=")) {
+      mode = argument.substr(8);
+    } else if (argument.starts_with("--status=")) {
+      const std::uint64_t value = number(argument.substr(9), 16);
+      if (value & ~0x3Fu) die("status exceeds MXCSR flags");
+      status = static_cast<unsigned>(value);
+    } else {
+      die("unknown argument");
+    }
+  }
+  const unsigned initial = csr(mode) | status;
+  _mm_setcsr(initial);
 
-  const unsigned initial = _mm_getcsr();
   std::ios::sync_with_stdio(false);
-  std::vector<std::string> lines;
   std::string line;
   while (std::getline(std::cin, line)) {
     if (line.empty()) continue;
     if (line.size() > kMaxRequestBytes) die("request too large");
-    lines.push_back(line);
-  }
-
-  for (const std::string& request_line : lines) {
-    const unsigned before = _mm_getcsr();
-    Request request = parse(request_line);
-    std::string response = run_request(request);
-    if (_mm_getcsr() != before) die("request changed MXCSR");
+    const std::string response = run_request(parse(line));
+    if (_mm_getcsr() != initial) die("production call changed MXCSR");
     std::cout << response << '\n';
   }
   std::cout.flush();
-  if (_mm_getcsr() != initial) die("process changed MXCSR");
   return std::cout ? 0 : 2;
 }

@@ -30,8 +30,9 @@ Ratio1AttentionResult trace_ratio1_attention_step(
     Ratio1AttentionShape shape = kRatio1AttentionModelShape,
     unsigned max_precision = 12288);
 
-// P0064 composing seam. The step input may be produced by the caller in its own
-// workspace.
+// Block-entry seams. The preflight and prefix-content checks run before any
+// evaluation; the uncommitted run writes only the workspace's new rows and
+// staged buffers, which the commit and publish entries then copy out.
 struct Ratio1AttentionRuntimePublished {
   std::span<std::uint16_t> current_kv_bf16;
   std::span<std::int32_t> selected, candidate_blocks;
