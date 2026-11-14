@@ -45,6 +45,8 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 
 越界与未定义行为检查配置把三处换为 `cpu-asan`：Debug，`DF_SANITIZE=ON`、`DF_TEST_SCOPE=quant`，只构建 quant 生产库与测试执行器，只注册 quant C++ 测试与其编译选项检查。测试 preset 设 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，任何 sanitizer 报告使对应测试失败。依赖 GCC 自带的 libasan/libubsan，实测于 §1 的 GCC 15.2.0；工具链缺这些库时构建失败，不 skip。[D][代码][实测]
 
+仓库纪律独立检查：分支增量用 `python3 tools/check_repo.py --range <base>..<tip> --strict`；合入后的范围用 `<merge>^1..<merge>`，包含合并提交与版本递增。`--audit --strict` 检查治理起点以来全部提交。Oracle / Bench trailer 的路径按所属提交的 Git 树解析，Bench 必须是 `bench/results/` 下的目录；后续删除或改名不影响历史有效性，未提交文件不构成提交证据。[代码]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -115,7 +117,7 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 - Python 驱动不整体预载：`--asan-exe <exe> --asan-preload <libasan.so>` 只对标记的 C++ 子进程设置预载与上述选项，父 Python、CTest 与编译器不预载。`--asan-exe` 在部分驱动中标记已列入 `--exe` 的路径、在另一些中追加执行器，以 `--help` 为准。[代码]
 - 执行器位于 `build/<preset>/tests/<子树>/`：`df_<组件>_exec`（生产）、`df_<组件>_ckpt_exec`（真实权重对照，只保留 §7.7 的 5 个里程碑）、`df_<组件>_consumer`（只用公共头）、`df_<组件>_contract --suite <suite>`（合同与环境）。quant 早期入口共用 `df_quant_exec`，router 与 routed 分支共用 `df_core_exec`。执行器以测试专用文本协议承载 shape 与原始编码，不是生产加载器、序列化或 pack 格式；非共享缓冲按精确长度分配，使越界对 ASan 可见。[代码]
 - 支持重复 `--exe` 的驱动对同一输入只求一次上一级参照，供 Debug、Release、ASan 各执行器与普通 / trace 入口共享；跨配置验证宜一次驱动汇集三份执行器。[代码]
-- 编译选项检查 `bb.compile_flags` 与 `core.compile_flags`（`all` scope）、`quant.compile_flags`（`cpu-asan`）、`core.compile_flags`（`cpu-asan-core`）读取 `compile_commands.json`，核对严格浮点选项只出现在应有的 target、全部 target 无 fast-math 与 `-march`、正常配置无 `-fsanitize`，量化与数值库及捕获其异常的执行器不带 `-fno-exceptions`。检查器按显式 target 表核对，表外的新增目标须另核实际编译命令。[代码]
+- 编译选项检查 `bb.compile_flags` 与 `core.compile_flags`（`all` scope）、`quant.compile_flags`（`cpu-asan`）、`core.compile_flags`（`cpu-asan-core`）覆盖 `compile_commands.json` 的每条命令：按 compilation entry 的目录解析源码路径，`src/` 要求 strict FP，`tests/` 不得泄漏 strict FP；仅 `bb_fp_env` 与两个收缩探针例外。全部命令要求有效的 `-std=c++20`，禁 fast-math、`-march` 与 `-fno-exceptions`，`-mfma` 仅用于收缩探针。正常配置无 sanitizer，两个 sanitizer profile 要求完整 ASan/UBSan 选项。新目标自动接受检查，未知源码类别、无法解析的命令与空数据库失败，不维护逐目标表。[代码]
 
 ### 7.4 测试层级
 
@@ -132,7 +134,7 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 
 各领域的正则互不重叠，合起来覆盖三种 scope 的全部注册测试。[代码]
 
-- **构建基线与仓库**：`-R '^(bb\.|tools\.(check_repo|ckpt_inventory)$|(quant|core)\.compile_flags$)'`。`bb.*` 只在 `tests/cpu/build_baseline/`，是构建基线测试件，不是引擎模块：`bb.smoke` 跨 TU 链接，`bb.version` 核对 §6 版本元数据，`bb.fp_env` 核对 §5 运行时前提及其反例，`bb.contract.strict` / `bb.contract.fast_control` 为收缩探针的正负对照。`tools.check_repo` 测试 `tools/check_repo.py`，后者仍按 AGENTS.md 工作流独立执行，不由 CTest 替代。
+- **构建基线与仓库**：`-R '^(bb\.|tools\.(check_repo|check_compile_flags|ckpt_inventory)$|(quant|core)\.compile_flags$)'`。`bb.*` 只在 `tests/cpu/build_baseline/`，是构建基线测试件，不是引擎模块：`bb.smoke` 跨 TU 链接，`bb.version` 核对 §6 版本元数据，`bb.fp_env` 核对 §5 运行时前提及其反例，`bb.contract.strict` / `bb.contract.fast_control` 为收缩探针的正负对照。`tools.check_compile_flags` 对编译选项检查器执行合成命令正反回归；`tools.check_repo` 测试仓库检查器，仓库纪律仍按 AGENTS.md 工作流独立检查，不由 CTest 替代。
 - **QUANT**（[QUANT](QUANT.md)）：`-R '^(quant\.(formats|codec|dequant|compute|fp8_compute|fp8_dot|act_quant|fp4_act_quant|linear|fp8_linear)(\.|$)'`。参照 `tests/quant/test_{formats,compute,fp8_compute,act_quant,fp4_act_quant,fp8_linear}.py`；生产驱动 `tests/quant/test_<组件>_parity.py --exe <build>/tests/quant/df_quant_exec --suite <suite>`，FP4 激活量化与 FP8 线性层为 `test_<组件>_scalar.py` 配各自 `df_<组件>_exec`。生产测试进入 `cpu-asan`。真实权重由 §7.7 的各 spec 经 FFN 间接覆盖。
 - **FFN**（[FFN](FFN.md)）：`-R '^(quant\.(swiglu|expert|shared_expert)|core\.(router|moe|full_moe|ffn))(\.|$)'`。参照 `tests/quant/test_{expert,shared_expert}.py`、`tests/core/test_{router,moe,full_moe,ffn}.py`，`test_router_expert.py --exe <df_quant_exec>` 把合成路由接入专家执行器。生产驱动：SwiGLU / 专家 / 共享专家用 `df_quant_exec`（进入 `cpu-asan`），`test_router_parity.py` 与 `test_moe_scalar.py` 用 `df_core_exec`（`--suite combination` 另需 `--expert-exe <df_quant_exec>`），完整 MoE 与 FFN 子层用 `df_full_moe_exec`、`df_ffn_exec`（进入 `cpu-asan-core`）。`quant.swiglu.parity` 默认环境穷举全部 BF16 gate 编码。真实权重由 §7.7 的 `two_layer_forward`、`ratio1_full_block` 与 `ratio1_reuse_block` 覆盖。
 - **ATTENTION**（[ATTENTION](ATTENTION.md)）：`-R '^(attn\.|core\.(attention|bf16_grouped|rope))' -E 'engram|sublayer'`。参照 `tests/core/test_{attention_projection,attention_output_projection,bf16_grouped_linear,rope}.py` 与 `tests/attn/test_<组件>.py`；生产驱动 `test_<组件>_scalar.py --suite all --exe <debug> --exe <release> --exe <asan> --asan-exe <asan> --asan-preload <libasan.so> [--json] [--artifacts <new dir>]`（`--suite` 常见 `parity|environment`，稀疏注意力另有 `math`，两个子层只有 `parity`；`src/core` 组件只有 `parity` 与 `environment`），生产与合成 checkpoint 测试进入 `cpu-asan-core`。真实权重由 §7.7 的 `two_layer_forward`（SWA）、`ratio2_full_reuse` 与 `ratio1_runtime_chain` 覆盖。

@@ -479,11 +479,13 @@ def check_commit(repo, sha, ctx, out):
     oracles = tr.get("Oracle", [])
     benches = tr.get("Bench", [])
     for p in oracles:
-        if not os.path.exists(os.path.join(repo, p)):
-            out(V("E", "AGENTS:git", tag, f"Oracle: 指向的路径不存在：{p}"))
+        if git_try(repo, "cat-file", "-e", f"{sha}:{p}") is None:
+            out(V("E", "AGENTS:git", tag, f"Oracle: 指向的路径在该提交中不存在：{p}"))
     for b in benches:
-        if not b.startswith("bench/results/") or not os.path.isdir(os.path.join(repo, b)):
-            out(V("E", "AGENTS:git", tag, f"Bench: 须为存在的 bench/results/<日期-主题> 目录：{b}"))
+        kind = git_try(repo, "cat-file", "-t", f"{sha}:{b}")
+        if not b.startswith("bench/results/") or (kind or "").strip() != "tree":
+            out(V("E", "AGENTS:git", tag,
+                  f"Bench: 须为 bench/results/ 下该提交中的目录（tree）：{b}"))
     if any(f.startswith(ORACLE_OBLIGED_PREFIXES) for f in files) and not oracles:
         out(V("E", "AGENTS:git", tag, "kernel/量化路径变更缺 `Oracle: <parity 测试路径>` trailer"))
 

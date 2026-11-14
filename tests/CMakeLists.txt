@@ -78,4 +78,5 @@ df_add_python_test(block.two_layer_forward "${PROJECT_SOURCE_DIR}/tests/block/te
 df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_router_expert.py"
   --exe $<TARGET_FILE:df_quant_exec>)
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")
+df_add_python_test(tools.check_compile_flags "${PROJECT_SOURCE_DIR}/tests/tools/test_check_compile_flags.py")
 df_add_python_test(tools.ckpt_inventory "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_inventory.py")

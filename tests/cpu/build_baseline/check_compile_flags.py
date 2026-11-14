@@ -1,190 +1,131 @@
-"""Verify effective compile flags per target from compile_commands.json (P0009, P0010).
+"""P0070: verify every compilation entry against the CPU numeric baseline.
 
-Strict numeric flags must reach the targets that link df_strict_fp and must not
-leak into unrelated targets; no target may carry fast-math or a global -march.
-Profile `default` covers cpu-debug/cpu-release, where no target is sanitized;
-profile `quant-sanitize` covers cpu-asan, where only the quant targets are built
-and each must carry the D0007 sanitizer flags.
+Production sources require strict FP flags; test sources must not inherit them,
+except for the build-baseline probes. Sanitizer profiles cover the entries in
+that build, without maintaining a list of targets for each test scope.
 """
 
 import argparse
 import json
+from pathlib import Path
+import re
 import shlex
 import sys
 
+ROOT = Path(__file__).resolve().parents[3]
 STRICT = ["-fno-fast-math", "-ffp-contract=off"]
-FORBIDDEN_EVERYWHERE = ["-ffast-math", "-Ofast", "-funsafe-math-optimizations"]
-
+FORBIDDEN_EVERYWHERE = ["-ffast-math", "-Ofast", "-funsafe-math-optimizations", "-ffinite-math-only"]
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
-
-# profile -> target -> (flags that must be present, flags that must be absent)
-PROFILES = {
-    "default": {
-        "bb_smoke": (["-std=c++20"], STRICT + ["-mfma"]),
-        "bb_smoke_test": (["-std=c++20"], STRICT + ["-mfma"]),
-        "bb_version": (["-std=c++20"], STRICT + ["-mfma"]),
-        "bb_fp_env": (["-std=c++20"] + STRICT, ["-mfma"]),
-        "bb_contract_strict": (["-std=c++20", "-O2", "-mfma"] + STRICT, ["-ffp-contract=fast"]),
-        "bb_contract_fast": (["-std=c++20", "-O2", "-mfma", "-ffp-contract=fast"], STRICT),
-        "df_quant": (["-std=c++20"] + STRICT, ["-mfma", "-fno-exceptions"]),
-        "df_core": (["-std=c++20"] + STRICT, ["-mfma", "-fno-exceptions"]),
-        "df_attn": (["-std=c++20"] + STRICT, ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_attention_runtime_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_reuse_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reindex_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_kv_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reindex_indexer_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_candidate_indexer_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reuse_compressed_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reuse_compressed_attention_ckpt_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressed_attention_runtime_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressed_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_full_indexer_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressed_kv_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressor_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_engram_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_block": (["-std=c++20"] + STRICT, ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_contract": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_ckpt_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_layer1_block_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_layer1_block_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_layer1_block_contract": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_block_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_block_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_block_contract": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_sparse_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_attention_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_sublayer_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_core_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_full_moe_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ffn_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_bf16_grouped_linear_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_attention_output_projection_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_mhc_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_rope_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_quant_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp4_act_quant_exec": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp4_act_quant_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp4_act_quant_contract": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_linear_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swiglu_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_expert_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp8_dot_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_shared_expert_consumer": (["-std=c++20"], STRICT + ["-mfma", "-fno-exceptions"]),
-    },
-    "quant-sanitize": {
-        "df_quant": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
-        "df_quant_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp4_act_quant_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp4_act_quant_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp4_act_quant_contract": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_linear_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swiglu_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_expert_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_fp8_dot_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_shared_expert_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-    },
-    "core-sanitize": {
-        "df_quant": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
-        "df_core": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
-        "df_attn": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_attention_runtime_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_reuse_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reindex_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ratio1_kv_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reindex_indexer_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_candidate_indexer_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reuse_compressed_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_reuse_compressed_attention_ckpt_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressed_attention_runtime_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressed_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_full_indexer_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressed_kv_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_compressor_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_engram_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_block": (["-std=c++20"] + STRICT + SANITIZE, ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_contract": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_two_layer_forward_ckpt_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_layer1_block_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_layer1_block_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_layer1_block_contract": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_block_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_block_consumer": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_block_contract": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_sparse_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_attention_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_swa_sublayer_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_core_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_full_moe_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_ffn_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_bf16_grouped_linear_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_attention_output_projection_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_mhc_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-        "df_rope_exec": (["-std=c++20"] + SANITIZE, STRICT + ["-mfma", "-fno-exceptions"]),
-    },
-}
+PROFILES = ("default", "quant-sanitize", "core-sanitize")
 
 
-def target_of(entry):
-    marker = "CMakeFiles/"
-    out = entry.get("output", "")
-    if marker in out:
-        return out.split(marker, 1)[1].split(".dir/", 1)[0]
-    return None
+def compilation(entry):
+    """Resolve the source and target from one CMake compilation command."""
+    if not isinstance(entry, dict):
+        raise ValueError("compilation entry must be an object")
+    directory = Path(entry["directory"])
+    if not directory.is_absolute() or not entry["file"]:
+        raise ValueError("compilation directory must be absolute and source nonempty")
+    source = (directory / entry["file"]).resolve().relative_to(ROOT)
+    if "arguments" in entry:
+        flags = entry["arguments"]
+        if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
+            raise ValueError("arguments must be a list of strings")
+    else:
+        command = entry["command"]
+        if not isinstance(command, str):
+            raise ValueError("command must be a string")
+        flags = shlex.split(command)
+    if not flags or "-c" not in flags:
+        raise ValueError("missing compilation command")
+    output = entry.get("output", "")
+    if not isinstance(output, str):
+        raise ValueError("output must be a string")
+    if not output:
+        try:
+            output = flags[flags.index("-o") + 1]
+        except (ValueError, IndexError) as error:
+            raise ValueError("missing object output") from error
+    target = re.search(r"(?:^|/)CMakeFiles/([^/]+)\.dir/", output)
+    if target is None:
+        raise ValueError(f"cannot identify CMake target from {output!r}")
+    return source, target[1], flags
 
 
-def last_opt_level(flags):
-    levels = [f for f in flags if f.startswith("-O")]
-    return levels[-1] if levels else None
+def last_option(flags, prefix):
+    return next((flag for flag in reversed(flags) if flag.startswith(prefix)), None)
+
+
+def check_entry(entry, profile):
+    """Check the actual flags using source ownership and the explicit FP probes."""
+    source, target, flags = compilation(entry)
+    if not source.parts or source.parts[0] not in ("src", "tests"):
+        raise ValueError(f"unknown source category: {source}")
+    probe = target if source.parent == Path("tests/cpu/build_baseline") else ""
+    strict = source.parts[0] == "src" or probe in ("bb_fp_env", "bb_contract_strict")
+    contraction = probe in ("bb_contract_strict", "bb_contract_fast")
+    present = list(STRICT) if strict else []
+    absent = [] if strict else list(STRICT)
+    absent += ["-fno-exceptions"]
+    if contraction:
+        present += ["-O2", "-mfma"]
+    else:
+        absent += ["-mfma"]
+    if probe == "bb_contract_fast":
+        present += ["-ffp-contract=fast"]
+    else:
+        absent += ["-ffp-contract=fast"]
+    if profile != "default":
+        present += SANITIZE
+
+    missing = [flag for flag in present if flag not in flags]
+    unexpected = [flag for flag in flags if flag in absent or flag in FORBIDDEN_EVERYWHERE
+                  or flag.startswith("-march=")
+                  or (profile == "default" and flag.startswith("-fsanitize"))]
+    if last_option(flags, "-std=") != "-std=c++20":
+        missing.append("-std=c++20 as the effective language standard")
+    if strict and last_option(flags, "-ffp-contract=") != "-ffp-contract=off":
+        missing.append("-ffp-contract=off as the effective contraction mode")
+    if probe == "bb_contract_fast" and last_option(flags, "-ffp-contract=") != "-ffp-contract=fast":
+        missing.append("-ffp-contract=fast as the effective contraction mode")
+    if contraction and last_option(flags, "-O") != "-O2":
+        missing.append("-O2 as the effective optimization level")
+    if contraction and next((flag for flag in reversed(flags)
+                             if flag in ("-mfma", "-mno-fma")), None) != "-mfma":
+        missing.append("-mfma as the effective FMA mode")
+    if profile != "default":
+        unexpected += [flag for flag in flags if flag.startswith("-fno-sanitize=")
+                       or flag == "-fsanitize-recover" or flag.startswith("-fsanitize-recover=")]
+    if profile != "default" and "-fomit-frame-pointer" in flags:
+        unexpected.append("-fomit-frame-pointer")
+    if missing or unexpected:
+        print(f"FAIL {target}:{source}: missing={missing} unexpected={unexpected}")
+        return False
+    print(f"PASS {target}:{source}")
+    return True
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--compile-commands", required=True)
-    ap.add_argument("--profile", choices=sorted(PROFILES), default="default")
+    ap.add_argument("--profile", choices=PROFILES, default="default")
     args = ap.parse_args()
-    expect = PROFILES[args.profile]
-
-    with open(args.compile_commands, encoding="utf-8") as f:
-        entries = json.load(f)
+    try:
+        with open(args.compile_commands, encoding="utf-8") as file:
+            entries = json.load(file)
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("compilation database must be a nonempty list")
+    except (OSError, ValueError) as error:
+        print(f"FAIL compilation database: {error}")
+        return 1
 
     ok = True
-    seen = set()
-    for entry in entries:
-        target = target_of(entry)
-        flags = entry.get("arguments") or shlex.split(entry["command"])
-        name = f"{target}:{entry['file'].rsplit('/', 1)[-1]}"
-
-        bad = [x for x in flags if x in FORBIDDEN_EVERYWHERE or x.startswith("-march=")]
-        if args.profile == "default":
-            bad += [x for x in flags if x.startswith("-fsanitize")]
-        if bad:
+    for index, entry in enumerate(entries):
+        try:
+            ok = check_entry(entry, args.profile) and ok
+        except (KeyError, TypeError, ValueError) as error:
+            print(f"FAIL entry {index}: {error}")
             ok = False
-            print(f"FAIL {name}: forbidden flags {bad}")
-
-        if target not in expect:
-            continue
-        seen.add(target)
-        present, absent = expect[target]
-        missing = [x for x in present if x not in flags]
-        leaked = [x for x in absent if x in flags]
-        if target.startswith("bb_contract_") and last_opt_level(flags) != "-O2":
-            missing.append("-O2 as the effective optimization level")
-        if missing or leaked:
-            ok = False
-            print(f"FAIL {name}: missing={missing} unexpected={leaked}")
-        else:
-            print(f"PASS {name}")
-
-    for target in sorted(set(expect) - seen):
-        ok = False
-        print(f"FAIL {target}: no compile command found")
     return 0 if ok else 1
 
 

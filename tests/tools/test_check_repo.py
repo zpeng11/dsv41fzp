@@ -199,6 +199,55 @@ class CheckRepoTests(unittest.TestCase):
         rc, out = self.fx.check()
         self.assertEqual(rc, 0, out)
 
+    def test_historical_oracle_reference_survives_delete_and_rename(self):
+        for op in ("delete", "rename"):
+            with self.subTest(op=op):
+                fx = Fixture()
+                try:
+                    baseline(fx)
+                    fx.commit("P0001 kernels: add parity oracle",
+                              {"src/kernels/gemm.cu": "x\n", "tests/cuda/t_gemm.py": "x\n"},
+                              body="Oracle: tests/cuda/t_gemm.py")
+                    if op == "delete":
+                        fx.remove("tests/cuda/t_gemm.py")
+                        fx.commit("P0001 tools: drop stale oracle")
+                    else:
+                        fx.git("mv", "tests/cuda/t_gemm.py", "tests/cuda/t_gemm2.py")
+                        fx.commit("P0001 tools: rename stale oracle")
+                    rc, out = fx.check("--audit", "--strict")
+                    self.assertEqual(rc, 0, out)
+                    self.assertNotIn("Oracle: 指向的路径", out)
+                finally:
+                    shutil.rmtree(fx.dir)
+
+    def test_historical_bench_reference_survives_delete(self):
+        baseline(self.fx)
+        self.fx.commit("P0001 tools: bench ok",
+                       {"tools/a.py": "x\n", "bench/results/2026-10-07-t1/README.md": "x\n"},
+                       body="Bench: bench/results/2026-10-07-t1")
+        shutil.rmtree(os.path.join(self.fx.dir, "bench/results/2026-10-07-t1"))
+        self.fx.commit("P0001 tools: prune old results")
+        rc, out = self.fx.check("--audit", "--strict")
+        self.assertEqual(rc, 0, out)
+
+    def test_untracked_oracle_is_not_commit_evidence(self):
+        baseline(self.fx)
+        self.fx.commit("P0001 kernels: fast gemm", {"src/kernels/gemm.cu": "x\n"},
+                       body="Oracle: tests/cuda/untracked.py")
+        self.fx.write("tests/cuda/untracked.py", "x\n")
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("在该提交中不存在", out)
+
+    def test_bench_blob_does_not_masquerade_as_directory(self):
+        baseline(self.fx)
+        self.fx.commit("P0001 tools: bench ref",
+                       {"tools/a.py": "x\n", "bench/results/2026-10-07-t1": "blob\n"},
+                       body="Bench: bench/results/2026-10-07-t1")
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("（tree）", out)
+
     def test_version_rules(self):
         baseline(self.fx)
         self.fx.commit("P0001 tools: manual bump", {"VERSION": "0.1.1\n"})
