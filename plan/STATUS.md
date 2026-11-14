@@ -16,5 +16,6 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0070 — 编译选项检查器覆盖与 ASan 预载子测试](p0070-build-check-gaps.md) | draft | ASan 子测试已随 P0071 删除；编译选项检查器已随 P0073 删除目标同步收敛，剩余缺口待确认范围 |
+| [P0070 — 现有验证门禁可靠](p0070-build-check-gaps.md) | active | 实现与回归通过，待合入审阅 |
+| [P0074 — 固定解码组连续前向与公共接口收束](p0074-decoder-group-forward.md) | draft | 确认公共签名、旧接口处置与验收后启动 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
