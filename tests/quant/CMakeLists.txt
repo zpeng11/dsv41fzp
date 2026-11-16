@@ -115,3 +115,6 @@ foreach(_suite IN ITEMS parity contract add harness)
   df_add_python_test(quant.compute.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_compute_parity.py"
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
 endforeach()
+
+# D0061: measured over 60 s at 0.1.73.
+set_tests_properties(quant.swiglu.harness PROPERTIES LABELS golden)

@@ -202,3 +202,11 @@ df_add_python_test(attn.ratio1_reuse_attention_runtime.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec ratio1_runtime_chain --exe "$<TARGET_FILE:df_ratio1_reuse_attention_runtime_ckpt_exec>")
 
+# D0061: measured over 60 s at 0.1.73.
+set_tests_properties(
+  attn.swa_attention.scalar.parity
+  attn.swa_attention.scalar.environment
+  attn.swa_sublayer.scalar.parity
+  attn.swa_sublayer.scalar.environment
+  PROPERTIES LABELS golden)
+

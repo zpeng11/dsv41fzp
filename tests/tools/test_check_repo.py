@@ -186,6 +186,35 @@ class CheckRepoTests(unittest.TestCase):
         _, out = self.fx.check()
         self.assertIn("不存在", out)
 
+    def test_oracle_scope_narrowed(self):
+        baseline(self.fx)
+        self.fx.commit("P0001 tools: core header", {"include/df/core/a.h": "x\n"})
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 0, out)
+        self.fx.commit("P0001 tools: quant header", {"include/df/quant/a.h": "x\n"})
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("Oracle", out)
+
+    def test_p_budget_hints(self):
+        baseline(self.fx)
+        self.fx.merge("bd", "Merge P0001", {
+            "VERSION": "0.1.1\n",
+            "docs/BIG.md": "x" * 2500,
+            "src/a.cpp": "x\n",
+        })
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("docs 净增字符超出预算", out)
+        self.fx.merge("bt", "Merge P0001", {
+            "VERSION": "0.1.2\n",
+            "tests/big.py": "x\n" * 100,
+            "src/b.cpp": "x\n",
+        })
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("tests 净增行数超出预算", out)
+
     def test_bench_trailer(self):
         baseline(self.fx)
         self.fx.commit("P0001 tools: bench ref", {"tools/a.py": "x\n"},

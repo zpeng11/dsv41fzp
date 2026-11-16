@@ -80,3 +80,27 @@ df_add_python_test(core.router.expert "${PROJECT_SOURCE_DIR}/tests/core/test_rou
 df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_check_repo.py")
 df_add_python_test(tools.check_compile_flags "${PROJECT_SOURCE_DIR}/tests/tools/test_check_compile_flags.py")
 df_add_python_test(tools.ckpt_inventory "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_inventory.py")
+
+# D0061: tests measured over 60 s at 0.1.73; fast presets exclude this label.
+# Only tests registered in this directory; subtree tests label themselves.
+set(DF_GOLDEN_TESTS
+  attn.reindex_attention_runtime
+  attn.reindex_attention
+  attn.ratio1_reuse_attention
+  attn.compressed_attention_runtime
+  attn.ratio1_attention
+  attn.ratio1_reuse_attention_runtime
+  attn.ratio1_reuse_attention_sublayer
+  attn.compressed_attention
+  attn.ratio1_attention_sublayer
+  attn.reuse_compressed_attention
+  attn.ratio1_attention_runtime
+  attn.compressed_kv
+  attn.ratio1_kv
+  attn.swa_attention
+  block.two_layer_forward
+  block.ratio1_block
+  block.layer1_block
+  block.swa_block
+)
+set_tests_properties(${DF_GOLDEN_TESTS} PROPERTIES LABELS golden)

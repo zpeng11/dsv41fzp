@@ -174,3 +174,18 @@ target_link_libraries(df_ratio1_reuse_block_ckpt_exec PRIVATE
 df_add_python_test(block.ratio1_reuse_block.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec ratio1_reuse_block --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")
+
+# D0061: measured over 60 s at 0.1.73.
+set_tests_properties(
+  block.swa_block.scalar.parity
+  block.swa_block.contract.environment
+  block.layer1_block.scalar.parity
+  block.layer1_block.contract.environment
+  block.two_layer_forward.scalar.parity
+  block.two_layer_forward.contract.environment
+  block.two_layer_forward.ckpt
+  block.ratio1_reuse_block
+  PROPERTIES LABELS golden)
+if(TEST block.decoder_group)
+  set_tests_properties(block.decoder_group PROPERTIES LABELS golden)
+endif()

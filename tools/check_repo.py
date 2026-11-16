@@ -14,6 +14,8 @@ P 生命周期与知识处置扩展见 P0002 与 D0003；ref/ 提醒范围修订
 D0060 / P0068：front matter 不含 knowledge 的 P 为新 schema，受 P_CHAR_LIMIT 约束且不得带
 旧字段；STATUS 受 STATUS_CHAR_LIMIT 约束；终态旧 schema P 冻结，其 docs 引用不再要求在
 当前树存在；docs 新建页与合入提交的 docs + plan 净增字符以 I 提示。
+D0061：Oracle 义务只覆盖 src/kernels/、src/quant/ 与 include/df/quant/；合入提交另给单 P
+的 docs 字符与 tests/src 行数预算提示（I）。
 治理起点（epoch）= 首个 plan/decisions/d<NNNN>-*.md 的入库 commit，之前的
 提交一律豁免；epoch 未建立时仅执行树级检查并提示。纯标准库 + git。
 """
@@ -27,7 +29,7 @@ from dataclasses import dataclass
 
 REPO_AREAS = {"docs", "plan", "bench", "ci", "tools", "serve", "deploy"}
 SRC_CODE_SUFFIXES = (".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp")
-ORACLE_OBLIGED_PREFIXES = ("src/kernels/", "src/quant/", "include/df/")
+ORACLE_OBLIGED_PREFIXES = ("src/kernels/", "src/quant/", "include/df/quant/")
 FROZEN_PREFIXES = ("bench/prompts/", "tests/data/")
 REFERENCE_PREFIX = "third_party/reference/"
 PROVENANCE = "third_party/reference/PROVENANCE.md"
@@ -404,6 +406,17 @@ def blob_chars(repo, ref):
     return len(text) if text is not None else 0
 
 
+def net_lines(repo, sha, prefix):
+    """合入相对第一父的行数净增；二进制条目跳过。"""
+    out = git_try(repo, "diff", "--numstat", f"{sha}^1", sha, "--", prefix) or ""
+    total = 0
+    for ln in out.splitlines():
+        parts = ln.split("\t")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            total += int(parts[0]) - int(parts[1])
+    return total
+
+
 def fm_from_blob(repo, ref):
     text = git_try(repo, "show", ref)
     return parse_frontmatter(text) if text is not None else None
@@ -522,6 +535,17 @@ def check_commit(repo, sha, ctx, out):
         growth = sum(blob_chars(repo, f"{sha}:{f}") - blob_chars(repo, f"{sha}^1:{f}")
                      for f in written)
         out(V("I", "D0060", tag, f"docs + plan 净增字符：{growth:+d}"))
+
+    if is_merge:
+        docs_growth = sum(blob_chars(repo, f"{sha}:{f}") - blob_chars(repo, f"{sha}^1:{f}")
+                          for f in files if f.startswith("docs/"))
+        src_lines = net_lines(repo, sha, "src/") + net_lines(repo, sha, "include/")
+        test_lines = net_lines(repo, sha, "tests/")
+        if docs_growth > 2000:
+            out(V("I", "D0061", tag, f"单 P docs 净增字符超出预算：{docs_growth:+d} > 2000"))
+        if test_lines > 1.5 * max(src_lines, 0):
+            out(V("I", "D0061", tag,
+                  f"单 P tests 净增行数超出预算：{test_lines:+d} > 1.5 × src {src_lines:+d}"))
 
     flipped = False
     for f in files:
