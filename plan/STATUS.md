@@ -17,5 +17,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0074 — 固定解码组连续前向与公共接口收束](p0074-decoder-group-forward.md) | draft | 确认公共签名、旧接口处置与验收后启动 |
-| [P0075 — 治理 v2 的机检与门禁落地](p0075-governance-landing.md) | active | 收窄 Oracle 义务、fast preset 与 golden 标签；待全量回归 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
