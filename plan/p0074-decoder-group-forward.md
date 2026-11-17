@@ -1,7 +1,7 @@
 ---
 id: P0074
 title: 固定解码组 session 与连续单 token 前向
-status: active
+status: completed
 created: 2026-11-14
 updated: 2026-11-17
 decisions: [D0060]
@@ -23,15 +23,14 @@ followups: []
 
 ## 证据
 
-- 2026-11-14 · `80b3e71` + P0074 工作树 · Debug / Release 全目标构建通过；Release 全量 CTest 201/201；Debug 组 consumer、contract 各 1/1，日志 `scratch/p0074/ctest-release.log`、`debug-consumer.log`、`debug-contract.log`。
-- 2026-11-14 · 同上 · Debug 四层合成 checkpoint：position 127 起 3 步，127,811 项逐位一致；ASan/UBSan contract 1/1、仅 C++ 子进程预载的合成对照 127,811 项一致，日志 `scratch/p0074/asan-contract.log`、`asan-synthetic-child-only.log`。
-
-- 2026-11-14 · 同上 · `tests/block/test_decoder_group.py` 精简后单项 4/4，通过两条三步数值链、接线与文本路径检查；日志 `scratch/p0074-test_decoder_group.log`。
-- 2026-11-14 · 同上 · 上限修复后 Release / ASan 合成各 127,811 项一致，日志 `scratch/p0074/synthetic-post-limit.log`、`asan-post-limit.log`。
-- 2026-11-15 · `80b3e71` + P0074 工作树 · 真实 layer.20 Full Block → layer.21/22/23 Reuse Block，空历史 1 步，106,874 项逐位一致；生产响应与独立重算参照对照，报告 `scratch/p0074/real-four-layer-final.json`（version=0.1.73，dirty=true）。
+- 2026-11-17 · `b30e6f4` 干净提交 · `ctest --preset cpu-debug -j 24`、`ctest --preset cpu-release -j 24` · 各 201/201；日志 `scratch/p0074/delivery-20261117/ctest-{debug,release}-clean.log`。
+- 2026-11-17 · `b30e6f4` 对应实现 · `LD_PRELOAD=$(g++ -print-file-name=libasan.so) ctest --preset cpu-asan-core -R '^block\.decoder_group\.(consumer|contract)$' -j 2` · 2/2；日志 `scratch/p0074/delivery-20261117/asan-group.log`。
+- 2026-11-17 · `29b6643` 对应实现 · `tests/tools/test_ckpt_spec.py --spec ratio1_reuse_block --exe <Debug> --exe <Release> --exe <ASan 包装器>` · position 127 起三步，共 383,433 项逐位一致；截断 seed 在 ASan 下以协议错误拒绝；日志 `scratch/p0074/delivery-20261117/seed-fix-synthetic-three-configs.log`、`truncated-seed-after.stderr`。
+- 2026-11-17 · `29b6643` 干净提交 · `scratch/p0074/delivery-20261117/replay_real.py` · 真实四层空历史一步重放，对照已保存独立 ref 结果 106,874 项逐位一致，响应字节相同；报告同目录 `real-four-layer-clean.json`（version=0.1.73，dirty=false）。
+- 2026-11-17 · `29b6643` 干净提交 · Debug / Release 全目标构建与构建、工具定向 CTest 各 9/9，`tools/check_repo.py --range main..HEAD --strict` E=0 W=0 I=0；日志 `scratch/p0074/delivery-20261117/final-{debug,release}-baseline.log`。
 
 ## 收尾
 
-- 验收或停止依据：实现与各项回归通过，待合入关口审阅。
+- 验收或停止依据：验收成立，用户 2026-11-17 已审议同意并指示交付；数值实现全量回归通过，私有 seed 长度检查前置后定向复验通过；合入版本 0.1.74。
 - 知识处置：docs/BLOCK.md §5、§6，MODEL §4，BUILD §7。
 - 剩余义务：无。
