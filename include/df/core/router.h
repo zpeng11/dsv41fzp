@@ -1,5 +1,7 @@
 #pragma once
 
+#include "df/core/weights.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -14,12 +16,6 @@
 namespace df::core {
 
 inline constexpr std::size_t kRouterTopK = 6;
-
-struct GateMatrix {
-  std::size_t n;
-  std::size_t k;
-  std::span<const std::uint16_t> weight_bf16;
-};
 
 struct RouterWorkspace {
   std::span<std::uint32_t> linear_bits;

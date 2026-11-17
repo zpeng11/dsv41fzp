@@ -1,7 +1,7 @@
 #pragma once
 
-#include "df/attn/ratio1_attention.h"
-#include "df/attn/ratio1_kv.h"
+#include "ratio1_attention.h"
+#include "ratio1_kv.h"
 
 #include <cstdint>
 #include <span>
@@ -14,11 +14,6 @@ struct Ratio1AttentionRuntimeState {
   std::uint32_t next_position;
   Ratio1KvRows compressed;
   std::span<std::uint16_t> swa_bf16;
-};
-
-struct Ratio1AttentionRuntimeParams {
-  Ratio1KvParams kv;
-  Ratio1AttentionParams attention;
 };
 
 struct Ratio1AttentionRuntimeWorkspace {

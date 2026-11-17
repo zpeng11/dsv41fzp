@@ -24,7 +24,7 @@
 // A library rejection is a completed response (process rc 0). Protocol,
 // executor and unexpected-exception faults exit 2 with empty stdout.
 
-#include "df/attn/ratio1_attention_sublayer.h"
+#include "ratio1_attention_sublayer.h"
 #include "ratio1_attention_sublayer_detail.h"
 #include "ratio1_attention_sublayer_production_fixture.h"
 

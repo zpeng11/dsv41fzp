@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/attn/ratio1_reuse_attention.h"
+#include "ratio1_reuse_attention.h"
 
 #include <cstdint>
 #include <span>

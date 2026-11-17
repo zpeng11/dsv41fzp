@@ -1,4 +1,4 @@
-#include "df/block/ratio1_reuse_block.h"
+#include "ratio1_reuse_block.h"
 
 #include "../attn/ratio1_reuse_attention_detail.h"
 #include "../attn/ratio1_reuse_attention_runtime_detail.h"
@@ -106,6 +106,74 @@ void check_attention(
       work.attention_residual_bf16.first(counts.length), shape, max_precision);
 }
 
+}  // namespace
+
+namespace detail {
+
+void validate_ratio1_reuse_block_step(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const df::attn::Ratio1ReuseAttentionRuntimeState& state,
+    df::attn::Ratio1ReuseAttentionSharedHistory shared,
+    df::attn::Ratio1ReuseSelection selection,
+    const Ratio1ReuseBlockParams& params, const Ratio1ReuseBlockWorkspace& work,
+    const Ratio1ReuseBlockBuffers& out,
+    const Ratio1ReuseBlockTrace* trace, Shape shape, std::size_t intermediate,
+    std::size_t expert_count, unsigned max_precision) {
+  const Counts counts = validate_metadata(
+      residual, incoming_pre, position, state, params, work, out, trace, shape,
+      intermediate, expert_count);
+  check_attention(position, state, shared, selection, params, work, counts,
+                  shape, max_precision);
+
+  df::attn::detail::validate_ratio1_reuse_attention_sublayer_contents(
+      residual, incoming_pre, position, state, shared, selection,
+      params.attention, work.attention, shape, max_precision);
+  df::core::detail::validate_ffn_parameter_contents(params.ffn);
+}
+
+// Pure numeric core for a binding already accepted by validate and a state at
+// `position`; it computes, commits and publishes without repeating shape or
+// weight checks.
+Ratio1ReuseBlockResult run_ratio1_reuse_block_step(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    df::attn::Ratio1ReuseAttentionRuntimeState& state,
+    df::attn::Ratio1ReuseAttentionSharedHistory shared,
+    df::attn::Ratio1ReuseSelection selection, Ratio1ReuseBlockParams params,
+    Ratio1ReuseBlockWorkspace work, Ratio1ReuseBlockBuffers out,
+    const Ratio1ReuseBlockTrace* trace, Shape shape, std::size_t intermediate,
+    std::size_t expert_count, unsigned max_precision) {
+  (void)intermediate;
+  (void)expert_count;
+  const std::size_t length = df::core::kMhcCopies * shape.d;
+  const auto attention_residual = work.attention_residual_bf16.first(length);
+  std::array<std::uint32_t, df::core::kMhcCopies> future_pre{};
+  df::attn::detail::evaluate_ratio1_reuse_attention_sublayer_uncommitted(
+      residual, incoming_pre, position, state, shared, selection,
+      params.attention, work.attention, attention_residual,
+      std::span<std::uint32_t>(future_pre), shape, max_precision);
+
+  const std::array<std::uint32_t, df::core::kMhcCopies> next_pre = df::core::ffn(
+      attention_residual,
+      std::span<const std::uint32_t>(future_pre.data(), df::core::kMhcCopies),
+      params.ffn, work.ffn, out.residual_bf16.first(length));
+
+  df::attn::detail::commit_ratio1_reuse_attention_sublayer(
+      state, work.attention.attention, shape, position, out.current_kv_bf16);
+  if (trace != nullptr) {
+    std::copy_n(attention_residual.begin(), length,
+                trace->attention_residual_bf16.begin());
+    std::copy_n(future_pre.begin(), df::core::kMhcCopies,
+                trace->attention_pre_bits.begin());
+  }
+  return {next_pre, out.current_kv_bf16.first(shape.head_dim)};
+}
+
+namespace {
+
+// The complete Block keeps the validated precheck and the numeric core in one
+// call; the session may separate them because its binding is validated once.
 Ratio1ReuseBlockResult evaluate(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
@@ -113,57 +181,17 @@ Ratio1ReuseBlockResult evaluate(
     df::attn::Ratio1ReuseAttentionSharedHistory shared,
     df::attn::Ratio1ReuseSelection selection, Ratio1ReuseBlockParams params,
     Ratio1ReuseBlockWorkspace work, Ratio1ReuseBlockBuffers out,
-    const detail::Ratio1ReuseBlockTrace* trace, Shape shape,
-    std::size_t intermediate, std::size_t expert_count,
-    unsigned max_precision) {
-  const Ratio1ReuseBlockParams params_snapshot = params;
-  const Ratio1ReuseBlockWorkspace work_snapshot = work;
-  const Ratio1ReuseBlockBuffers out_snapshot = out;
-  const detail::Ratio1ReuseBlockTrace trace_snapshot =
-      trace != nullptr ? *trace : detail::Ratio1ReuseBlockTrace{};
-  const detail::Ratio1ReuseBlockTrace* observation =
-      trace != nullptr ? &trace_snapshot : nullptr;
-
-  const Counts counts = validate_metadata(
-      residual, incoming_pre, position, state, params_snapshot, work_snapshot,
-      out_snapshot, observation, shape, intermediate, expert_count);
-  check_attention(position, state, shared, selection, params_snapshot,
-                  work_snapshot, counts, shape, max_precision);
-
-  df::attn::detail::validate_ratio1_reuse_attention_sublayer_contents(
-      residual, incoming_pre, position, state, shared, selection,
-      params_snapshot.attention, work_snapshot.attention, shape, max_precision);
-  df::core::detail::validate_ffn_parameter_contents(params_snapshot.ffn);
-
-  const auto attention_residual =
-      work_snapshot.attention_residual_bf16.first(counts.length);
-  std::array<std::uint32_t, df::core::kMhcCopies> future_pre{};
-  df::attn::detail::evaluate_ratio1_reuse_attention_sublayer_uncommitted(
-      residual, incoming_pre, position, state, shared, selection,
-      params_snapshot.attention, work_snapshot.attention, attention_residual,
-      std::span<std::uint32_t>(future_pre), shape, max_precision);
-
-  const std::array<std::uint32_t, df::core::kMhcCopies> next_pre = df::core::ffn(
-      attention_residual,
-      std::span<const std::uint32_t>(future_pre.data(), df::core::kMhcCopies),
-      params_snapshot.ffn, work_snapshot.ffn,
-      out_snapshot.residual_bf16.first(counts.length));
-
-  df::attn::detail::commit_ratio1_reuse_attention_sublayer(
-      state, work_snapshot.attention.attention, shape, position,
-      out_snapshot.current_kv_bf16);
-  if (observation != nullptr) {
-    std::copy_n(attention_residual.begin(), counts.length,
-                observation->attention_residual_bf16.begin());
-    std::copy_n(future_pre.begin(), df::core::kMhcCopies,
-                observation->attention_pre_bits.begin());
-  }
-  return {next_pre, out_snapshot.current_kv_bf16.first(counts.head_dim)};
+    const Ratio1ReuseBlockTrace* trace, Shape shape, std::size_t intermediate,
+    std::size_t expert_count, unsigned max_precision) {
+  validate_ratio1_reuse_block_step(
+      residual, incoming_pre, position, state, shared, selection, params, work,
+      out, trace, shape, intermediate, expert_count, max_precision);
+  return run_ratio1_reuse_block_step(
+      residual, incoming_pre, position, state, shared, selection, params, work,
+      out, trace, shape, intermediate, expert_count, max_precision);
 }
 
 }  // namespace
-
-namespace detail {
 
 Ratio1ReuseBlockResult evaluate_ratio1_reuse_block_step(
     std::span<const std::uint16_t> residual,

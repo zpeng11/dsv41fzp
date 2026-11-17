@@ -7,7 +7,7 @@
 // --mxcsr=<mode> and --status=<hex flags> set the floating-point environment
 // for every request; a request that changes MXCSR is a protocol fault.
 
-#include "df/attn/ratio1_kv.h"
+#include "ratio1_kv.h"
 #include "ratio1_kv_detail.h"
 
 #include <array>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "df/core/router.h"
+#include "df/core/weights.h"
 #include "df/quant/expert.h"
 
 #include <cstdint>
@@ -14,12 +15,6 @@
 // routing; a numeric failure may change workspace prefixes, and out is written only
 // after every selected expert succeeds. The numeric path allocates no storage.
 namespace df::core {
-
-struct RoutedExpert {
-  df::quant::ExpertMatrix w1;
-  df::quant::ExpertMatrix w2;
-  df::quant::ExpertMatrix w3;
-};
 
 struct RoutedWorkspace {
   RouterWorkspace router;

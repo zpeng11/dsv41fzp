@@ -135,13 +135,21 @@ return last.output, last.next_pre, first.current_kv, last.current_kv
 - 两层历史各属本层，同一 position，不互换，也不把前层 current KV 当作后层历史。四个正式结果共同成功后，调用方才分别续接各层历史。[CPU]
 - **同一步跨层交接（ratio-1）**：Full 层（层 20）发布已提交且含当步新行的共享主前缀与正式选择；Reindex 层在其候选池内重检索，Reuse 层只读借用最新正式选择与共享主前缀。源材料在消费者完成前保持稳定，消费者失败不回滚源层；各层只续自己的上一正式 state。[代码][CPU]
 
+### 5.1 首解码组 session
+
+`DecoderGroupSession` 固定组合 MODEL §2.5 的首解码组：layer.20 Full Block → layer.21、22、23 Reuse Block。每层消费上一层实际 BF16 残差与 FFN pre；三个 Reuse 读取同一步 Full 发布的共享主前缀与正式选择，各自只推进本层 SWA 窗口。[代码][CPU]
+
+- **构造与所有权**：只读绑定四层权重，复制权重描述符及专家描述表，权重载荷在 session 存活期间保持有效且不变。构造时验证权重形状与编码；session 持有压缩历史、各层窗口、选择、工作区与中间结果，从空历史、position 0 开始。容量为可执行 token 步数，取值在 MODEL 上下文范围内。[代码][CPU]
+- **调用**：`step(residual_bf16, incoming_pre_bits)` 输入为 `[H,D]` 有限 BF16 与 H 个有限 FP32 编码，位置由 session 管理。成功返回末层残差的只读借用与按值 next_pre，随后组位置推进一步。借用在下一次有效 step 开始或 session 销毁时失效；末层合法 BF16 Inf 不另行筛除。[代码][CPU]
+- **失败**：求值前的非法输入与容量用尽拒绝不损坏仍有效的 session。进入四层求值后发生运行失败，本步不交付有效结果，session 失效，后续 step 拒绝；各层按成功顺序独立提交，已提交层不回滚。调用方销毁并重建 session。[代码][CPU]
+
 ## 6. 实现与环境
 
-- **Python 参照**：`ref/mhc.py`（`rms_norm`、`hc_mixes`、`hc_split_sinkhorn`、`hc_pre`、`hc_post`）、`ref/engram.py`（`engram_consume`）、`ref/swa_sublayer.py`、`ref/swa_block.py`、`ref/layer1_block.py`、`ref/two_layer_forward.py`、`ref/ratio1_attention_sublayer.py`、`ref/ratio1_block.py`、`ref/ratio1_reuse_attention_sublayer.py`、`ref/ratio1_reuse_block.py`。每个入口有共用核心的 `trace_*` 对应入口，只在成功时返回同次阶段值：RMSNorm 保留 mean、denominator、inverse、normalized、weighted；hc_mixes 保留投影统计、mixes 与拆分/Sinkhorn 各轮分母及矩阵；hc_pre 保留 collapsed，hc_post 保留 expanded、mixed、merged；Engram 保留 rows_bf16、kv_bf16、两侧统计、rstd、点积三阶段、sqrt、gate 与 merged；子层与 Block 的观测见 §4。
+- **Python 参照**：`ref/mhc.py`（`rms_norm`、`hc_mixes`、`hc_split_sinkhorn`、`hc_pre`、`hc_post`）、`ref/engram.py`（`engram_consume`）、`ref/swa_sublayer.py`、`ref/swa_block.py`、`ref/layer1_block.py`、`ref/two_layer_forward.py`、`ref/ratio1_attention_sublayer.py`、`ref/ratio1_block.py`、`ref/ratio1_reuse_attention_sublayer.py`、`ref/ratio1_reuse_block.py`、`ref/decoder_group.py`。每个入口有共用核心的 `trace_*` 对应入口，只在成功时返回同次阶段值：RMSNorm 保留 mean、denominator、inverse、normalized、weighted；hc_mixes 保留投影统计、mixes 与拆分/Sinkhorn 各轮分母及矩阵；hc_pre 保留 collapsed，hc_post 保留 expanded、mixed、merged；Engram 保留 rows_bf16、kv_bf16、两侧统计、rstd、点积三阶段、sqrt、gate 与 merged；子层与 Block 的观测见 §4。
 - **权重**：每层 mHC 参数为 `layers.N.hc_{attn,ffn}_{fn,base,scale}`（FP32），归一化权重为 `layers.N.{attn,ffn}_norm.weight`（BF16）；Engram 为 `layers.N.engram` 下的 embed、wkv 与 q/k 权重，存储格式见 [MODEL §2.1](MODEL.md#2-结构与格式)。
-- **C++**：`df::core::rms_norm` / `hc_mixes` / `hc_split_sinkhorn` / `hc_pre` / `hc_post`（`include/df/core/mhc.h`）；`df::attn::engram_consume`、`swa_sublayer`、`ratio1_attention_sublayer_step`、`ratio1_reuse_attention_sublayer_step`；`df::block::swa_block`、`layer1_block`、`two_layer_forward`、`ratio1_block_step`、`ratio1_reuse_block_step`。调用方提供全部存储，成功路径无动态分配；非法参数抛异常，失败不提交任何正式结果。
+- **C++**：对外 Block 入口为 `df::block::swa_block`、`layer1_block`、`two_layer_forward` 与 `DecoderGroupSession`（`include/df/block/decoder_group.h`）。前三者由调用方提供存储，成功路径无动态分配，失败不提交正式结果；session 自持存储，生命周期与失败语义见 §5.1。ratio-1 Full / Reuse 的 Block、Attention 子层与 runtime 计算头位于 `src/`，权重数据描述与计算入口分离。mHC / RMSNorm、FFN 与 Attention 数值实现仍由 Block 组合复用。
 - **环境**：Python 参照的输出不依赖舍入模式与 FTZ/DAZ，要求硬件异常屏蔽，Decimal 可能新增 sticky 位，不承诺完整 MXCSR 不变。C++ 为纯整数数值路径，输出不依赖舍入模式与 FTZ/DAZ，在 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上的成功、拒绝与运行失败分支均保持完整 MXCSR 不变（验证模式见 [BUILD §7](BUILD.md#7-测试清单)）。
-- **验证**：参照以 Fraction 精确运算、独立格点搜索与级数界构造期望，不调用被测 helper；生产直接对照上一级参照。真实权重对照选用层 0、1、20、21，入口见 BUILD §7，覆盖见 [MODEL §4](MODEL.md#4-精确性链条)。
+- **验证**：参照以 Fraction 精确运算、独立格点搜索与级数界构造期望，不调用被测 helper；生产直接对照上一级参照。真实权重对照入口覆盖层 0→1 与 20→23，见 BUILD §7；覆盖边界见 [MODEL §4](MODEL.md#4-精确性链条)。
 
 ## 7. 待设备仲裁
 

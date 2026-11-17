@@ -1,7 +1,7 @@
 #pragma once
 
-#include "df/attn/ratio1_reuse_attention.h"
-#include "df/attn/ratio1_reuse_selection.h"
+#include "ratio1_reuse_attention.h"
+#include "ratio1_reuse_selection.h"
 
 #include "compressed_attention_fixture.h"
 

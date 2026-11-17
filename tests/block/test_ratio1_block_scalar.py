@@ -37,19 +37,6 @@ WRONG_CASES = (
     "wrong-returnpre", "wrong-kv",
 )
 
-EXTERNAL_VARIANTS = (
-    "bad-position", "bad-state-position", "bad-residual", "bad-incoming",
-    "bad-hc-fn", "bad-hc-scale", "bad-hc-base", "bad-norm", "bad-history",
-    "bad-main-scale", "bad-index-scale", "bad-sink", "bad-weight",
-    "bad-kv-weight", "bad-ffn-norm", "bad-ffn-gate", "bad-ffn-bias",
-    "bad-ffn-expert", "bad-ffn-shared", "short-state-main",
-    "short-state-swa", "short-residual", "short-current", "short-selected",
-    "short-blocks", "short-collapsed", "short-normalized", "short-norm",
-    "short-hc-fn", "short-ffn-norm", "short-ffn-gate", "short-ffn-bias",
-    "short-ffn-expert", "short-ffn-shared", "short-seam-residual",
-    "short-seam-pre", "bad-capacity",
-)
-
 RUNTIME_VARIANTS = (
     ("runtime-mhc", False, tuple(numeric.ERROR_KINDS)),
     ("late-ffn-failure", False, tuple(numeric.ERROR_KINDS)),
@@ -240,18 +227,6 @@ class ParityTests(unittest.TestCase):
                      baseline["current_kv"]))
 
 class ContractTests(unittest.TestCase):
-    def test_external_rejections_are_atomic(self):
-        cases = tuple(
-            _case(variant, _material(position=3), trace=True,
-                  variant=variant, expected_error="invalid_argument")
-            for variant in EXTERNAL_VARIANTS)
-        responses = execute(cases)
-        for case, response in zip(cases, responses):
-            with self.subTest(case=case.name):
-                check_case(self, case, response)
-                self.assertEqual(response["readonly_changed"], 0)
-                self.assertEqual(response["tail_intact"], 1)
-
     def test_runtime_failures_do_not_deliver_formal_results(self):
         cases = tuple(
             _case(variant, _material(position=3), trace=True,

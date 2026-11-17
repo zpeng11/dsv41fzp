@@ -9,7 +9,7 @@
 // --mxcsr=<mode> and --status=<hex flags> set the floating-point environment
 // for every request; a request that changes MXCSR exits 2.
 
-#include "df/attn/ratio1_reuse_attention.h"
+#include "ratio1_reuse_attention.h"
 #include "df/core/rope.h"
 
 #include "ratio1_reuse_attention_detail.h"

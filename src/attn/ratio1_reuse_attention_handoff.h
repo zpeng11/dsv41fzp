@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/attn/ratio1_reuse_selection.h"
+#include "ratio1_reuse_selection.h"
 
 // P0060 minimal formal-result adapters. Producer result types are only
 // forward-declared here; the definitions depend on their public headers, so

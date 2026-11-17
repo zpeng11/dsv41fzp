@@ -29,7 +29,7 @@
 
 #include "../core/ckpt_exec_support.h"
 
-#include "df/block/ratio1_block.h"
+#include "ratio1_block.h"
 #include "df/quant/dequant.h"
 #include "ratio1_block_ckpt_support.h"
 #include "ratio1_block_detail.h"

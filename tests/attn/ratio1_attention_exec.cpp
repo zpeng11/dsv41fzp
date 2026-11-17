@@ -19,7 +19,7 @@
 // --mxcsr=<mode> and --status=<hex flags> set the floating-point environment
 // for every request; a request that changes MXCSR exits 2.
 
-#include "df/attn/ratio1_attention.h"
+#include "ratio1_attention.h"
 #include "ratio1_attention_detail.h"
 
 #include <algorithm>

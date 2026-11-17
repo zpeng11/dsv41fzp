@@ -1,5 +1,6 @@
 #pragma once
 
+#include "df/attn/weights.h"
 #include "df/core/bf16_grouped_linear.h"
 #include "df/core/mhc.h"
 #include "df/core/rope.h"
@@ -18,11 +19,6 @@ inline constexpr std::size_t kRatio1KvDim = 5120;
 inline constexpr std::size_t kRatio1KvHeadDim = 512;
 inline constexpr std::size_t kRatio1KvIndexHeadDim = 128;
 inline constexpr std::uint32_t kRatio1KvContext = 1'048'576;
-
-struct Ratio1KvParams {
-  std::span<const std::uint16_t> wkv_weight_bf16, norm_weight_bf16;
-  std::span<const std::uint16_t> wk_weight_bf16, k_norm_weight_bf16;
-};
 
 struct Ratio1KvRows {
   std::span<std::uint8_t> main_packed, main_scales, index_packed, index_scales;

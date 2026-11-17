@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/attn/ratio1_kv.h"
+#include "ratio1_kv.h"
 
 #include <algorithm>
 #include <array>

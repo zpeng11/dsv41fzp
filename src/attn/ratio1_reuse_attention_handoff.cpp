@@ -1,6 +1,6 @@
-#include "df/attn/ratio1_reuse_attention_handoff.h"
+#include "ratio1_reuse_attention_handoff.h"
 
-#include "df/attn/ratio1_attention.h"
+#include "ratio1_attention.h"
 #include "df/attn/reindex_attention.h"
 
 // P0060 formal-result adapters. Only the published selection fields are

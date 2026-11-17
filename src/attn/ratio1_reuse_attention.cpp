@@ -1,4 +1,4 @@
-#include "df/attn/ratio1_reuse_attention.h"
+#include "ratio1_reuse_attention.h"
 
 #include "compressed_attention_core.h"
 #include "ratio1_reuse_attention_detail.h"

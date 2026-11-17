@@ -11,9 +11,9 @@
 
 #include "../core/ckpt_exec_support.h"
 
-#include "df/attn/ratio1_attention_runtime.h"
-#include "df/attn/ratio1_reuse_attention_handoff.h"
-#include "df/attn/ratio1_reuse_attention_runtime.h"
+#include "ratio1_attention_runtime.h"
+#include "ratio1_reuse_attention_handoff.h"
+#include "ratio1_reuse_attention_runtime.h"
 #include "df/attn/reindex_attention_runtime.h"
 #include "df/quant/dequant.h"
 #include "ratio1_attention_detail.h"

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "df/core/mhc.h"
+#include "df/core/weights.h"
 #include "df/quant/fp8_linear.h"
 
 #include <cstddef>
@@ -18,11 +19,6 @@ inline constexpr std::size_t kAttentionDim = 5120;
 inline constexpr std::size_t kAttentionRank = 1280;
 inline constexpr std::size_t kAttentionHeads = 64;
 inline constexpr std::size_t kAttentionHeadDim = 512;
-
-struct AttentionProjectionParams {
-  df::quant::Fp8Matrix wq_a, wq_b, wkv;
-  std::span<const std::uint16_t> q_norm_weight, kv_norm_weight;
-};
 
 struct AttentionProjectionWorkspace {
   df::quant::Fp8LinearWorkspace q_a_linear, q_b_linear, kv_linear;

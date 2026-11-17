@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/block/ratio1_block.h"
+#include "ratio1_block.h"
 
 #include "../attn/ratio1_attention_sublayer_production_fixture.h"
 #include "../core/ffn_fixture.h"
