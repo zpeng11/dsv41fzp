@@ -1,4 +1,4 @@
-#include "df/block/ratio1_block.h"
+#include "ratio1_block.h"
 
 #include "../attn/ratio1_attention_runtime_detail.h"
 #include "../attn/ratio1_attention_sublayer_detail.h"
@@ -104,69 +104,91 @@ void check_runtime(std::uint32_t position,
       nullptr, shape, max_precision);
 }
 
-Ratio1BlockResult evaluate(
+}  // namespace
+
+namespace detail {
+
+void validate_ratio1_block_step(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    const df::attn::Ratio1AttentionRuntimeState& state,
+    const Ratio1BlockParams& params, const Ratio1BlockWorkspace& work,
+    const Ratio1BlockBuffers& out, const Ratio1BlockTrace* trace, Shape shape,
+    std::size_t intermediate, std::size_t expert_count,
+    unsigned max_precision) {
+  const Counts counts = validate_metadata(
+      residual, incoming_pre, params, work, out, trace, shape, intermediate,
+      expert_count);
+  check_runtime(position, state, params, work, out, counts, shape,
+                max_precision);
+
+  df::attn::detail::validate_ratio1_attention_sublayer_contents(
+      residual, incoming_pre, params.attention);
+  df::attn::detail::validate_ratio1_runtime_prefix_contents(
+      position, state, params.attention.attention, shape);
+  df::core::detail::validate_ffn_parameter_contents(params.ffn);
+}
+
+// Pure numeric core: the binding has already been validated, so only the
+// workspace rows and the formal outputs are produced before publication.
+Ratio1BlockResult run_ratio1_block_step(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
     df::attn::Ratio1AttentionRuntimeState& state, Ratio1BlockParams params,
     Ratio1BlockWorkspace work, Ratio1BlockBuffers out,
-    const detail::Ratio1BlockTrace* trace, Shape shape,
-    std::size_t intermediate, std::size_t expert_count,
-    unsigned max_precision) {
-  const Ratio1BlockParams params_snapshot = params;
-  const Ratio1BlockWorkspace work_snapshot = work;
-  const Ratio1BlockBuffers out_snapshot = out;
-  const detail::Ratio1BlockTrace trace_snapshot =
-      trace != nullptr ? *trace : detail::Ratio1BlockTrace{};
-  const detail::Ratio1BlockTrace* observation =
-      trace != nullptr ? &trace_snapshot : nullptr;
-
-  const Counts counts = validate_metadata(
-      residual, incoming_pre, params_snapshot, work_snapshot, out_snapshot,
-      observation, shape, intermediate, expert_count);
-  check_runtime(position, state, params_snapshot, work_snapshot, out_snapshot,
-                counts, shape, max_precision);
-
-  df::attn::detail::validate_ratio1_attention_sublayer_contents(
-      residual, incoming_pre, params_snapshot.attention);
-  df::attn::detail::validate_ratio1_runtime_prefix_contents(
-      position, state, params_snapshot.attention.attention, shape);
-  df::core::detail::validate_ffn_parameter_contents(params_snapshot.ffn);
-
-  const auto attention_residual =
-      work_snapshot.attention_residual_bf16.first(counts.length);
+    const Ratio1BlockTrace* trace, Shape shape, std::size_t intermediate,
+    std::size_t expert_count, unsigned max_precision) {
+  (void)intermediate;
+  (void)expert_count;
+  const std::size_t length = df::core::kMhcCopies * shape.d;
+  const auto attention_residual = work.attention_residual_bf16.first(length);
   std::array<std::uint32_t, df::core::kMhcCopies> future_pre{};
   df::attn::detail::evaluate_ratio1_attention_sublayer_uncommitted(
-      residual, incoming_pre, position, state, params_snapshot.attention,
-      work_snapshot.attention, attention_residual,
+      residual, incoming_pre, position, state, params.attention,
+      work.attention, attention_residual,
       std::span<std::uint32_t>(future_pre), shape, max_precision);
 
   const std::array<std::uint32_t, df::core::kMhcCopies> next_pre = df::core::ffn(
       attention_residual,
       std::span<const std::uint32_t>(future_pre.data(), df::core::kMhcCopies),
-      params_snapshot.ffn, work_snapshot.ffn,
-      out_snapshot.residual_bf16.first(counts.length));
+      params.ffn, work.ffn, out.residual_bf16.first(length));
 
   df::attn::detail::commit_ratio1_runtime_state(
-      state, work_snapshot.attention.attention, shape, position);
+      state, work.attention.attention, shape, position);
   const df::attn::detail::Ratio1AttentionRuntimePublished published{
-      out_snapshot.current_kv_bf16, out_snapshot.selected,
-      out_snapshot.candidate_blocks};
+      out.current_kv_bf16, out.selected, out.candidate_blocks};
   const df::attn::CandidateIndexerOutput selection =
       df::attn::detail::publish_ratio1_runtime_selection(
-          work_snapshot.attention.attention, published, shape, position);
-  if (observation != nullptr) {
-    std::copy_n(attention_residual.begin(), counts.length,
-                observation->attention_residual_bf16.begin());
+          work.attention.attention, published, shape, position);
+  if (trace != nullptr) {
+    std::copy_n(attention_residual.begin(), length,
+                trace->attention_residual_bf16.begin());
     std::copy_n(future_pre.begin(), df::core::kMhcCopies,
-                observation->attention_pre_bits.begin());
+                trace->attention_pre_bits.begin());
   }
-  return {next_pre, out_snapshot.current_kv_bf16.first(counts.head_dim),
-          selection};
+  return {next_pre, out.current_kv_bf16.first(shape.head_dim), selection};
+}
+
+namespace {
+
+// The complete Block keeps the validated precheck and the numeric core in one
+// call; the session may separate them because its binding is validated once.
+Ratio1BlockResult evaluate(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, std::uint32_t position,
+    df::attn::Ratio1AttentionRuntimeState& state, Ratio1BlockParams params,
+    Ratio1BlockWorkspace work, Ratio1BlockBuffers out,
+    const Ratio1BlockTrace* trace, Shape shape, std::size_t intermediate,
+    std::size_t expert_count, unsigned max_precision) {
+  validate_ratio1_block_step(residual, incoming_pre, position, state, params,
+                             work, out, trace, shape, intermediate,
+                             expert_count, max_precision);
+  return run_ratio1_block_step(residual, incoming_pre, position, state, params,
+                               work, out, trace, shape, intermediate,
+                               expert_count, max_precision);
 }
 
 }  // namespace
-
-namespace detail {
 
 Ratio1BlockResult evaluate_ratio1_block_step(
     std::span<const std::uint16_t> residual,

@@ -1,4 +1,4 @@
-#include "df/attn/ratio1_attention.h"
+#include "ratio1_attention.h"
 
 #include "attn_preflight.h"
 #include "candidate_indexer_detail.h"

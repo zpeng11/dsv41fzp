@@ -1,23 +1,17 @@
 #pragma once
 
-#include "df/attn/ratio1_reuse_attention_sublayer.h"
+#include "df/block/weights.h"
 #include "df/core/ffn.h"
+
+#include "../attn/ratio1_reuse_attention_sublayer.h"
 
 #include <array>
 #include <cstdint>
 #include <span>
 
-// P0067 single-token ratio-1 Reuse complete block under
-// docs/BLOCK.md. Both half-layer descriptor groups are snapshotted
-// by value and validated before evaluation. The Attention state advance and
-// current-KV publication happen only after the complete block succeeds; this
-// block produces no selection or candidate output.
+// Single-token Reuse Block. Attention state and current KV are committed after
+// FFN succeeds; selection and shared main rows are borrowed from the Full layer.
 namespace df::block {
-
-struct Ratio1ReuseBlockParams {
-  df::attn::Ratio1ReuseAttentionSublayerParams attention;
-  df::core::FfnParams ffn;
-};
 
 // Caller-owned storage. attention_residual_bf16 is the only new block
 // temporary: it receives the Attention residual consumed by FFN. The Reuse

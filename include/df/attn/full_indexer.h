@@ -1,5 +1,6 @@
 #pragma once
 
+#include "df/attn/weights.h"
 #include "df/core/bf16_grouped_linear.h"
 #include "df/core/rope.h"
 #include "df/quant/fp8_linear.h"
@@ -25,11 +26,6 @@ inline constexpr std::size_t kFullIndexerHeads = 32;
 inline constexpr std::size_t kFullIndexerIndexHeadDim = 128;
 inline constexpr std::size_t kFullIndexerTopk = 512;
 inline constexpr std::uint32_t kFullIndexerContext = 1'048'576;
-
-struct FullIndexerParams {
-  df::quant::Fp8Matrix wq_b;
-  std::span<const std::uint16_t> weights_proj_bf16;
-};
 
 struct FullIndexerHistory {
   std::span<const std::uint8_t> packed, scales;

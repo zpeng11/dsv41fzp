@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/quant/shared_expert.h"
+#include "df/quant/weights.h"
 
 #include <cstdint>
 #include <span>
@@ -20,8 +20,6 @@
 // throw std::invalid_argument and leave all caller storage unchanged; Inf/NaN
 // produced by legal inputs are results, not failures.
 namespace df::quant {
-
-using Fp8Matrix = SharedExpertMatrix;
 
 struct Fp8LinearWorkspace {
   std::span<std::uint8_t> input_codes;

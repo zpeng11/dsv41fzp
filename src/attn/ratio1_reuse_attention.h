@@ -1,10 +1,11 @@
 #pragma once
 
-#include "df/attn/ratio1_reuse_selection.h"
 #include "df/attn/sparse_attention.h"
+#include "df/attn/weights.h"
 #include "df/core/attention_output_projection.h"
 #include "df/core/attention_projection.h"
 #include "df/core/rope.h"
+#include "ratio1_reuse_selection.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -28,12 +29,6 @@ inline constexpr std::size_t kRatio1ReuseAttentionTopk = 512;
 struct Ratio1ReuseAttentionHistory {
   std::span<const std::uint16_t> swa_bf16;
   std::span<const std::uint8_t> main_packed, main_scales;
-};
-
-struct Ratio1ReuseAttentionParams {
-  df::core::AttentionProjectionParams projection;
-  df::core::AttentionOutputProjectionParams output_projection;
-  std::span<const std::uint32_t> sink;
 };
 
 struct Ratio1ReuseAttentionWorkspace {

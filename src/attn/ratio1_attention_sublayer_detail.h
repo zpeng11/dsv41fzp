@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/attn/ratio1_attention_sublayer.h"
+#include "ratio1_attention_sublayer.h"
 
 #include "attn_preflight.h"
 #include "ratio1_attention_runtime_detail.h"

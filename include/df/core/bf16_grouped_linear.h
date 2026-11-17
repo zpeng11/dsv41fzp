@@ -1,5 +1,7 @@
 #pragma once
 
+#include "df/core/weights.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -10,11 +12,6 @@
 // accumulators throw std::invalid_argument; out is written only after every
 // accumulation succeeds.
 namespace df::core {
-
-struct Bf16GroupedMatrix {
-  std::size_t g, n, k;
-  std::span<const std::uint16_t> weight_bf16;
-};
 
 struct Bf16GroupedLinearWorkspace {
   std::span<std::uint32_t> accumulator_bits;

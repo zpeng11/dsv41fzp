@@ -235,16 +235,16 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | 组件 | Python 参照 | C++ scalar | 真实权重对照 | 主要限制 |
 | --- | --- | --- | --- | --- |
 | 格式与给定 scale 反量化 | `formats`、`dequant` | `codec.h`、`dequant.h` 各入口 | 全部 shard 码点扫描（§2.1），非数值对照 | 不含有损编码与 scale 生成 |
-| FP8×FP4 分组点积与 FP4 专家线性层 | `compute`；线性层为 `act_quant` + `compute` 组合 | `expert_grouped_dot`、`expert_linear` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 块内与跨块顺序 R32 为 CPU 选择 |
+| FP8×FP4 分组点积与 FP4 专家线性层 | `compute`；线性层为 `act_quant` + `compute` 组合 | `expert_grouped_dot`、`expert_linear` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | 块内与跨块顺序 R32 为 CPU 选择 |
 | FP8 块缩放点积与 FP8 矩阵线性层 | `fp8_compute`、`fp8_linear` | `fp8_grouped_dot`、`fp8_linear` | 经各 spec 的注意力投影与共享专家 | N、K 须为 32 的倍数，无尾块 |
 | FP8 动态激活量化 | `act_quant` | `act_quant` | 经各 spec 的线性层间接消费 | 只覆盖单行有限 BF16 输入 |
 | FP4 激活量化（主 KV、索引 Q/K） | `fp4_act_quant` | `fp4_act_quant` | 经 `ratio2_full_reuse`（layer.2）与 ratio-1 各 spec（layer.20） | 混合组非穷举；重建只验代表行与定向边界 |
-| 路由 | `router` | `route` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 同分规则与顺序归约不推定 `torch.topk` 或 GPU 行为 |
-| FP4 routed 专家与 SwiGLU | `expert`（含 `swiglu`） | `swiglu`、`expert` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 单专家 |
-| FP8 共享专家 | `shared_expert` | `shared_expert` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | — |
-| routed 聚合与完整 MoE | `moe`、`full_moe` | `routed`、`full_moe` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 只求值当步路由选中的专家；单进程，不含多卡归约 |
-| mHC 与 RMSNorm | `mhc` | `mhc.h` 各入口 | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | 有限域 CPU 选择，不推定官方异常传播 |
-| FFN 残差子层 | `ffn` | `ffn` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.21） | — |
+| 路由 | `router` | `route` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | 同分规则与顺序归约不推定 `torch.topk` 或 GPU 行为 |
+| FP4 routed 专家与 SwiGLU | `expert`（含 `swiglu`） | `swiglu`、`expert` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | 单专家 |
+| FP8 共享专家 | `shared_expert` | `shared_expert` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | — |
+| routed 聚合与完整 MoE | `moe`、`full_moe` | `routed`、`full_moe` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | 只求值当步路由选中的专家；单进程，不含多卡归约 |
+| mHC 与 RMSNorm | `mhc` | `mhc.h` 各入口 | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | 有限域 CPU 选择，不推定官方异常传播 |
+| FFN 残差子层 | `ffn` | `ffn` | 经 `two_layer_forward`（layer.0、1）、`ratio1_full_block`（layer.20）与 `ratio1_reuse_block`（layer.20→23） | — |
 | 注意力投影（RoPE 前 Q/共享 KV、BF16 分组、输出投影） | `attention_projection`、`bf16_grouped_linear`、`attention_output_projection` | 同名入口 | 经 `two_layer_forward` 与各注意力 spec | — |
 | RoPE | `rope` | `rope_qkv`、`rope_attention_inverse` | 经 SWA 与压缩注意力间接消费 | 位置为样本，非全位置穷举 |
 | 稀疏注意力（给定索引，含 sink） | `sparse_attention` | `sparse_attention` | 经各注意力 spec | 不含量化内联解码与索引生成 |
@@ -253,7 +253,8 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | layer.0 SWA Block | `swa_block` | `swa_block` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
 | Engram 消费 | `engram` | `engram_consume` | `two_layer_forward`（layer.0→1，p=65 单步） | 不含 token→hash 与行选择；layer.14 未对照 |
 | layer.1 Block | `layer1_block` | `layer1_block` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias；Engram 行号显式给定 |
-| 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 唯一的跨层连续接线；未绑定视觉 bias |
+| 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias |
+| 四层解码组 layer.20→23 | `decoder_group` | `DecoderGroupSession` | `ratio1_reuse_block`（layer.20→23，默认 1 步） | 固定模型形状，无组级回滚 |
 | ratio-2 Compressor | `compressor` | `compressor_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 双路压缩 KV | `compressed_kv` | `compressed_kv` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 Full Indexer | `full_indexer` | `full_indexer` | `ratio2_full_reuse`（layer.2→3，5 步） | 不足 top-k 时全选，截断只有合成证据 |
@@ -267,14 +268,14 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | Reuse 主注意力与 runtime | `ratio1_reuse_attention`、`ratio1_reuse_attention_runtime` | `ratio1_reuse_attention`、`make_ratio1_reuse_selection`、`ratio1_reuse_attention_step` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | — |
 | ratio-1 Full Attention 子层 | `ratio1_attention_sublayer` | `ratio1_attention_sublayer_step` | `ratio1_full_block`（layer.20，1 步） | — |
 | ratio-1 Full Block | `ratio1_block` | `ratio1_block_step` | `ratio1_full_block`（layer.20，1 步） | — |
-| ratio-1 Reuse Attention 子层 | `ratio1_reuse_attention_sublayer` | `ratio1_reuse_attention_sublayer_step` | `ratio1_reuse_block`（layer.20→21，1 步） | 真实对照只在 Release 构建 |
-| ratio-1 Reuse Block | `ratio1_reuse_block` | `ratio1_reuse_block_step` | `ratio1_reuse_block`（layer.20→21，1 步） | 只验证 1 步且只在 Release 构建；FFN norm 与材料在私有夹具中被动态激活量化吸收、不可数值分离，只由真实对照与 FFN 参照覆盖 |
+| ratio-1 Reuse Attention 子层 | `ratio1_reuse_attention_sublayer` | `ratio1_reuse_attention_sublayer_step` | `ratio1_reuse_block`（layer.20→23，默认 1 步） | 真实对照只在 Release 构建 |
+| ratio-1 Reuse Block | `ratio1_reuse_block` | `ratio1_reuse_block_step` | `ratio1_reuse_block`（layer.20→23，默认 1 步） | 真实对照只在 Release 构建；FFN norm 与材料在私有夹具中被动态激活量化吸收、不可数值分离，只由真实对照与 FFN 参照覆盖 |
 
 适用于全部行的限制：
 
 - **环境与平台**：结论限 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上的 CPU scalar。C++ 入口在八模式 MXCSR 下保持调用方完整 MXCSR（代表模式，非全部输入交叉）；Python 参照只保证结果不依赖舍入与 FTZ/DAZ，不承诺完整 MXCSR。未验证 SIMD/CUDA、官方 GPU 逐位等价与性能。
 - **小尺寸 parity**：C++ 对 `ref/` 的逐位对照在缩小维度（典型 D/R/O=32、L/I=64 或 96、FFN 中间维 32 与九专家）、代表位置与代表历史长度上进行；完整模型形状的公共入口只以零或共享权重做消费 smoke，不是完整权重 parity。SWA 满窗、top-k 512、2048 块与候选池上限等边界由合成或虚拟历史覆盖。
-- **真实权重样本**：输入为人工有限 BF16 残差与显式非默认 pre，不是模型真实激活；多层行的各层输入彼此独立，除双层前向外不是跨层连续 hidden。历史至多 5 步，ratio-1 候选池为单块且全选，均未跨上述截断边界；所测样本未出现自然 Inf/NaN 极值。完整专家表绑定不等于全部专家求值。
+- **真实权重样本**：输入为人工有限 BF16 残差与显式非默认 pre，不是模型真实激活；除 layer.0→1 与 layer.20→23 连续入口外，各层输入彼此独立，不是跨层连续 hidden。历史至多 5 步，ratio-1 候选池为单块且全选，均未跨上述截断边界；所测样本未出现自然 Inf/NaN 极值。完整专家表绑定不等于全部专家求值。
 - **失败与检出**：非有限中间值、晚失败与认证预算耗尽多为注入，只证失败保护，不证明自然全链可达；错误接线变体可能只改变接缝或状态载荷，残差差异可被 BF16 舍入吸收。调用方提供的历史、共享材料与状态不做来源认证。
 
 量化路径与端到端：W4A16 decode 默认规划不变。K-E1 实现 parity 与相对官方 FP8 dynamic 路径的质量偏差分别验收；后者须从共同的量化前激活覆盖动态量化链并记录环境，不能以路径差异本身代替质量测量。K-E2 整数改写须相对官方路径独立验证。双 arch 顶层锁按冻结 prompt 集独立验收 sm80/sm120 端到端贪心逐 token 一致，不由局部参照保证。§2.9 三项 **[R]** 特性无参考实现，只能靠质量门禁三件套（困惑度 / needle / 贪心 parity）与官方 API 输出对照验证。Engram 三表（token_map/multipliers/primes）与官方逐位一致是 §2.6 不变量的硬要求。
@@ -282,8 +283,8 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 尚未覆盖：
 
 - **完整模型参照**：embedding、40 层、head 与采样的端到端 oracle，以及与官方实现的端到端一致。
-- **多层 forward 调度**：layer.0→1 以外的跨层连续前向；ratio-2 层与 Reindex 层的残差子层和 Block；CED 编码器末层到解码器共享 KV 的交接。
-- **状态与 prefill**：持久 KV cache、会话、batch、编码器-only prefill 与 SWA Bounded Replay。
+- **多层 forward 调度**：完整 40 层调度；ratio-2 层与 Reindex 层的残差子层和 Block；CED 编码器末层到解码器共享 KV 的交接。跨层连续入口为 layer.0→1 与 layer.20→23 四层解码组。
+- **状态与 prefill**：模型级持久 KV cache 与会话、batch、编码器-only prefill 与 SWA Bounded Replay；解码组 session 只持有四层的连续单 token 状态。
 - **其他路径**：Engram token→hash 与 layer.14、DSpark、视觉塔与 `bias_vl` 的真实路径、生产 artifact 加载器与 checkpoint 转换。
 - **加速与目标机**：SIMD/CUDA kernel、K-E1/K-E2、官方 GPU 设备仲裁，以及 [HARDWARE](HARDWARE.md) 目标机上的运行与性能。
 

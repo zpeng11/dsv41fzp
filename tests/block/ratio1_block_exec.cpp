@@ -5,7 +5,7 @@
 // deliberately wrong seam; they are disclosed seam simulations, not naturally
 // reachable end-to-end faults. No production fault switch is added.
 
-#include "df/block/ratio1_block.h"
+#include "ratio1_block.h"
 #include "df/core/ffn.h"
 #include "df/core/rope.h"
 #include "ratio1_block_detail.h"

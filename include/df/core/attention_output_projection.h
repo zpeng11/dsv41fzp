@@ -1,6 +1,7 @@
 #pragma once
 
 #include "df/core/bf16_grouped_linear.h"
+#include "df/core/weights.h"
 #include "df/quant/fp8_linear.h"
 
 #include <cstdint>
@@ -11,11 +12,6 @@
 // preconditions; each stage checks the encodings it consumes, so a failure may
 // change workspace prefixes only, while out is written after both stages succeed.
 namespace df::core {
-
-struct AttentionOutputProjectionParams {
-  Bf16GroupedMatrix wo_a;
-  df::quant::Fp8Matrix wo_b;
-};
 
 struct AttentionOutputProjectionWorkspace {
   Bf16GroupedLinearWorkspace wo_a;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "df/core/weights.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -14,13 +16,6 @@ namespace df::core {
 inline constexpr std::size_t kMhcCopies = 4;
 inline constexpr std::size_t kMhcIterations = 20;
 inline constexpr std::size_t kMhcMixCount = (2 + kMhcCopies) * kMhcCopies;
-
-struct HcParams {
-  std::size_t dim;
-  std::span<const std::uint32_t> fn_bits;
-  std::span<const std::uint32_t> scale_bits;
-  std::span<const std::uint32_t> base_bits;
-};
 
 struct HcMixes {
   std::array<std::uint32_t, kMhcCopies> pre_bits;

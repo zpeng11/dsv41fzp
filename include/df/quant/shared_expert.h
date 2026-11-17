@@ -1,5 +1,7 @@
 #pragma once
 
+#include "df/quant/weights.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -22,13 +24,6 @@
 // changed, while the complete out span remains unchanged. Final W2 Inf/NaN is accepted.
 // The integer numerical path never reads or changes the floating-point environment.
 namespace df::quant {
-
-struct SharedExpertMatrix {
-  std::size_t n;
-  std::size_t k;
-  std::span<const std::uint8_t> w_codes;
-  std::span<const std::uint8_t> scale_b;
-};
 
 struct SharedExpertWorkspace {
   std::span<std::uint8_t> input_codes;

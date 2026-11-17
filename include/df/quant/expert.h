@@ -1,5 +1,7 @@
 #pragma once
 
+#include "df/quant/weights.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -19,13 +21,6 @@
 // at the second quantization boundary after workspace prefixes may have changed, while the
 // complete out span remains unchanged. Final W2 Inf/NaN results are accepted.
 namespace df::quant {
-
-struct ExpertMatrix {
-  std::size_t n;
-  std::size_t k;
-  std::span<const std::uint8_t> w_packed;
-  std::span<const std::uint8_t> scale_b;
-};
 
 struct ExpertWorkspace {
   std::span<std::uint8_t> input_codes;

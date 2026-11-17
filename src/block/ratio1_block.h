@@ -1,23 +1,17 @@
 #pragma once
 
-#include "df/attn/ratio1_attention_sublayer.h"
+#include "df/block/weights.h"
 #include "df/core/ffn.h"
+
+#include "../attn/ratio1_attention_sublayer.h"
 
 #include <array>
 #include <cstdint>
 #include <span>
 
-// P0065 single-token ratio-1 Full complete block under docs/BLOCK.md.
-// Both half-layer descriptor groups are snapshotted by value and validated
-// before evaluation. The Attention state advance, FFN final residual and pre,
-// and the Attention current KV/selection publication happen only after the
-// complete block succeeds.
+// Single-token Full Block. Attention state, current KV and selection are
+// committed after FFN succeeds.
 namespace df::block {
-
-struct Ratio1BlockParams {
-  df::attn::Ratio1AttentionSublayerParams attention;
-  df::core::FfnParams ffn;
-};
 
 // Caller-owned storage. attention_residual_bf16 is the only new block
 // temporary: it receives the Attention residual consumed by FFN. Current KV and

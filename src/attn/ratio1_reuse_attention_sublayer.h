@@ -1,7 +1,8 @@
 #pragma once
 
-#include "df/attn/ratio1_reuse_attention_runtime.h"
+#include "df/attn/weights.h"
 #include "df/core/mhc.h"
+#include "ratio1_reuse_attention_runtime.h"
 
 #include <array>
 #include <cstdint>
@@ -9,12 +10,6 @@
 
 // P0066 Reuse residual sublayer under docs/BLOCK.md.
 namespace df::attn {
-
-struct Ratio1ReuseAttentionSublayerParams {
-  df::core::HcParams hc;
-  std::span<const std::uint16_t> norm_weight;
-  Ratio1ReuseAttentionParams attention;
-};
 
 struct Ratio1ReuseAttentionSublayerWorkspace {
   df::core::HcPreWorkspace pre;

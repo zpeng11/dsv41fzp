@@ -1,6 +1,6 @@
 #pragma once
 
-#include "df/attn/ratio1_attention.h"
+#include "ratio1_attention.h"
 
 #include <algorithm>
 #include <array>

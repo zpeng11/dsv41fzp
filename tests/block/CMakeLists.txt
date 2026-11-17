@@ -90,26 +90,17 @@ df_add_python_test(block.two_layer_forward.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec two_layer_forward --exe "$<TARGET_FILE:df_two_layer_forward_ckpt_exec>")
 
-# P0065 ratio-1 Full Block production and upper-reference parity.
-foreach(_target IN ITEMS exec consumer contract)
-  add_executable(df_ratio1_block_${_target} ratio1_block_${_target}.cpp)
-  target_link_libraries(df_ratio1_block_${_target} PRIVATE
-    df_block df_cxx_baseline df_sanitize)
-  target_include_directories(df_ratio1_block_${_target} PRIVATE
-    "${PROJECT_SOURCE_DIR}/tests/attn"
-    "${PROJECT_SOURCE_DIR}/tests/core")
-  if(NOT _target STREQUAL "consumer")
-    target_include_directories(df_ratio1_block_${_target} PRIVATE
-      "${PROJECT_SOURCE_DIR}/src/block"
-      "${PROJECT_SOURCE_DIR}/src/attn"
-      "${PROJECT_SOURCE_DIR}/src/core")
-  endif()
-endforeach()
-add_test(NAME block.ratio1_block.scalar.consumer COMMAND df_ratio1_block_consumer)
-foreach(_suite IN ITEMS contract environment certification)
-  add_test(NAME block.ratio1_block.contract.${_suite}
-    COMMAND df_ratio1_block_contract --suite ${_suite})
-endforeach()
+# P0065 ratio-1 Full Block numeric executor retained for parity and failure
+# reference; the old public consumer/contract entries are internalized.
+add_executable(df_ratio1_block_exec ratio1_block_exec.cpp)
+target_include_directories(df_ratio1_block_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core"
+  "${PROJECT_SOURCE_DIR}/tests/attn"
+  "${PROJECT_SOURCE_DIR}/tests/core")
+target_link_libraries(df_ratio1_block_exec PRIVATE
+  df_block df_cxx_baseline df_sanitize)
 foreach(_suite IN ITEMS parity contract)
   df_add_python_test(block.ratio1_block.scalar.${_suite}
     "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_block_scalar.py"
@@ -134,32 +125,6 @@ df_add_python_test(block.ratio1_block.ckpt
 df_add_python_test(block.ratio1_reuse_block
   "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_reuse_block.py")
 
-# P0067 ratio-1 Reuse Block public-entry composition contract.
-add_executable(df_ratio1_reuse_block_contract ratio1_reuse_block_contract.cpp)
-target_include_directories(df_ratio1_reuse_block_contract PRIVATE
-  "${PROJECT_SOURCE_DIR}/src/block"
-  "${PROJECT_SOURCE_DIR}/src/attn"
-  "${PROJECT_SOURCE_DIR}/src/core"
-  "${PROJECT_SOURCE_DIR}/tests/attn"
-  "${PROJECT_SOURCE_DIR}/tests/core")
-target_link_libraries(df_ratio1_reuse_block_contract PRIVATE
-  df_block df_cxx_baseline df_sanitize)
-add_test(NAME block.ratio1_reuse_block.contract.contract
-  COMMAND df_ratio1_reuse_block_contract)
-
-# P0067 ratio-1 Reuse Block full-model public consumer.
-add_executable(df_ratio1_reuse_block_consumer ratio1_reuse_block_consumer.cpp)
-target_include_directories(df_ratio1_reuse_block_consumer PRIVATE
-  "${PROJECT_SOURCE_DIR}/src/block"
-  "${PROJECT_SOURCE_DIR}/src/attn"
-  "${PROJECT_SOURCE_DIR}/src/core"
-  "${PROJECT_SOURCE_DIR}/tests/attn"
-  "${PROJECT_SOURCE_DIR}/tests/core")
-target_link_libraries(df_ratio1_reuse_block_consumer PRIVATE
-  df_block df_cxx_baseline df_sanitize)
-add_test(NAME block.ratio1_reuse_block.consumer
-  COMMAND df_ratio1_reuse_block_consumer)
-
 # P0067 test-only layer.21 Reuse Block checkpoint executor.
 add_executable(df_ratio1_reuse_block_ckpt_exec ratio1_reuse_block_ckpt_exec.cpp)
 target_include_directories(df_ratio1_reuse_block_ckpt_exec PRIVATE
@@ -174,3 +139,25 @@ target_link_libraries(df_ratio1_reuse_block_ckpt_exec PRIVATE
 df_add_python_test(block.ratio1_reuse_block.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec ratio1_reuse_block --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")
+
+# P0074 fixed four-layer decoder-group public consumer.
+add_executable(df_decoder_group_consumer decoder_group_consumer.cpp)
+target_link_libraries(df_decoder_group_consumer PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+add_test(NAME block.decoder_group.consumer COMMAND df_decoder_group_consumer)
+
+# P0074 small-shape decoder-group session contract.
+add_executable(df_decoder_group_contract decoder_group_contract.cpp)
+target_include_directories(df_decoder_group_contract PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core"
+  "${PROJECT_SOURCE_DIR}/tests/attn"
+  "${PROJECT_SOURCE_DIR}/tests/core")
+target_link_libraries(df_decoder_group_contract PRIVATE
+  df_block df_cxx_baseline df_sanitize)
+add_test(NAME block.decoder_group.contract COMMAND df_decoder_group_contract)
+
+# P0074 Python reference composition.
+df_add_python_test(block.decoder_group
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_decoder_group.py")

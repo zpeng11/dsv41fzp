@@ -1,7 +1,8 @@
 #pragma once
 
-#include "df/attn/ratio1_attention_runtime.h"
+#include "df/attn/weights.h"
 #include "df/core/mhc.h"
+#include "ratio1_attention_runtime.h"
 
 #include <array>
 #include <cstdint>
@@ -11,12 +12,6 @@
 // docs/BLOCK.md. Descriptors are copied; borrowed payloads
 // stay stable for the call.
 namespace df::attn {
-
-struct Ratio1AttentionSublayerParams {
-  df::core::HcParams hc;
-  std::span<const std::uint16_t> norm_weight;
-  Ratio1AttentionRuntimeParams attention;
-};
 
 struct Ratio1AttentionSublayerWorkspace {
   df::core::HcPreWorkspace pre;
