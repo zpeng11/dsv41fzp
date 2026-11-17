@@ -591,6 +591,13 @@ std::unique_ptr<Seed> read_seed(const std::string& path, const Header& header) {
   if (rows != std::min<std::size_t>(seed->position, kWindow - 1))
     fail("protocol", "seed window rows do not match its position");
   const std::size_t window_count = rows * header.l;
+  const std::size_t main = seed->position * (header.l / 2);
+  const std::size_t main_scales = seed->position * (header.l / 16);
+  const std::size_t index = seed->position * (header.i / 2);
+  const std::size_t index_scales = seed->position * (header.i / 32);
+  if (raw.size() != 16 + kLayers * window_count * 2 + main + main_scales +
+                        index + index_scales)
+    fail("protocol", "seed byte length does not match its position and shape");
   seed->window_values.resize(kLayers * window_count);
   std::size_t at = 16;
   for (std::size_t layer = 0; layer < kLayers; ++layer) {
@@ -600,12 +607,6 @@ std::unique_ptr<Seed> read_seed(const std::string& path, const Header& header) {
                             window_count};
     at += window_count * 2;
   }
-  const std::size_t main = seed->position * (header.l / 2);
-  const std::size_t main_scales = seed->position * (header.l / 16);
-  const std::size_t index = seed->position * (header.i / 2);
-  const std::size_t index_scales = seed->position * (header.i / 32);
-  if (raw.size() != at + main + main_scales + index + index_scales)
-    fail("protocol", "seed byte length does not match its position and shape");
   seed->main_packed = {raw.data() + at, main};
   at += main;
   seed->main_scales = {raw.data() + at, main_scales};
