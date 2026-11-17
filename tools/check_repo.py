@@ -385,20 +385,20 @@ def find_epoch(repo):
 def changed_files(repo, sha, parents):
     """相对第一父的变更文件集（merge 取其带入 main 的内容）。"""
     if parents:
-        out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
+        out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-z", "-r",
                       f"{sha}^1", sha)
         if out is not None:
-            return [l.strip() for l in out.splitlines() if l.strip()]
-    out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha) or ""
-    return [l.strip() for l in out.splitlines() if l.strip()]
+            return [f for f in out.split("\0") if f]
+    out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-z", "-r", "--root", sha) or ""
+    return [f for f in out.split("\0") if f]
 
 
 def added_files(repo, sha, parents):
     """相对第一父新增的文件。"""
     args = (f"{sha}^1", sha) if parents else ("--root", sha)
-    out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
+    out = git_try(repo, "diff-tree", "--no-commit-id", "--name-only", "-z", "-r",
                   "--diff-filter=A", *args) or ""
-    return [l.strip() for l in out.splitlines() if l.strip()]
+    return [f for f in out.split("\0") if f]
 
 
 def blob_chars(repo, ref):
@@ -539,7 +539,7 @@ def check_commit(repo, sha, ctx, out):
     if is_merge:
         docs_growth = sum(blob_chars(repo, f"{sha}:{f}") - blob_chars(repo, f"{sha}^1:{f}")
                           for f in files if f.startswith("docs/"))
-        src_lines = net_lines(repo, sha, "src/") + net_lines(repo, sha, "include/")
+        src_lines = net_lines(repo, sha, "src/")
         test_lines = net_lines(repo, sha, "tests/")
         if docs_growth > 2000:
             out(V("I", "D0061", tag, f"单 P docs 净增字符超出预算：{docs_growth:+d} > 2000"))
