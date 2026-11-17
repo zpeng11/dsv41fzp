@@ -41,7 +41,7 @@ cmake --build --preset cpu-debug
 ctest --preset cpu-debug
 ```
 
-Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试用 `ctest --test-dir <repo>/build/<preset>`。[实测] 不启用 CUDA 语言，不需要 GPU、Torch/TileLang 或模型权重。[代码][实测]
+Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试用 `ctest --test-dir <repo>/build/<preset>`。[实测] `ctest --preset cpu-release-fast` 是排除长测试的便捷入口；每提交仍须运行变更组件及直接下游的定向测试，涉及 `golden` 时用不带 `-fast` 的 preset 按名称选择，或在驱动支持时用 `--case`。P 收尾与合入前跑全量。不启用 CUDA 语言，不需要 GPU、Torch/TileLang 或模型权重。[代码][实测]
 
 越界与未定义行为检查配置把三处换为 `cpu-asan`：Debug，`DF_SANITIZE=ON`、`DF_TEST_SCOPE=quant`，只构建 quant 生产库与测试执行器，只注册 quant C++ 测试与其编译选项检查。测试 preset 设 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，任何 sanitizer 报告使对应测试失败。依赖 GCC 自带的 libasan/libubsan，实测于 §1 的 GCC 15.2.0；工具链缺这些库时构建失败，不 skip。[D][代码][实测]
 
@@ -82,23 +82,26 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 
 ## 7. 测试清单
 
-全部测试经 CTest 统一注册，任一失败使 `ctest` 非零退出。没有 CTest 标签，按名称正则选择；名称前缀（`quant` / `core` / `attn` / `block`）跟随 `tests/` 子树，不等于 docs 领域，领域与正则的对应见 §7.5。[代码]
+全部测试经 CTest 统一注册，任一失败使 `ctest` 非零退出。`golden` 标签标记实测超过 60 s 的长测试，`*-fast` preset 排除该标签；其余测试按名称正则选择。名称前缀（`quant` / `core` / `attn` / `block`）跟随 `tests/` 子树，不等于 docs 领域，领域与正则的对应见 §7.5。[代码]
 
 ### 7.1 配置与运行
 
 ```bash
 cmake --preset <preset>
 cmake --build --preset <preset> [--target <target> ...]
-ctest --preset <preset>
+ctest --preset <preset> [-j <n>]
+ctest --preset cpu-release-fast [-j <n>]
 ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failure --no-tests=error
 ```
 
 | preset | 构建 | `DF_TEST_SCOPE` | 注册的测试 |
 | --- | --- | --- | --- |
 | `cpu-debug` / `cpu-release` | Debug / Release | `all` | 全部：构建基线、Python 参照、生产 C++、合成 checkpoint、`tools.*` |
+| `cpu-debug-fast` / `cpu-release-fast` | 同上 | `all` | 同上，排除 `golden` 标签 |
 | `cpu-asan` | Debug + ASan/UBSan | `quant` | quant 子树的生产测试与 `quant.compile_flags` |
 | `cpu-asan-core` | Debug + ASan/UBSan | `core` | core/attn/block 子树的生产测试、合成 checkpoint 测试与 `core.compile_flags` |
 
+- `golden` 清单随注册分散在 `tests/` 各 `CMakeLists.txt`；新增长测试时在注册处登记。fast 不替代影响面定向门禁，变更 SWA attention 时可用 `ctest --preset cpu-release -R '^attn\.swa_attention\.scalar\.(parity|environment)$'` 选择长测试；P 收尾与合入前跑不带 `-fast` 的全量。[代码][实测]
 - 三种配置即 Debug、Release 与 ASan+UBSan，后者按 scope 拆成两个 preset。顶层 Python 参照只注册在 `all` scope；`block` 子树的 Python 参照与合成 checkpoint 测试也注册在 `cpu-asan-core`。[代码]
 - Python 测试经 configure 时确定的解释器绝对路径运行并设 `PYTHONDONTWRITEBYTECODE=1`，不在源码树留缓存；脚本也可从任意目录以绝对路径直接运行。全部 CTest 不需要 GPU、Torch/TileLang、网络或真实权重。[代码][实测]
 - 驱动约定：`--suite <名>` 选子集，`--case <片段>` 可重复；error、skip、无匹配均非零退出。`tests/attn/test_ratio1_reuse_attention.py` 为原生 unittest（`-v`），零命中与 skip 不改变退出码，须核输出。[代码]

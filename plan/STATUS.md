@@ -2,7 +2,7 @@
 
 当前能力、在办工作与阻塞。覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。
 
-## 当前能力（引擎 0.1.74，CPU scalar，单序列单 token）
+## 当前能力（引擎 0.1.75，CPU scalar，单序列单 token）
 
 - 量化基础：FP4/FP8 格式、反量化、分组点积、动态激活量化，均有 ref 与 scalar。
 - FFN：router、FP4 routed 专家、FP8 shared 专家、完整 MoE 与 mHC/RMSNorm 残差子层，已通过真实 checkpoint 对照。

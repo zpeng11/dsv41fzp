@@ -57,6 +57,16 @@
     { "name": "cpu-debug", "inherits": "cpu-base", "configurePreset": "cpu-debug" },
     { "name": "cpu-release", "inherits": "cpu-base", "configurePreset": "cpu-release" },
     {
+      "name": "cpu-debug-fast",
+      "inherits": "cpu-debug",
+      "filter": { "exclude": { "label": "golden" } }
+    },
+    {
+      "name": "cpu-release-fast",
+      "inherits": "cpu-release",
+      "filter": { "exclude": { "label": "golden" } }
+    },
+    {
       "name": "cpu-asan",
       "inherits": "cpu-base",
       "configurePreset": "cpu-asan",

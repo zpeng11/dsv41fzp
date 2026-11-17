@@ -186,6 +186,70 @@ class CheckRepoTests(unittest.TestCase):
         _, out = self.fx.check()
         self.assertIn("不存在", out)
 
+    def test_oracle_scope_narrowed(self):
+        baseline(self.fx)
+        self.fx.commit("P0001 tools: core header", {"include/df/core/a.h": "x\n"})
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 0, out)
+        self.fx.commit("P0001 tools: quant header", {"include/df/quant/a.h": "x\n"})
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("Oracle", out)
+
+    def test_p_budget_hints(self):
+        baseline(self.fx)
+        self.fx.git("config", "core.quotePath", "true")
+        self.fx.merge("bd", "Merge P0001", {
+            "VERSION": "0.1.1\n",
+            "docs/说明.md": "字" * 2500,
+            "src/a.cpp": "x\n",
+        })
+        rc, out = self.fx.check("--strict")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[I] D0061", out)
+        self.assertIn("docs 净增字符超出预算：+2500 > 2000", out)
+        self.assertIn("docs 新建页须在合入关口经用户确认：docs/说明.md", out)
+        self.fx.merge("bt", "Merge P0001", {
+            "VERSION": "0.1.2\n",
+            "tests/big.py": "x\n" * 100,
+            "src/b.cpp": "x\n",
+        })
+        rc, out = self.fx.check("--strict")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[I] D0061", out)
+        self.assertIn("tests 净增行数超出预算", out)
+
+    def test_p_budget_headers_do_not_expand_src(self):
+        baseline(self.fx)
+        self.fx.merge("bh", "Merge P0001", {
+            "VERSION": "0.1.1\n",
+            "src/a.cpp": "x\n",
+            "include/df/core/a.h": "x\n" * 100,
+            "tests/a.py": "x\n" * 100,
+        })
+        rc, out = self.fx.check("--strict")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[I] D0061", out)
+        self.assertIn("tests 净增行数超出预算：+100 > 1.5 × src +1", out)
+
+    def test_p_budget_thresholds(self):
+        for docs_chars, test_lines, exceeds in ((2000, 3, False), (2001, 4, True)):
+            with self.subTest(docs_chars=docs_chars, test_lines=test_lines):
+                fx = Fixture()
+                self.addCleanup(shutil.rmtree, fx.dir)
+                baseline(fx)
+                fx.merge("boundary", "Merge P0001", {
+                    "VERSION": "0.1.1\n",
+                    "docs/BIG.md": "x" * docs_chars,
+                    "src/a.cpp": "x\n" * 2,
+                    "tests/a.py": "x\n" * test_lines,
+                })
+                rc, out = fx.check("--strict")
+                self.assertEqual(rc, 0, out)
+                self.assertEqual("docs 净增字符超出预算" in out, exceeds, out)
+                self.assertEqual("tests 净增行数超出预算" in out, exceeds, out)
+                self.assertEqual("[I] D0061" in out, exceeds, out)
+
     def test_bench_trailer(self):
         baseline(self.fx)
         self.fx.commit("P0001 tools: bench ref", {"tools/a.py": "x\n"},

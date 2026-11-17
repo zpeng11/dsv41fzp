@@ -161,3 +161,18 @@ add_test(NAME block.decoder_group.contract COMMAND df_decoder_group_contract)
 # P0074 Python reference composition.
 df_add_python_test(block.decoder_group
   "${CMAKE_CURRENT_SOURCE_DIR}/test_decoder_group.py")
+
+# D0061: measured over 60 s at 0.1.73.
+set_tests_properties(
+  block.swa_block.scalar.parity
+  block.swa_block.contract.environment
+  block.layer1_block.scalar.parity
+  block.layer1_block.contract.environment
+  block.two_layer_forward.scalar.parity
+  block.two_layer_forward.contract.environment
+  block.two_layer_forward.ckpt
+  block.ratio1_reuse_block
+  PROPERTIES LABELS golden)
+if(TEST block.decoder_group)
+  set_tests_properties(block.decoder_group PROPERTIES LABELS golden)
+endif()
