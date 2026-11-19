@@ -9,12 +9,11 @@
 - Attention 基础：Q/KV 投影、输出投影、RoPE、sink 稀疏注意力。
 - SWA 层：layer.0 完整 Block、layer.1 Engram 层与 layer.0→1 双层连续前向。
 - ratio-2 压缩层：Compressor、双路压缩 KV、Full Indexer、压缩注意力跨步状态与 Reuse 交接（layer.2→3）。
-- ratio-1 层：Full / Reindex / Reuse 注意力跨步状态，Full / Reuse 完整 Block；layer.20→23 解码组 session 自持状态与工作区，支持连续单 token 前向。
+- ratio-1 层：Full / Reindex / Reuse 完整 Block；layer.20→39 解码器 session 自持状态与工作区，支持连续单 token 前向，全部 Reindex 借用同一步 Full 候选池，Reuse 消费本组选择。
 - 未开始：完整模型 forward 调度与 oracle、CUDA 路径、目标机验证、性能基线；不可部署。
 
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0076 — 完整解码器连续单 token 会话](p0076-decoder-forward.md) | active | 实现完整解码器 session、跨组交接与黄金回归 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
