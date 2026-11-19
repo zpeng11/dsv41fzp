@@ -5,6 +5,7 @@
 #include "../attn/ratio1_attention_detail.h"
 #include "../attn/ratio1_attention_sublayer.h"
 #include "../attn/ratio1_reuse_attention_sublayer.h"
+#include "reindex_block.h"
 
 #include <algorithm>
 #include <cassert>
@@ -13,8 +14,8 @@
 #include <span>
 #include <vector>
 
-// P0074 storage for one Full layer, three Reuse layers and their shared FFN
-// workspace. Views borrow the owning vectors; owners cannot be copied or moved.
+// Decoder state and workspaces. Views borrow the owning vectors; owners cannot
+// be copied or moved.
 namespace df::block::detail {
 
 namespace attn = df::attn;
@@ -230,6 +231,23 @@ class FullStorage {
                 rows * (head_dim / 2)),
             std::span<const std::uint8_t>(main_scales_).first(
                 rows * (head_dim / 16))};
+  }
+
+  // Reindex reads the same committed main and index prefixes without a copy or
+  // a second history.
+  attn::ReindexAttentionSharedHistory reindex_shared_history(
+      std::size_t rows) const {
+    assert(rows <= capacity_);
+    const std::size_t head_dim = shape_.head_dim;
+    const std::size_t index_head_dim = shape_.index_head_dim;
+    return {std::span<const std::uint8_t>(main_packed_).first(
+                rows * (head_dim / 2)),
+            std::span<const std::uint8_t>(main_scales_).first(
+                rows * (head_dim / 16)),
+            {std::span<const std::uint8_t>(index_packed_).first(
+                 rows * (index_head_dim / 2)),
+             std::span<const std::uint8_t>(index_scales_).first(
+                 rows * (index_head_dim / 32))}};
   }
 
   std::size_t capacity() const { return capacity_; }
@@ -557,8 +575,123 @@ class ReuseStorage {
   std::vector<std::uint16_t> wo_b_result_bf16_, hidden_bf16_;
 };
 
-// Group-wide FFN workspace. All four layers run through this one instance in
-// layer order, so each view() borrow is stable for exactly one block step.
+// One Reindex layer. A Reuse workspace provides the shared projection, sparse
+// attention and outer mHC storage; the layer adds only its own progress, the
+// local window view and the pooled Indexer query workspace. No Full history or
+// Compressor storage is duplicated.
+class ReindexStorage {
+ public:
+  ReindexStorage(Shape shape, std::size_t capacity)
+      : common_(shape, capacity) {
+    const StorageGeometry size = storage_geometry(shape, capacity);
+    const std::size_t selected_rows =
+        std::min(attn::kReindexAttentionTopk, capacity);
+    const std::size_t pool_slots = std::min(
+        capacity, attn::kCandidateTopkBlocks * attn::kCandidateBlockSize);
+
+    qr_.assign(size.q_rank, 0);
+    index_q_codes_.assign(size.q_rank, 0);
+    index_q_scales_.assign(size.q_rank / 32, 0);
+    index_weights_accumulator_.assign(shape.index_heads, 0);
+    index_q_rope_bits_.assign(core::kRopeDim, 0);
+    index_q_projected_.assign(size.index_width, 0);
+    index_q_rotated_.assign(size.index_width, 0);
+    index_q_reconstructed_.assign(size.index_width, 0);
+    index_q_packed_.assign(size.index_width / 2, 0);
+    index_q_scales_packed_.assign(size.index_width / 32, 0);
+    index_weights_projected_.assign(shape.index_heads, 0);
+    index_weights_scaled_.assign(shape.index_heads, 0);
+    index_k_row_.assign(shape.index_head_dim, 0);
+    index_pool_score_.assign(pool_slots, 0);
+    index_pool_slots_.assign(pool_slots, 0);
+    index_selected_.assign(selected_rows, 0);
+    selected_.assign(selected_rows, 0);
+
+    state_.next_position = 0;
+    state_.swa_bf16 = common_.state().swa_bf16;
+    assert(state_.swa_bf16.size() == size.window_rows * shape.head_dim);
+  }
+
+  ReindexStorage(const ReindexStorage&) = delete;
+  ReindexStorage& operator=(const ReindexStorage&) = delete;
+  ReindexStorage(ReindexStorage&&) = delete;
+  ReindexStorage& operator=(ReindexStorage&&) = delete;
+
+  attn::ReindexAttentionRuntimeState& state() { return state_; }
+  const attn::ReindexAttentionRuntimeState& state() const { return state_; }
+
+  ReindexBlockWorkspace view(core::FfnWorkspace ffn,
+                             std::span<std::uint16_t> attention_residual) {
+    const attn::Ratio1ReuseAttentionSublayerWorkspace reuse = common_.view();
+    ReindexBlockWorkspace work{};
+    work.pre = reuse.pre;
+    work.norm = reuse.norm;
+    work.post = reuse.post;
+    work.collapsed_bf16 = reuse.collapsed_bf16;
+    work.normalized_bf16 = reuse.normalized_bf16;
+
+    attn::ReindexAttentionWorkspace& attention = work.attention;
+    attention.projection = reuse.attention.projection;
+    attention.qr_bf16 = qr_;
+    attention.projected_q_bf16 = reuse.attention.projected_q_bf16;
+    attention.projected_kv_bf16 = reuse.attention.projected_kv_bf16;
+    attention.forward_rope = reuse.attention.forward_rope;
+    attention.inverse_rope = reuse.attention.inverse_rope;
+    attention.rotated_q_bf16 = reuse.attention.rotated_q_bf16;
+    attention.rotated_kv_bf16 = reuse.attention.rotated_kv_bf16;
+    attention.kv_codes = reuse.attention.kv_codes;
+    attention.kv_scales = reuse.attention.kv_scales;
+    attention.current_kv_bf16 = reuse.attention.current_kv_bf16;
+    attention.indexer = indexer_workspace();
+    attention.selected = selected_;
+    attention.candidates_bf16 = reuse.attention.candidates_bf16;
+    attention.indices = reuse.attention.indices;
+    attention.attention = reuse.attention.attention;
+    attention.attention_bf16 = reuse.attention.attention_bf16;
+    attention.inverse_bf16 = reuse.attention.inverse_bf16;
+    attention.output_projection = reuse.attention.output_projection;
+    attention.hidden_bf16 = reuse.attention.hidden_bf16;
+
+    work.ffn = ffn;
+    work.attention_residual_bf16 = attention_residual;
+    return work;
+  }
+
+ private:
+  attn::ReindexIndexerWorkspace indexer_workspace() {
+    attn::ReindexIndexerWorkspace work{};
+    work.q_projection = {index_q_codes_, index_q_scales_};
+    work.weights_projection = {index_weights_accumulator_};
+    work.q_rope = {index_q_rope_bits_};
+    work.q_projected_bf16 = index_q_projected_;
+    work.q_rotated_bf16 = index_q_rotated_;
+    work.q_reconstructed_bf16 = index_q_reconstructed_;
+    work.q_packed = index_q_packed_;
+    work.q_scales = index_q_scales_packed_;
+    work.weights_projected_bf16 = index_weights_projected_;
+    work.weights_scaled_bf16 = index_weights_scaled_;
+    work.k_row_bf16 = index_k_row_;
+    work.pool_score_bf16 = index_pool_score_;
+    work.pool_slots = index_pool_slots_;
+    work.selected = index_selected_;
+    return work;
+  }
+
+  ReuseStorage common_;
+  attn::ReindexAttentionRuntimeState state_{};
+
+  std::vector<std::uint16_t> qr_;
+  std::vector<std::uint8_t> index_q_codes_, index_q_scales_, index_q_packed_,
+      index_q_scales_packed_;
+  std::vector<std::uint32_t> index_weights_accumulator_, index_q_rope_bits_;
+  std::vector<std::uint16_t> index_q_projected_, index_q_rotated_,
+      index_q_reconstructed_, index_weights_projected_, index_weights_scaled_,
+      index_k_row_, index_pool_score_;
+  std::vector<std::int32_t> index_pool_slots_, index_selected_, selected_;
+};
+
+// Decoder-wide FFN workspace. Layers run through this one instance in order,
+// so each view() borrow is stable for exactly one Block step.
 class FfnStorage {
  public:
   FfnStorage(std::size_t experts, std::size_t dim, std::size_t intermediate)

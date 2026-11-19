@@ -1,7 +1,6 @@
-// P0074 fixed-model four-layer decoder-group public consumer. The zero-payload
-// fixture exercises the public header only: construction at position 0, one
-// normal step, borrowed residual/pre results, MXCSR preservation and the
-// capacity-exhaustion rejection that leaves the session valid.
+// P0076 fixed-model twenty-layer decoder-group public consumer. The zero-payload
+// fixture checks construction, one normal step with borrowed residual/pre
+// handoff, MXCSR preservation and capacity rejection that leaves it usable.
 
 #include "df/block/decoder_group.h"
 
@@ -26,6 +25,7 @@ namespace block = df::block;
 using Fixture = decoder_group_consumer_test::ZeroWeights;
 inline constexpr std::size_t kH = decoder_group_consumer_test::kH;
 inline constexpr std::size_t kDim = decoder_group_consumer_test::kDim;
+inline constexpr std::uint32_t kSteps = 1;
 
 void require(bool condition, std::string_view message) {
   if (!condition) throw std::runtime_error(std::string(message));
@@ -52,40 +52,45 @@ std::vector<std::uint16_t> residual_input() {
 int main() {
   try {
     Fixture zero;
-    block::DecoderGroupSession session(zero.weights(), 1);
+    block::DecoderGroupSession session(zero.weights(), kSteps);
     require(session.next_position() == 0, "fresh session is not at position 0");
     require(session.valid(), "fresh session is invalid");
 
-    const std::vector<std::uint16_t> residual = residual_input();
-    const std::array<std::uint32_t, kH> pre{0x3F000000u, 0xBE800000u,
-                                            0x3FA00000u, 0x3F400000u};
+    std::vector<std::uint16_t> residual = residual_input();
+    std::array<std::uint32_t, kH> pre{0x3F000000u, 0xBE800000u, 0x3FA00000u,
+                                     0x3F400000u};
 
     const unsigned saved_csr = _mm_getcsr();
     const unsigned probe_csr = (saved_csr & ~0x6000u) | 0x8040u;
-    _mm_setcsr(probe_csr);
-    block::DecoderGroupStepResult result{};
-    try {
-      result = session.step(residual, pre);
-    } catch (...) {
+    for (std::uint32_t step = 0; step < kSteps; ++step) {
+      _mm_setcsr(probe_csr);
+      block::DecoderGroupStepResult result{};
+      try {
+        result = session.step(residual, pre);
+      } catch (...) {
+        _mm_setcsr(saved_csr);
+        throw;
+      }
+      const unsigned step_csr = _mm_getcsr();
       _mm_setcsr(saved_csr);
-      throw;
-    }
-    const unsigned success_csr = _mm_getcsr();
-    _mm_setcsr(saved_csr);
-    require(success_csr == probe_csr,
-            "successful group step changed the caller MXCSR");
+      require(step_csr == probe_csr,
+              "successful group step changed the caller MXCSR");
 
-    require(result.residual_bf16.size() == kH * kDim,
-            "returned residual has the wrong length");
-    for (const std::uint16_t value : result.residual_bf16) {
-      require(finite_bf16(value), "returned residual is not finite");
+      require(result.residual_bf16.size() == kH * kDim,
+              "returned residual has the wrong length");
+      for (const std::uint16_t value : result.residual_bf16) {
+        require(finite_bf16(value), "returned residual is not finite");
+      }
+      for (const std::uint32_t value : result.next_pre_bits) {
+        require(finite_fp32(value), "returned next pre is not finite");
+      }
+      require(session.next_position() == step + 1,
+              "successful step did not advance the position");
+      require(session.valid(), "successful step invalidated the session");
+
+      residual.assign(result.residual_bf16.begin(), result.residual_bf16.end());
+      pre = result.next_pre_bits;
     }
-    for (const std::uint32_t value : result.next_pre_bits) {
-      require(finite_fp32(value), "returned next pre is not finite");
-    }
-    require(session.next_position() == 1,
-            "successful step did not advance to position 1");
-    require(session.valid(), "successful step invalidated the session");
 
     _mm_setcsr(probe_csr);
     bool rejected = false;
@@ -99,7 +104,7 @@ int main() {
     require(rejected, "capacity-exhausted step was not rejected");
     require(exhaustion_csr == probe_csr,
             "capacity rejection changed the caller MXCSR");
-    require(session.next_position() == 1,
+    require(session.next_position() == kSteps,
             "capacity rejection changed the session position");
     require(session.valid(), "capacity exhaustion invalidated the session");
   } catch (const std::exception& error) {

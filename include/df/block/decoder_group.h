@@ -3,22 +3,24 @@
 #include "df/block/weights.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 
-// Fixed-model decoder group session. The session owns all cross-layer state and
-// workspaces; the caller only supplies one token per step. Descriptors, including
-// the expert table, are copied, while every referenced payload must stay valid
-// and unchanged until the session is destroyed. A session starts empty at
-// position 0 with the given capacity. Rejected inputs and exhausted capacity
-// leave a valid session usable; a failed evaluation invalidates it. The returned
-// residual is borrowed and must not be used after the next valid step begins.
+// Fixed-model layer.20..39 decoder session. Descriptors, including expert tables,
+// are copied; referenced weight payloads must stay valid and unchanged. The
+// session owns every cross-layer state and workspace and starts empty at position
+// 0. Input rejection and exhausted capacity leave it usable; a failed evaluation
+// invalidates it. Results are borrowed until the next valid step begins.
 namespace df::block {
+
+inline constexpr std::size_t kDecoderGroupLayers = 20;
 
 struct DecoderGroupWeights {
   Ratio1BlockParams full;
-  std::array<Ratio1ReuseBlockParams, 3> reuse;
+  std::array<Ratio1ReuseBlockParams, 15> reuse;
+  std::array<ReindexBlockParams, 4> reindex;
 };
 
 struct DecoderGroupStepResult {

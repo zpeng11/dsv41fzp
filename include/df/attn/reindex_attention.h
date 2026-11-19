@@ -3,6 +3,7 @@
 #include "df/attn/candidate_pool.h"
 #include "df/attn/reindex_indexer.h"
 #include "df/attn/sparse_attention.h"
+#include "df/attn/weights.h"
 #include "df/core/attention_output_projection.h"
 #include "df/core/attention_projection.h"
 #include "df/core/rope.h"
@@ -32,13 +33,6 @@ struct ReindexAttentionHistory {
   std::span<const std::uint16_t> swa_bf16;
   std::span<const std::uint8_t> main_packed, main_scales;
   FullIndexerHistory index;
-};
-
-struct ReindexAttentionParams {
-  df::core::AttentionProjectionParams projection;
-  FullIndexerParams indexer;
-  df::core::AttentionOutputProjectionParams output_projection;
-  std::span<const std::uint32_t> sink;
 };
 
 struct ReindexAttentionSelection {

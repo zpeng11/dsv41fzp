@@ -5,8 +5,8 @@
 
 #include <span>
 
-// Read-only ratio-1 attention weight descriptors. Every payload is borrowed and
-// stays stable for the lifetime of its consumer.
+// Read-only ratio-1 and Reindex attention weight descriptors. Every payload is
+// borrowed and stays stable for the lifetime of its consumer.
 namespace df::attn {
 
 struct Ratio1KvParams {
@@ -47,6 +47,19 @@ struct Ratio1ReuseAttentionSublayerParams {
   df::core::HcParams hc;
   std::span<const std::uint16_t> norm_weight;
   Ratio1ReuseAttentionParams attention;
+};
+
+struct ReindexAttentionParams {
+  df::core::AttentionProjectionParams projection;
+  FullIndexerParams indexer;
+  df::core::AttentionOutputProjectionParams output_projection;
+  std::span<const std::uint32_t> sink;
+};
+
+struct ReindexAttentionSublayerParams {
+  df::core::HcParams hc;
+  std::span<const std::uint16_t> norm_weight;
+  ReindexAttentionParams attention;
 };
 
 }  // namespace df::attn

@@ -125,7 +125,7 @@ df_add_python_test(block.ratio1_block.ckpt
 df_add_python_test(block.ratio1_reuse_block
   "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio1_reuse_block.py")
 
-# P0067 test-only layer.21 Reuse Block checkpoint executor.
+# Shared decoder checkpoint executor for four-layer and complete-decoder parity.
 add_executable(df_ratio1_reuse_block_ckpt_exec ratio1_reuse_block_ckpt_exec.cpp)
 target_include_directories(df_ratio1_reuse_block_ckpt_exec PRIVATE
   "${PROJECT_SOURCE_DIR}/src/block"
@@ -139,14 +139,17 @@ target_link_libraries(df_ratio1_reuse_block_ckpt_exec PRIVATE
 df_add_python_test(block.ratio1_reuse_block.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec ratio1_reuse_block --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")
+df_add_python_test(block.decoder_forward.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec decoder_forward --exe "$<TARGET_FILE:df_ratio1_reuse_block_ckpt_exec>")
 
-# P0074 fixed four-layer decoder-group public consumer.
+# Fixed-model decoder session public consumer.
 add_executable(df_decoder_group_consumer decoder_group_consumer.cpp)
 target_link_libraries(df_decoder_group_consumer PRIVATE
   df_block df_cxx_baseline df_sanitize)
 add_test(NAME block.decoder_group.consumer COMMAND df_decoder_group_consumer)
 
-# P0074 small-shape decoder-group session contract.
+# Small-shape decoder session contract.
 add_executable(df_decoder_group_contract decoder_group_contract.cpp)
 target_include_directories(df_decoder_group_contract PRIVATE
   "${PROJECT_SOURCE_DIR}/src/block"
@@ -158,7 +161,7 @@ target_link_libraries(df_decoder_group_contract PRIVATE
   df_block df_cxx_baseline df_sanitize)
 add_test(NAME block.decoder_group.contract COMMAND df_decoder_group_contract)
 
-# P0074 Python reference composition.
+# Decoder reference composition.
 df_add_python_test(block.decoder_group
   "${CMAKE_CURRENT_SOURCE_DIR}/test_decoder_group.py")
 
@@ -173,6 +176,5 @@ set_tests_properties(
   block.two_layer_forward.ckpt
   block.ratio1_reuse_block
   PROPERTIES LABELS golden)
-if(TEST block.decoder_group)
-  set_tests_properties(block.decoder_group PROPERTIES LABELS golden)
-endif()
+set_tests_properties(block.decoder_group block.decoder_group.consumer
+  block.decoder_forward.ckpt PROPERTIES LABELS golden)

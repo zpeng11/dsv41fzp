@@ -1,28 +1,35 @@
-// P0074 test-only checkpoint executor for the fixed layer.20 Full ->
-// layer.21/22/23 Reuse decoder group. The harness owns only the read-only
-// weight mapping, the input stream and the small-shape initial state; the
-// production session owns every cross-layer state, workspace and borrowed
-// result. Each step feeds one real H*D residual and H incoming pre through all
-// four Blocks and reports the same-step private observations.
+// P0074/P0076 test-only checkpoint executor for the layer.20 decoder prefix.
+// The harness owns only the read-only weight mapping, the input stream and the
+// small-shape initial state; the production session owns every cross-layer
+// state, workspace and borrowed result. Each step feeds one real H*D residual
+// and H incoming pre through the requested layer prefix and reports the
+// same-step private observations.
 //
-// Wire p0074-decoder-group-ckpt-v1:
+// Legacy wire p0074-decoder-group-ckpt-v1 keeps the original four-layer group:
 //   head <protocol> op=<run-group|convert-woa> layer=<20..23> d=<D> r=<R>
 //        a=<A> l=<L> g=<G> o=<O> h=<H> i=<I> ffn_i=<I> ffn_e=<E> steps=<1..63>
+// Extended wire p0076-decoder-forward-ckpt-v1 carries a layer count:
+//   head <protocol> op=<run-decoder|convert-woa> layer=<20..39>
+//        layers=<4|6|20> d=<D> ... steps=<1..63>
 //   row <key> <dtype> <dims> <absolute-path-as-hex> <offset> <length>
 //   output <new-absolute-path-as-hex>           (conversion only)
-// Run rows repeat per layer in 20..23 order: Attention projections (with the
-// converted per-layer wo_a), mHC/norm and the shared FFN table. Conversion
-// descriptors carry only the two raw wo_a rows and name their layer in the head.
-//   inputs: "P74GRP01", u32 steps, u32 zero, then per step H*D residual BF16
-//           words and H incoming-pre FP32 words, little endian.
-//   seed (private small shapes only): "P74SEED1", u32 position, u32 window
-//           rows, four BF16 windows, then main/index packed and scale bytes.
+// Run rows repeat per layer in ascending order: Attention projections (with the
+// converted per-layer wo_a), mHC/norm and the shared FFN table. Full layers add
+// the compressor and complete indexer; Reindex layers add only the indexer
+// query and weights projection. Conversion descriptors carry only the two raw
+// wo_a rows and name their layer in the head.
+//   inputs: "P74GRP01"/"P76DEC01", u32 steps, u32 zero, then per step H*D
+//           residual BF16 words and H incoming-pre FP32 words, little endian.
+//   seed (private small shapes only): "P74SEED1"/"P76SEED1", u32 position,
+//           u32 window rows, one BF16 window per layer, then main/index packed
+//           and scale bytes.
 //   run success: one "<protocol> response ..." line, then per step
 //   "<protocol> step <i> ; group_next= ; main_packed= ; main_scales=
 //    ; index_packed= ; index_scales= ; selected= ; candidate_blocks=
 //    ; l<N>_next= ; l<N>_swa_bf16= ; l<N>_residual_bf16=
-//    ; l<N>_current_kv_bf16= ; l<N>_next_pre_bits= (for N=20..23)
-//    ; final_residual_bf16= ; final_next_pre_bits=".
+//    ; l<N>_current_kv_bf16= ; l<N>_next_pre_bits= (for each layer)
+//    ; final_residual_bf16= ; final_next_pre_bits=". The extended wire adds
+//    ; l<N>_selected= and l<N>_candidate_blocks= after each layer's pre line.
 // Descriptor, material, protocol and environment faults exit 2 with empty
 // stdout.
 
@@ -64,14 +71,19 @@ namespace support = df::test::ckpt;
 
 constexpr std::string_view kProgram = "ratio1_reuse_block_ckpt_exec";
 constexpr std::string_view kVersion = "p0074-decoder-group-ckpt-v1";
+constexpr std::string_view kExtendedVersion = "p0076-decoder-forward-ckpt-v1";
 constexpr std::string_view kInputMagic = "P74GRP01";
+constexpr std::string_view kExtendedInputMagic = "P76DEC01";
 constexpr std::string_view kSeedMagic = "P74SEED1";
+constexpr std::string_view kExtendedSeedMagic = "P76SEED1";
 constexpr std::size_t kGroup = 32;
 constexpr std::size_t kH = core::kMhcCopies;
 constexpr std::size_t kMix = core::kMhcMixCount;
 constexpr std::size_t kWindow = attn::kRatio1AttentionWindow;
-constexpr std::size_t kLayers = 4;
+constexpr std::size_t kLegacyLayers = 4;
 constexpr std::size_t kFirstLayer = 20;
+constexpr std::size_t kReindexFirstLayer = 24;
+constexpr std::size_t kReindexStride = 4;
 constexpr std::size_t kMinSteps = 1;
 constexpr std::size_t kMaxSteps = 63;
 constexpr std::size_t kMaxDescriptorBytes = std::size_t{16} << 20;
@@ -91,10 +103,19 @@ std::string layer_key(std::size_t layer, std::string_view name) {
 struct Header {
   std::string op;
   std::size_t layer = 0;
+  std::size_t layers = kLegacyLayers;
+  bool extended = false;
   std::size_t d = 0, r = 0, a = 0, l = 0, g = 0, o = 0, h = 0, i = 0;
   std::size_t ffn_i = 0, ffn_e = 0;
   std::size_t steps = 0;
 };
+
+// Model layer layout inside the decoding prefix: layer.20 is Full,
+// 24/28/32/36 are Reindex, every other layer is Reuse.
+bool is_reindex_layer(std::size_t layer) {
+  return layer >= kReindexFirstLayer &&
+         (layer - kReindexFirstLayer) % kReindexStride == 0;
+}
 
 struct RowExpect {
   std::string key;
@@ -118,7 +139,9 @@ struct Descriptor {
 
 bool is_conversion(std::string_view op) { return op == "convert-woa"; }
 
-bool is_run(std::string_view op) { return op == "run-group"; }
+bool is_run(std::string_view op) {
+  return op == "run-group" || op == "run-decoder";
+}
 
 bool is_public_shape(const Header& header) {
   return header.d == attn::kRatio1AttentionDim &&
@@ -140,13 +163,24 @@ bool is_private_shape(const Header& header) {
 
 void validate_header(Header& header) {
   if (!is_run(header.op) && !is_conversion(header.op))
-    fail("protocol", "op is not run-group or convert-woa");
+    fail("protocol", "op is not a run or convert-woa");
+  if (header.extended) {
+    if (header.op == "run-group")
+      fail("protocol", "run-group is only valid on the legacy wire");
+    if (header.layers != 4 && header.layers != 6 && header.layers != 20)
+      fail("protocol", "extended wire layer count must be 4, 6 or 20");
+  } else {
+    if (header.op == "run-decoder")
+      fail("protocol", "run-decoder is only valid on the extended wire");
+    header.layers = kLegacyLayers;
+  }
   if (is_run(header.op)) {
     if (header.layer != kFirstLayer)
-      fail("protocol", "run-group must name layer.20");
+      fail("protocol", "a run must name layer.20");
   } else {
-    if (header.layer < kFirstLayer || header.layer >= kFirstLayer + kLayers)
-      fail("protocol", "convert-woa layer is outside 20..23");
+    if (header.layer < kFirstLayer ||
+        header.layer >= kFirstLayer + header.layers)
+      fail("protocol", "convert-woa layer is outside the declared prefix");
     if (header.steps != 1) fail("protocol", "conversion requires steps=1");
   }
   if (header.d == 0 || header.r == 0 || header.a == 0 || header.l == 0 ||
@@ -265,6 +299,11 @@ std::vector<RowExpect> attention_rows(const Header& h, std::size_t layer) {
     add("indexer_k_norm", "bf16", {h.i});
     add("compressor_wkv", "bf16", {h.l, h.d});
     add("compressor_norm", "bf16", {h.l});
+  } else if (is_reindex_layer(layer)) {
+    add("indexer_wqb_weight", "f8e4m3", {index_width, h.r});
+    add("indexer_wqb_scale", "f8e8m0",
+        {index_width / kGroup, h.r / kGroup});
+    add("indexer_weights_proj", "bf16", {h.h, h.d});
   }
   add("hc_attn_fn", "", {kMix, kH * h.d});
   add("hc_attn_scale", "", {3});
@@ -308,7 +347,8 @@ std::vector<RowExpect> ffn_rows(const Header& h, std::size_t layer) {
 
 std::vector<RowExpect> run_rows(const Header& h) {
   std::vector<RowExpect> rows;
-  for (std::size_t layer = kFirstLayer; layer < kFirstLayer + kLayers; ++layer) {
+  for (std::size_t layer = kFirstLayer; layer < kFirstLayer + h.layers;
+       ++layer) {
     const std::vector<RowExpect> attention = attention_rows(h, layer);
     const std::vector<RowExpect> ffn = ffn_rows(h, layer);
     rows.insert(rows.end(), attention.begin(), attention.end());
@@ -433,39 +473,66 @@ Descriptor parse_descriptor(const std::string& path) {
 
   Descriptor descriptor;
   const auto head = support::split(lines[0]);
-  constexpr std::array<std::string_view, 13> kHeadFields = {
-      "op", "layer", "d", "r", "a", "l", "g", "o", "h", "i", "ffn_i",
-      "ffn_e", "steps"};
-  if (head.size() != kHeadFields.size() + 2 || head[0] != "head" ||
-      head[1] != kVersion)
-    fail("protocol", "head line has the wrong version or field count");
-  for (std::size_t index = 0; index < kHeadFields.size(); ++index) {
+  if (head.size() < 3 || head[0] != "head")
+    fail("protocol", "head line is missing its protocol or fields");
+  const bool extended = head[1] == kExtendedVersion;
+  if (!extended && head[1] != kVersion)
+    fail("protocol", "head line has an unknown protocol version");
+  const std::vector<std::string_view> fields = extended
+      ? std::vector<std::string_view>{"op", "layer", "layers", "d", "r", "a",
+                                      "l", "g", "o", "h", "i", "ffn_i",
+                                      "ffn_e", "steps"}
+      : std::vector<std::string_view>{"op", "layer", "d", "r", "a", "l", "g",
+                                      "o", "h", "i", "ffn_i", "ffn_e",
+                                      "steps"};
+  if (head.size() != fields.size() + 2)
+    fail("protocol", "head line has the wrong field count");
+  descriptor.header.extended = extended;
+  for (std::size_t index = 0; index < fields.size(); ++index) {
     const std::string_view field = head[index + 2];
     const std::size_t equal = field.find('=');
     if (equal == std::string_view::npos ||
-        field.substr(0, equal) != kHeadFields[index])
+        field.substr(0, equal) != fields[index])
       fail("protocol", "head fields are out of the fixed order");
+    const std::string_view name = fields[index];
     const std::string_view value = field.substr(equal + 1);
-    const auto number = [&value](const char* name) {
+    const auto number = [&value](std::string_view key) {
       return static_cast<std::size_t>(
-          support::integer(value, 10, name, program()));
+          support::integer(value, 10, std::string(key), program()));
     };
-    switch (index) {
-      case 0: descriptor.header.op = std::string(value); break;
-      case 1: descriptor.header.layer = number("layer"); break;
-      case 2: descriptor.header.d = number("d"); break;
-      case 3: descriptor.header.r = number("r"); break;
-      case 4: descriptor.header.a = number("a"); break;
-      case 5: descriptor.header.l = number("l"); break;
-      case 6: descriptor.header.g = number("g"); break;
-      case 7: descriptor.header.o = number("o"); break;
-      case 8: descriptor.header.h = number("h"); break;
-      case 9: descriptor.header.i = number("i"); break;
-      case 10: descriptor.header.ffn_i = number("ffn_i"); break;
-      case 11: descriptor.header.ffn_e = number("ffn_e"); break;
-      case 12: descriptor.header.steps = number("steps"); break;
+    if (name == "op") {
+      descriptor.header.op = std::string(value);
+    } else if (name == "layer") {
+      descriptor.header.layer = number(name);
+    } else if (name == "layers") {
+      descriptor.header.layers = number(name);
+    } else if (name == "d") {
+      descriptor.header.d = number(name);
+    } else if (name == "r") {
+      descriptor.header.r = number(name);
+    } else if (name == "a") {
+      descriptor.header.a = number(name);
+    } else if (name == "l") {
+      descriptor.header.l = number(name);
+    } else if (name == "g") {
+      descriptor.header.g = number(name);
+    } else if (name == "o") {
+      descriptor.header.o = number(name);
+    } else if (name == "h") {
+      descriptor.header.h = number(name);
+    } else if (name == "i") {
+      descriptor.header.i = number(name);
+    } else if (name == "ffn_i") {
+      descriptor.header.ffn_i = number(name);
+    } else if (name == "ffn_e") {
+      descriptor.header.ffn_e = number(name);
+    } else if (name == "steps") {
+      descriptor.header.steps = number(name);
+    } else {
+      fail("protocol", "unexpected head field");
     }
   }
+  if (!extended) descriptor.header.layers = kLegacyLayers;
   validate_header(descriptor.header);
 
   const bool convert = is_conversion(descriptor.header.op);
@@ -545,8 +612,10 @@ Inputs read_inputs(const std::string& path, const Header& header) {
   const std::vector<std::uint8_t> raw =
       read_file(path, kMaxInputBytes, "inputs");
   if (raw.size() < 16) fail("protocol", "inputs length is below the header");
-  if (std::memcmp(raw.data(), kInputMagic.data(), kInputMagic.size()) != 0)
-    fail("protocol", "inputs magic is not P74GRP01");
+  const std::string_view magic =
+      header.extended ? kExtendedInputMagic : kInputMagic;
+  if (std::memcmp(raw.data(), magic.data(), magic.size()) != 0)
+    fail("protocol", "inputs magic does not match the wire protocol");
   const std::uint32_t steps = word_at(raw, 8);
   if (word_at(raw, 12) != 0) fail("protocol", "inputs reserved word is not zero");
   if (steps != header.steps)
@@ -574,7 +643,7 @@ struct Seed {
   std::uint32_t position = 0;
   std::vector<std::uint16_t> window_values;
   std::vector<std::uint8_t> raw;
-  std::array<std::span<const std::uint16_t>, kLayers> windows;
+  std::vector<std::span<const std::uint16_t>> windows;
   std::span<const std::uint8_t> main_packed, main_scales, index_packed,
       index_scales;
 };
@@ -584,8 +653,10 @@ std::unique_ptr<Seed> read_seed(const std::string& path, const Header& header) {
   seed->raw = read_file(path, kMaxSeedBytes, "seed");
   const auto& raw = seed->raw;
   if (raw.size() < 16) fail("protocol", "seed length is below the header");
-  if (std::memcmp(raw.data(), kSeedMagic.data(), kSeedMagic.size()) != 0)
-    fail("protocol", "seed magic is not P74SEED1");
+  const std::string_view magic =
+      header.extended ? kExtendedSeedMagic : kSeedMagic;
+  if (std::memcmp(raw.data(), magic.data(), magic.size()) != 0)
+    fail("protocol", "seed magic does not match the wire protocol");
   seed->position = word_at(raw, 8);
   const std::uint32_t rows = word_at(raw, 12);
   if (rows != std::min<std::size_t>(seed->position, kWindow - 1))
@@ -595,12 +666,13 @@ std::unique_ptr<Seed> read_seed(const std::string& path, const Header& header) {
   const std::size_t main_scales = seed->position * (header.l / 16);
   const std::size_t index = seed->position * (header.i / 2);
   const std::size_t index_scales = seed->position * (header.i / 32);
-  if (raw.size() != 16 + kLayers * window_count * 2 + main + main_scales +
-                        index + index_scales)
+  if (raw.size() != 16 + header.layers * window_count * 2 + main +
+                        main_scales + index + index_scales)
     fail("protocol", "seed byte length does not match its position and shape");
-  seed->window_values.resize(kLayers * window_count);
+  seed->window_values.resize(header.layers * window_count);
+  seed->windows.resize(header.layers);
   std::size_t at = 16;
-  for (std::size_t layer = 0; layer < kLayers; ++layer) {
+  for (std::size_t layer = 0; layer < header.layers; ++layer) {
     std::memcpy(seed->window_values.data() + layer * window_count,
                 raw.data() + at, window_count * 2);
     seed->windows[layer] = {seed->window_values.data() + layer * window_count,
@@ -683,7 +755,7 @@ struct LayerStore {
 std::string run(const Descriptor& descriptor, const std::string& inputs_path,
                 const std::unique_ptr<Seed>& seed) {
   const Header& header = descriptor.header;
-  const bool public_shape = is_public_shape(header);
+  const std::size_t count = header.layers;
   const std::size_t d = header.d, r = header.r, a = header.a, l = header.l;
   const std::size_t g = header.g, o = header.o, h = header.h, i = header.i;
   const std::size_t fi = header.ffn_i, fe = header.ffn_e;
@@ -734,8 +806,8 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
         fp8(p + "wob", d, middle)};
   };
 
-  std::vector<LayerStore> stores(kLayers);
-  for (std::size_t layer = 0; layer < kLayers; ++layer) {
+  std::vector<LayerStore> stores(count);
+  for (std::size_t layer = 0; layer < count; ++layer) {
     const std::size_t id = kFirstLayer + layer;
     LayerStore& store = stores[layer];
     const std::string p = "l" + std::to_string(id) + "_";
@@ -778,7 +850,7 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
         std::optional<std::span<const std::uint32_t>>(store.bias_vl)};
   }
 
-  block::DecoderGroupWeights weights;
+  block::DecoderGroupWeights weights{};
   {
     const std::string p = "l" + std::to_string(kFirstLayer) + "_";
     const attn::Ratio1KvParams kv{
@@ -796,16 +868,29 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
         attn::Ratio1AttentionRuntimeParams{kv, attention}};
     weights.full = {attention_params, stores[0].ffn};
   }
-  for (std::size_t layer = 1; layer < kLayers; ++layer) {
-    const std::string p = "l" + std::to_string(kFirstLayer + layer) + "_";
-    const attn::Ratio1ReuseAttentionParams attention{
-        projection(p), output_projection(p), f32_of(p + "sink")};
-    const attn::Ratio1ReuseAttentionSublayerParams attention_params{
-        core::HcParams{d, stores[layer].hc_attn_fn,
-                       stores[layer].hc_attn_scale,
-                       stores[layer].hc_attn_base},
-        bf16_of(p + "attn_norm"), attention};
-    weights.reuse[layer - 1] = {attention_params, stores[layer].ffn};
+  std::size_t reuse_index = 0, reindex_index = 0;
+  for (std::size_t layer = 1; layer < count; ++layer) {
+    const std::size_t id = kFirstLayer + layer;
+    const std::string p = "l" + std::to_string(id) + "_";
+    const core::HcParams hc{d, stores[layer].hc_attn_fn,
+                            stores[layer].hc_attn_scale,
+                            stores[layer].hc_attn_base};
+    if (is_reindex_layer(id)) {
+      const attn::FullIndexerParams indexer{
+          fp8(p + "indexer_wqb", h * i, r),
+          bf16_of(p + "indexer_weights_proj")};
+      const attn::ReindexAttentionParams attention{
+          projection(p), indexer, output_projection(p), f32_of(p + "sink")};
+      const attn::ReindexAttentionSublayerParams attention_params{
+          hc, bf16_of(p + "attn_norm"), attention};
+      weights.reindex[reindex_index++] = {attention_params, stores[layer].ffn};
+    } else {
+      const attn::Ratio1ReuseAttentionParams attention{
+          projection(p), output_projection(p), f32_of(p + "sink")};
+      const attn::Ratio1ReuseAttentionSublayerParams attention_params{
+          hc, bf16_of(p + "attn_norm"), attention};
+      weights.reuse[reuse_index++] = {attention_params, stores[layer].ffn};
+    }
   }
 
   const Inputs inputs = read_inputs(inputs_path, header);
@@ -814,15 +899,10 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
   std::unique_ptr<block::DecoderGroupSession> session;
   const support::Outcome created = support::guarded(
       [&] {
-        if (public_shape) {
-          session = std::make_unique<block::DecoderGroupSession>(weights,
-                                                                 capacity);
-        } else {
-          session = detail::DecoderGroupAccess::create(
-              weights, capacity,
-              attn::detail::Ratio1AttentionShape{d, r, a, l, g, o, h, i}, fi,
-              fe);
-        }
+        session = detail::DecoderGroupAccess::create(
+            weights, capacity,
+            attn::detail::Ratio1AttentionShape{d, r, a, l, g, o, h, i}, fi,
+            fe, 12288, count);
       },
       program());
   if (created.kind != support::Outcome::ok)
@@ -841,9 +921,11 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
       fail("executor", "decoder group seed: " + seeded.message);
   }
 
-  std::string response(kVersion);
-  response += " response op=run-group layer=";
+  std::string response(header.extended ? kExtendedVersion : kVersion);
+  response += header.extended ? " response op=run-decoder layer="
+                              : " response op=run-group layer=";
   response += std::to_string(kFirstLayer);
+  if (header.extended) response += " layers=" + std::to_string(count);
   response += " d=" + std::to_string(d);
   response += " r=" + std::to_string(r);
   response += " a=" + std::to_string(a);
@@ -880,7 +962,10 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
     if (seen.kind != support::Outcome::ok)
       fail("executor", "step " + std::to_string(step) +
                            " observe: " + seen.message);
-    const auto& last = observed.layers[kLayers - 1];
+    if (observed.layers.size() != count)
+      fail("executor", "step " + std::to_string(step) +
+                           " observation layer count differs");
+    const auto& last = observed.layers[count - 1];
     if (result.residual_bf16.size() != last.residual_bf16.size() ||
         !std::equal(result.residual_bf16.begin(), result.residual_bf16.end(),
                     last.residual_bf16.begin()))
@@ -890,7 +975,7 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
       fail("executor", "step " + std::to_string(step) +
                            " public pre differs from the observed final layer");
 
-    std::string line(kVersion);
+    std::string line(header.extended ? kExtendedVersion : kVersion);
     line += " step " + std::to_string(step);
     line += " ; group_next=" + std::to_string(session->next_position());
     support::segment(line, "main_packed", observed.main_packed, 1);
@@ -899,7 +984,7 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
     support::segment(line, "index_scales", observed.index_scales, 1);
     support::segment(line, "selected", observed.selected, 4);
     support::segment(line, "candidate_blocks", observed.candidate_blocks, 4);
-    for (std::size_t layer = 0; layer < kLayers; ++layer) {
+    for (std::size_t layer = 0; layer < count; ++layer) {
       const std::size_t id = kFirstLayer + layer;
       const auto& value = observed.layers[layer];
       line += " ; " + layer_key(id, "next") + "=" +
@@ -911,6 +996,11 @@ std::string run(const Descriptor& descriptor, const std::string& inputs_path,
                        value.current_kv_bf16, 2);
       support::segment(line, layer_key(id, "next_pre_bits"),
                        std::span<const std::uint32_t>(value.next_pre_bits), 4);
+      if (header.extended) {
+        support::segment(line, layer_key(id, "selected"), value.selected, 4);
+        support::segment(line, layer_key(id, "candidate_blocks"),
+                         value.candidate_blocks, 4);
+      }
     }
     support::segment(line, "final_residual_bf16", result.residual_bf16, 2);
     support::segment(line, "final_next_pre_bits",
