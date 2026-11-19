@@ -4,6 +4,7 @@
 #include "decoder_group_storage.h"
 #include "ratio1_block_detail.h"
 #include "ratio1_reuse_block_detail.h"
+#include "reindex_block.h"
 #include "../attn/compressed_attention_core.h"
 
 #include <algorithm>
@@ -16,18 +17,28 @@
 #include <stdexcept>
 #include <vector>
 
-// P0074 fixed Full/Reuse group. Each successful Block commits independently;
+// Fixed Full/Reindex/Reuse decoder. Blocks commit independently in layer order;
 // a failed evaluation invalidates the session instead of rolling back history.
 namespace df::block {
 namespace {
 
 using Shape = df::attn::detail::Ratio1AttentionShape;
 using ReuseShape = df::attn::detail::Ratio1ReuseAttentionShape;
-constexpr std::size_t kCopies = 4;
+using ReindexShape = df::attn::detail::ReindexAttentionShape;
+constexpr std::size_t kCopies = df::core::kMhcCopies;
+
+bool is_reindex(std::size_t layer) { return layer != 0 && layer % 4 == 0; }
+std::size_t reuse_index(std::size_t layer) { return layer - 1 - layer / 4; }
+std::size_t reindex_index(std::size_t layer) { return layer / 4 - 1; }
 
 ReuseShape reuse_shape(Shape shape) {
   return {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
           shape.o_rank};
+}
+
+ReindexShape reindex_shape(Shape shape) {
+  return {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
+          shape.o_rank, shape.index_heads, shape.index_head_dim};
 }
 
 std::uint32_t checked_capacity(std::uint32_t capacity) {
@@ -73,6 +84,11 @@ void require_payload(const df::core::AttentionOutputProjectionParams& params) {
   require_payload(params.wo_b);
 }
 
+void require_payload(const df::attn::FullIndexerParams& params) {
+  require_payload(params.wq_b);
+  require_payload(params.weights_proj_bf16);
+}
+
 void require_payload(const df::core::FfnParams& params, std::size_t experts) {
   require_payload(params.hc);
   require_payload(params.norm_weight);
@@ -104,8 +120,7 @@ void require_payload(const df::attn::Ratio1AttentionSublayerParams& params) {
   require_payload(runtime.attention.projection);
   require_payload(runtime.attention.output_projection);
   require_payload(runtime.attention.sink);
-  require_payload(runtime.attention.indexer.wq_b);
-  require_payload(runtime.attention.indexer.weights_proj_bf16);
+  require_payload(runtime.attention.indexer);
 }
 
 void require_payload(const df::attn::Ratio1ReuseAttentionSublayerParams& params) {
@@ -116,53 +131,90 @@ void require_payload(const df::attn::Ratio1ReuseAttentionSublayerParams& params)
   require_payload(params.attention.sink);
 }
 
+void require_payload(const df::attn::ReindexAttentionSublayerParams& params) {
+  require_payload(params.hc);
+  require_payload(params.norm_weight);
+  require_payload(params.attention.projection);
+  require_payload(params.attention.indexer);
+  require_payload(params.attention.output_projection);
+  require_payload(params.attention.sink);
+}
+
 }  // namespace
 
 struct DecoderGroupSession::Impl {
   Shape shape;
-  std::size_t intermediate, expert_count;
+  std::size_t intermediate, expert_count, layer_count;
   unsigned max_precision;
   std::uint32_t capacity, position = 0;
   bool usable = true;
   DecoderGroupWeights weights;
-  std::array<std::vector<df::core::RoutedExpert>, 4> expert_descriptors;
+  std::array<std::vector<df::core::RoutedExpert>, kDecoderGroupLayers> expert_descriptors;
   detail::FullStorage full;
-  std::array<std::unique_ptr<detail::ReuseStorage>, 3> reuse;
+  std::array<std::unique_ptr<detail::ReuseStorage>, 15> reuse;
+  std::array<std::unique_ptr<detail::ReindexStorage>, 4> reindex;
   detail::FfnStorage ffn;
   std::vector<std::uint16_t> attention_residual;
-  std::array<std::vector<std::uint16_t>, 4> residuals, current_kv;
-  std::array<std::array<std::uint32_t, kCopies>, 4> next_pre{};
-  std::vector<std::int32_t> selected, candidate_blocks;
+  std::array<std::vector<std::uint16_t>, kDecoderGroupLayers> residuals, current_kv;
+  std::array<std::array<std::uint32_t, kCopies>, kDecoderGroupLayers> next_pre{};
+  std::array<std::vector<std::int32_t>, 5> selected;
+  std::vector<std::int32_t> candidate_blocks;
+  std::array<std::span<const std::int32_t>, kDecoderGroupLayers> layer_selected{}, layer_pools{};
 
   Impl(DecoderGroupWeights bound, std::uint32_t limit, Shape dimensions,
-       std::size_t hidden, std::size_t experts, unsigned precision)
+       std::size_t hidden, std::size_t experts, unsigned precision,
+       std::size_t layers)
       : shape(dimensions), intermediate(hidden), expert_count(experts),
-        max_precision(precision), capacity(checked_capacity(limit)),
-        weights(bound), full(shape, capacity),
+        layer_count(layers), max_precision(precision),
+        capacity(checked_capacity(limit)), weights(bound), full(shape, capacity),
         ffn(expert_count, shape.d, intermediate),
         attention_residual(kCopies * shape.d),
-        selected(std::min<std::size_t>(capacity, df::attn::kRatio1AttentionTopk)),
         candidate_blocks(std::min<std::size_t>(
-            (static_cast<std::size_t>(capacity) + df::attn::kCandidateBlockSize - 1) /
-                df::attn::kCandidateBlockSize,
+            detail::div_ceil(capacity, df::attn::kCandidateBlockSize),
             df::attn::kCandidateTopkBlocks)) {
-    require_payload(weights.full.attention);
-    require_payload(weights.full.ffn, expert_count);
-    for (const auto& layer : weights.reuse) {
-      require_payload(layer.attention);
-      require_payload(layer.ffn, expert_count);
-    }
-    for (std::size_t layer = 0; layer < 4; ++layer) {
-      auto& params = layer == 0 ? weights.full.ffn : weights.reuse[layer - 1].ffn;
+    assert(layer_count > 0 && layer_count <= kDecoderGroupLayers);
+    for (std::size_t layer = 0; layer < layer_count; ++layer) {
+      if (layer == 0) {
+        require_payload(weights.full.attention);
+      } else if (is_reindex(layer)) {
+        require_payload(weights.reindex[reindex_index(layer)].attention);
+        reindex[reindex_index(layer)] =
+            std::make_unique<detail::ReindexStorage>(shape, capacity);
+      } else {
+        require_payload(weights.reuse[reuse_index(layer)].attention);
+        reuse[reuse_index(layer)] =
+            std::make_unique<detail::ReuseStorage>(shape, capacity);
+      }
+      auto& params = ffn_params(layer);
+      require_payload(params, expert_count);
       expert_descriptors[layer].assign(params.experts.begin(), params.experts.end());
       params.experts = expert_descriptors[layer];
       residuals[layer].resize(kCopies * shape.d);
       current_kv[layer].resize(shape.head_dim);
-      if (layer != 0) {
-        reuse[layer - 1] = std::make_unique<detail::ReuseStorage>(shape, capacity);
+      if (layer % 4 == 0) {
+        selected[layer / 4].resize(
+            std::min<std::size_t>(capacity, df::attn::kRatio1AttentionTopk));
       }
     }
     validate_binding();
+  }
+
+  df::core::FfnParams& ffn_params(std::size_t layer) {
+    if (layer == 0) return weights.full.ffn;
+    if (is_reindex(layer)) return weights.reindex[reindex_index(layer)].ffn;
+    return weights.reuse[reuse_index(layer)].ffn;
+  }
+
+  std::uint32_t& layer_position(std::size_t layer) {
+    if (layer == 0) return full.state().next_position;
+    if (is_reindex(layer)) return reindex[reindex_index(layer)]->state().next_position;
+    return reuse[reuse_index(layer)]->state().next_position;
+  }
+
+  std::span<std::uint16_t> window(std::size_t layer) {
+    if (layer == 0) return full.state().swa_bf16;
+    if (is_reindex(layer)) return reindex[reindex_index(layer)]->state().swa_bf16;
+    return reuse[reuse_index(layer)]->state().swa_bf16;
   }
 
   Ratio1BlockWorkspace full_work() {
@@ -170,15 +222,23 @@ struct DecoderGroupSession::Impl {
   }
 
   Ratio1BlockBuffers full_out() {
-    return {residuals[0], current_kv[0], selected, candidate_blocks};
+    return {residuals[0], current_kv[0], selected[0], candidate_blocks};
   }
 
   Ratio1ReuseBlockWorkspace reuse_work(std::size_t index) {
     return {reuse[index]->view(), ffn.view(), attention_residual};
   }
 
-  Ratio1ReuseBlockBuffers reuse_out(std::size_t index) {
-    return {residuals[index + 1], current_kv[index + 1]};
+  Ratio1ReuseBlockBuffers reuse_out(std::size_t layer) {
+    return {residuals[layer], current_kv[layer]};
+  }
+
+  detail::ReindexBlockWorkspace reindex_work(std::size_t index) {
+    return reindex[index]->view(ffn.view(), attention_residual);
+  }
+
+  detail::ReindexBlockBuffers reindex_out(std::size_t layer) {
+    return {residuals[layer], current_kv[layer], selected[layer / 4]};
   }
 
   void validate_binding() {
@@ -191,12 +251,50 @@ struct DecoderGroupSession::Impl {
     const std::array<std::int32_t, 1> slot{0};
     const df::attn::Ratio1ReuseAttentionSharedHistory shared{packed, scales};
     const df::attn::Ratio1ReuseSelection selection{0, 1, slot};
-    for (std::size_t index = 0; index < 3; ++index) {
-      detail::validate_ratio1_reuse_block_step(
-          residuals[index + 1], pre, 0, reuse[index]->state(), shared, selection,
-          weights.reuse[index], reuse_work(index), reuse_out(index), nullptr,
-          reuse_shape(shape), intermediate, expert_count, max_precision);
+    for (std::size_t layer = 1; layer < layer_count; ++layer) {
+      if (is_reindex(layer)) {
+        const std::size_t index = reindex_index(layer);
+        detail::validate_reindex_block_binding(
+            weights.reindex[index], reindex_work(index), reindex_out(layer),
+            reindex_shape(shape), intermediate, expert_count, max_precision);
+      } else {
+        const std::size_t index = reuse_index(layer);
+        detail::validate_ratio1_reuse_block_step(
+            residuals[layer], pre, 0, reuse[index]->state(), shared, selection,
+            weights.reuse[index], reuse_work(index), reuse_out(layer), nullptr,
+            reuse_shape(shape), intermediate, expert_count, max_precision);
+      }
     }
+  }
+
+  // Observations keep the exact borrows passed to the numeric Blocks. They share
+  // the producers' stable buffers rather than rebuilding source labels later.
+  void run_reuse(std::size_t layer, df::attn::Ratio1ReuseAttentionSharedHistory shared,
+                 df::attn::Ratio1ReuseSelection selection) {
+    const std::size_t index = reuse_index(layer);
+    layer_selected[layer] = selection.selected;
+    layer_pools[layer] = {};
+    const auto result = detail::run_ratio1_reuse_block_step(
+        residuals[layer - 1], next_pre[layer - 1], position, reuse[index]->state(),
+        shared, selection, weights.reuse[index], reuse_work(index),
+        reuse_out(layer), nullptr, reuse_shape(shape), intermediate, expert_count,
+        max_precision);
+    next_pre[layer] = result.next_pre_bits;
+  }
+
+  df::attn::Ratio1ReuseSelection run_reindex(
+      std::size_t layer, df::attn::ReindexAttentionSharedHistory shared,
+      df::attn::CandidatePool pool) {
+    const std::size_t index = reindex_index(layer);
+    layer_pools[layer] = pool.blocks;
+    const auto result = detail::run_reindex_block_step(
+        residuals[layer - 1], next_pre[layer - 1], position, reindex[index]->state(),
+        shared, pool, weights.reindex[index], reindex_work(index),
+        reindex_out(layer), reindex_shape(shape), max_precision);
+    next_pre[layer] = result.next_pre_bits;
+    layer_selected[layer] = result.selection.selected;
+    return {result.selection.position, result.selection.visible_rows,
+            result.selection.selected};
   }
 
   DecoderGroupStepResult step(std::span<const std::uint16_t> residual,
@@ -220,20 +318,23 @@ struct DecoderGroupSession::Impl {
           full_work(), full_out(), nullptr, shape, intermediate, expert_count,
           max_precision);
       next_pre[0] = first.next_pre_bits;
-      const df::attn::Ratio1ReuseSelection selection{
+      layer_selected[0] = first.selection.selected;
+      layer_pools[0] = first.selection.pool.blocks;
+      df::attn::Ratio1ReuseSelection selection{
           first.selection.pool.position, first.selection.pool.visible_rows,
           first.selection.selected};
-      const auto shared = full.shared_history(static_cast<std::size_t>(position) + 1);
-      for (std::size_t index = 0; index < 3; ++index) {
-        const auto result = detail::run_ratio1_reuse_block_step(
-            residuals[index], next_pre[index], position, reuse[index]->state(),
-            shared, selection, weights.reuse[index], reuse_work(index),
-            reuse_out(index), nullptr, reuse_shape(shape), intermediate, expert_count,
-            max_precision);
-        next_pre[index + 1] = result.next_pre_bits;
+      const std::size_t rows = static_cast<std::size_t>(position) + 1;
+      const auto shared = full.shared_history(rows);
+      const auto dual = full.reindex_shared_history(rows);
+      for (std::size_t layer = 1; layer < layer_count; ++layer) {
+        if (is_reindex(layer)) {
+          selection = run_reindex(layer, dual, first.selection.pool);
+        } else {
+          run_reuse(layer, shared, selection);
+        }
       }
       ++position;
-      return {residuals.back(), next_pre.back()};
+      return {residuals[layer_count - 1], next_pre[layer_count - 1]};
     } catch (...) {
       usable = false;
       throw;
@@ -244,7 +345,8 @@ struct DecoderGroupSession::Impl {
 DecoderGroupSession::DecoderGroupSession(DecoderGroupWeights weights,
                                          std::uint32_t capacity)
     : impl_(std::make_unique<Impl>(weights, capacity,
-          df::attn::detail::kRatio1AttentionModelShape, 2304, 384, 12288)) {}
+          df::attn::detail::kRatio1AttentionModelShape, 2304, 384, 12288,
+          kDecoderGroupLayers)) {}
 
 DecoderGroupSession::DecoderGroupSession(std::unique_ptr<Impl> impl)
     : impl_(std::move(impl)) {}
@@ -267,38 +369,45 @@ namespace detail {
 
 std::unique_ptr<DecoderGroupSession> DecoderGroupAccess::create(
     DecoderGroupWeights weights, std::uint32_t capacity, Shape shape,
-    std::size_t intermediate, std::size_t experts, unsigned max_precision) {
+    std::size_t intermediate, std::size_t experts, unsigned max_precision,
+    std::size_t layer_count) {
   auto impl = std::make_unique<DecoderGroupSession::Impl>(
-      weights, capacity, shape, intermediate, experts, max_precision);
+      weights, capacity, shape, intermediate, experts, max_precision, layer_count);
   return std::unique_ptr<DecoderGroupSession>(new DecoderGroupSession(std::move(impl)));
 }
 
 DecoderGroupObservation DecoderGroupAccess::observe(
     const DecoderGroupSession& session) {
-  const auto& impl = *session.impl_;
+  auto& impl = *session.impl_;
   assert(impl.usable && impl.position != 0);
   const std::size_t rows = impl.position;
   const std::size_t local = std::min<std::size_t>(rows,
       df::attn::kRatio1AttentionWindow - 1) * impl.shape.head_dim;
   DecoderGroupObservation result{};
-  result.layers[0] = {impl.full.state().next_position,
-      impl.full.state().swa_bf16.first(local), impl.residuals[0],
-      impl.current_kv[0], impl.next_pre[0]};
-  for (std::size_t index = 0; index < 3; ++index) {
-    result.layers[index + 1] = {impl.reuse[index]->state().next_position,
-        impl.reuse[index]->state().swa_bf16.first(local), impl.residuals[index + 1],
-        impl.current_kv[index + 1], impl.next_pre[index + 1]};
+  result.layers.reserve(impl.layer_count);
+  for (std::size_t layer = 0; layer < impl.layer_count; ++layer) {
+    result.layers.push_back({impl.layer_position(layer),
+        impl.window(layer).first(local), impl.residuals[layer],
+        impl.current_kv[layer], impl.next_pre[layer],
+        impl.layer_selected[layer], impl.layer_pools[layer]});
   }
   const auto& compressed = impl.full.state().compressed;
   result.main_packed = compressed.main_packed.first(rows * impl.shape.head_dim / 2);
   result.main_scales = compressed.main_scales.first(rows * impl.shape.head_dim / 16);
   result.index_packed = compressed.index_packed.first(rows * impl.shape.index_head_dim / 2);
   result.index_scales = compressed.index_scales.first(rows * impl.shape.index_head_dim / 32);
-  result.selected = std::span<const std::int32_t>(impl.selected).first(
-      std::min<std::size_t>(rows, df::attn::kRatio1AttentionTopk));
-  result.candidate_blocks = std::span<const std::int32_t>(impl.candidate_blocks).first(
-      std::min<std::size_t>((rows + df::attn::kCandidateBlockSize - 1) /
-          df::attn::kCandidateBlockSize, df::attn::kCandidateTopkBlocks));
+  result.selected = impl.layer_selected[0];
+  result.candidate_blocks = impl.layer_pools[0];
+  return result;
+}
+
+std::vector<std::uint32_t> DecoderGroupAccess::layer_positions(
+    const DecoderGroupSession& session) {
+  auto& impl = *session.impl_;
+  std::vector<std::uint32_t> result;
+  for (std::size_t layer = 0; layer < impl.layer_count; ++layer) {
+    result.push_back(impl.layer_position(layer));
+  }
   return result;
 }
 
@@ -306,6 +415,7 @@ void DecoderGroupAccess::seed(DecoderGroupSession& session,
                                const DecoderGroupInitialState& initial) {
   auto& impl = *session.impl_;
   assert(impl.usable && impl.position == 0 && initial.position < impl.capacity);
+  assert(initial.swa_bf16.size() == impl.layer_count);
   const std::size_t rows = initial.position;
   const std::size_t local = std::min<std::size_t>(rows,
       df::attn::kRatio1AttentionWindow - 1) * impl.shape.head_dim;
@@ -318,11 +428,9 @@ void DecoderGroupAccess::seed(DecoderGroupSession& session,
   copy(initial.main_scales, compressed.main_scales, rows * impl.shape.head_dim / 16);
   copy(initial.index_packed, compressed.index_packed, rows * impl.shape.index_head_dim / 2);
   copy(initial.index_scales, compressed.index_scales, rows * impl.shape.index_head_dim / 32);
-  copy(initial.swa_bf16[0], impl.full.state().swa_bf16, local);
-  impl.full.state().next_position = initial.position;
-  for (std::size_t index = 0; index < 3; ++index) {
-    copy(initial.swa_bf16[index + 1], impl.reuse[index]->state().swa_bf16, local);
-    impl.reuse[index]->state().next_position = initial.position;
+  for (std::size_t layer = 0; layer < impl.layer_count; ++layer) {
+    copy(initial.swa_bf16[layer], impl.window(layer), local);
+    impl.layer_position(layer) = initial.position;
   }
   impl.position = initial.position;
 }

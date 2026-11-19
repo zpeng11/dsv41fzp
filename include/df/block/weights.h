@@ -3,7 +3,7 @@
 #include "df/attn/weights.h"
 #include "df/core/weights.h"
 
-// Read-only ratio-1 complete-block weight descriptors.
+// Read-only ratio-1 and Reindex complete-block weight descriptors.
 namespace df::block {
 
 struct Ratio1BlockParams {
@@ -13,6 +13,11 @@ struct Ratio1BlockParams {
 
 struct Ratio1ReuseBlockParams {
   df::attn::Ratio1ReuseAttentionSublayerParams attention;
+  df::core::FfnParams ffn;
+};
+
+struct ReindexBlockParams {
+  df::attn::ReindexAttentionSublayerParams attention;
   df::core::FfnParams ffn;
 };
 

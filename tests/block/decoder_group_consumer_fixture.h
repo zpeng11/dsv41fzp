@@ -10,10 +10,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-// P0074 fixed-model four-layer read-only zero payload for the public consumer.
-// A single anonymous zero mapping backs every borrowed descriptor, so the
-// fixture allocates only the descriptor tables. Byte zero is a finite FP8 code,
-// a legal positive UE8M0 scale and a finite BF16/FP32 value.
+// P0076 fixed-model twenty-layer zero payload for the public consumer: one
+// anonymous mapping and one expert table back every descriptor.
+// Byte zero is a finite FP8 code, a legal positive UE8M0 scale and a finite
+// BF16/FP32 value.
 namespace decoder_group_consumer_test {
 
 namespace attn = df::attn;
@@ -88,6 +88,10 @@ class ZeroWeights {
       reuse.attention = reuse_attention();
       reuse.ffn = ffn();
     }
+    for (auto& reindex : result.reindex) {
+      reindex.attention = reindex_attention();
+      reindex.ffn = ffn();
+    }
     return result;
   }
 
@@ -153,6 +157,14 @@ class ZeroWeights {
     result.norm_weight = halves(kDim);
     result.attention = {projection(), output_projection(), words(kHeads)};
     return result;
+  }
+
+  attn::ReindexAttentionSublayerParams reindex_attention() const {
+    const attn::Ratio1AttentionSublayerParams source = full_attention();
+    const attn::Ratio1AttentionParams& attention = source.attention.attention;
+    return {source.hc, source.norm_weight,
+            {attention.projection, attention.indexer,
+             attention.output_projection, attention.sink}};
   }
 
   core::FfnParams ffn() const {

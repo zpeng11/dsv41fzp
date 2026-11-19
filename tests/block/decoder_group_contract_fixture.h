@@ -8,12 +8,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
-// P0074 small-shape four-layer group material. The accepted Full and Reuse
-// sublayer fixtures supply each attention half; four independent FFN fixtures
-// supply the relay. Every layer is perturbed so the four outputs are not equal.
+// P0076 small-shape twenty-layer group material: one Full and one Reuse
+// attention payload shared by type, with a distinct small FFN per layer.
 namespace decoder_group_contract_test {
 
 namespace attn = df::attn;
@@ -24,17 +24,55 @@ using FullFixture = ratio1_block_test::Fixture;
 using ReuseFixture = ratio1_reuse_sublayer_test::Fixture;
 using FfnFixture = ffn_test::Fixture;
 
+inline constexpr std::size_t kLayers = 20;
+inline constexpr std::size_t kReuseLayers = 15;
+inline constexpr std::size_t kReindexLayers = 4;
+
+enum class LayerKind { full, reuse, reindex };
+
+// layer.20 is Full, 24/28/32/36 are Reindex, every other layer is Reuse.
+inline constexpr std::array<LayerKind, kLayers> kLayerPlan{
+    LayerKind::full,
+    LayerKind::reuse, LayerKind::reuse, LayerKind::reuse,
+    LayerKind::reindex,
+    LayerKind::reuse, LayerKind::reuse, LayerKind::reuse,
+    LayerKind::reindex,
+    LayerKind::reuse, LayerKind::reuse, LayerKind::reuse,
+    LayerKind::reindex,
+    LayerKind::reuse, LayerKind::reuse, LayerKind::reuse,
+    LayerKind::reindex,
+    LayerKind::reuse, LayerKind::reuse, LayerKind::reuse,
+};
+static_assert(kLayerPlan.size() == kLayers);
+static_assert(1 + kReuseLayers + kReindexLayers == kLayers);
+
 class Fixture {
  public:
   Fixture() : full(), reuse(), ffn() { make_distinct(); }
 
   block::DecoderGroupWeights weights() const {
     block::DecoderGroupWeights result{};
-    result.full.attention = full.attention.params();
+    const attn::Ratio1AttentionSublayerParams full_attention =
+        full.attention.params();
+    result.full.attention = full_attention;
     result.full.ffn = ffn[0].params(false, true);
-    for (std::size_t index = 0; index < 3; ++index) {
-      result.reuse[index].attention = reuse[index].params();
-      result.reuse[index].ffn = ffn[index + 1].params(false, true);
+
+    const attn::Ratio1ReuseAttentionSublayerParams reuse_attention =
+        reuse.params();
+    const attn::ReindexAttentionSublayerParams reindex_attention =
+        reindex_params(full_attention);
+    std::size_t reuse_index = 0;
+    std::size_t reindex_index = 0;
+    for (std::size_t lane = 1; lane < kLayers; ++lane) {
+      if (kLayerPlan[lane] == LayerKind::reindex) {
+        result.reindex[reindex_index].attention = reindex_attention;
+        result.reindex[reindex_index].ffn = ffn[lane].params(false, true);
+        ++reindex_index;
+      } else {
+        result.reuse[reuse_index].attention = reuse_attention;
+        result.reuse[reuse_index].ffn = ffn[lane].params(false, true);
+        ++reuse_index;
+      }
     }
     return result;
   }
@@ -45,33 +83,39 @@ class Fixture {
             shape.o_rank, shape.index_heads, shape.index_head_dim};
   }
 
-  // Finite FFN weights whose mHC projection overflows at the last layer.
-  void make_last_ffn_overflow() {
-    std::fill(ffn[3].fn.begin(), ffn[3].fn.end(), std::uint32_t{0x7F7FFFFFu});
-    std::fill(ffn[3].norm_weight.begin(), ffn[3].norm_weight.end(),
+  // Finite FFN weights whose mHC projection overflows at the requested layer.
+  void make_ffn_overflow(std::size_t lane) {
+    auto& target = ffn[lane];
+    std::fill(target.fn.begin(), target.fn.end(), std::uint32_t{0x7F7FFFFFu});
+    std::fill(target.norm_weight.begin(), target.norm_weight.end(),
               std::uint16_t{0x3F80u});
   }
 
+  void make_last_ffn_overflow() { make_ffn_overflow(kLayers - 1); }
+
   FullFixture full;
-  std::array<ReuseFixture, 3> reuse;
-  std::array<FfnFixture, 4> ffn;
+  ReuseFixture reuse;
+  std::array<FfnFixture, kLayers> ffn;
 
  private:
+  static attn::ReindexAttentionSublayerParams reindex_params(
+      const attn::Ratio1AttentionSublayerParams& source) {
+    const attn::Ratio1AttentionParams& attention = source.attention.attention;
+    return {source.hc, source.norm_weight,
+            {attention.projection, attention.indexer,
+             attention.output_projection, attention.sink}};
+  }
+
   void make_distinct() {
     full.attention.base.attention_inputs.wkv_codes[0] = 0x2A;
     full.attention.base.attention_inputs.wo_b_codes[0] = 0x38;
-    for (std::size_t index = 0; index < 3; ++index) {
-      reuse[index].base.base.base.wkv_codes[0] =
-          static_cast<std::uint8_t>(0x30 + 8 * index);
-      reuse[index].base.base.base.wo_b_codes[0] =
-          static_cast<std::uint8_t>(0x3C + 4 * index);
-    }
-    constexpr std::array<std::uint16_t, 4> kNorm{0x3F00, 0x3F20, 0x3F40,
-                                                 0x3F80};
-    for (std::size_t index = 0; index < 4; ++index) {
-      ffn[index].norm_weight[0] = kNorm[index];
-      ffn[index].fn[0] = 0x3E800000u + static_cast<std::uint32_t>(index) *
-                                            0x3D000000u;
+    reuse.base.base.base.wkv_codes[0] = 0x30;
+    reuse.base.base.base.wo_b_codes[0] = 0x3C;
+    for (std::size_t lane = 0; lane < kLayers; ++lane) {
+      ffn[lane].norm_weight[0] =
+          static_cast<std::uint16_t>(0x3F00u + (lane % 16) * 0x10u);
+      ffn[lane].fn[0] =
+          std::bit_cast<std::uint32_t>(0.25f + 0.05f * static_cast<float>(lane));
     }
   }
 };

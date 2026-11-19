@@ -274,13 +274,9 @@ def _oracle(ctx, rows, converted, seed):
     records = []
     for offset, (residual, pre) in enumerate(rows):
         position = position0 + offset
-        if ctx.test_shape:
-            trace = ref_group._evaluate(
-                residual, pre, position, state, params, observe=True,
-                shape=shape[:8], ffn_shape=shape[8:])
-        else:
-            trace = ref_group.trace_decoder_group_step(
-                residual, pre, position, state, params)
+        trace = ref_group._evaluate(
+            residual, pre, position, state, params, observe=True,
+            shape=shape[:8], ffn_shape=shape[8:])
         state = trace.output.state
         record = {
             "group_next": state.full.next_position,

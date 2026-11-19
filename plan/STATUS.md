@@ -16,4 +16,5 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0076 — 完整解码器连续单 token 会话](p0076-decoder-forward.md) | active | 实现完整解码器 session、跨组交接与黄金回归 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
