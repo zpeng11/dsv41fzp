@@ -256,6 +256,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias |
 | 完整解码器 layer.20→39 | `decoder_group`、`reindex_block` | `DecoderGroupSession`（内部 Full/Reindex/Reuse Block） | `decoder_forward`（layer.20→25，默认 1 步）；`ratio1_reuse_block` 保留四层对照 | 二十层小尺寸连续 parity；真实六层，固定模型形状，无跨层回滚 |
 | 完整编码器 layer.0→19 | `encoder_group` | `EncoderGroupSession`（内部 ratio-2 Full/Reuse Block、Engram 与 SWA Block） | `encoder_forward`（layer.14→15，默认 3 步） | 真实权重仅 pair；全 20 层见 `encoder_group` 空 5 与 127 预填 3 步 |
+| 模型首尾与完整单 token 前向 | `model_io`、`model_forward` | `ModelSession` | `model_io`（embedding 代表行、最终折叠/norm、128 个分散 head 行） | 完整链小尺寸两步；Engram 行显式给定，真实对照为人工 residual/pre 与词表子集，贪心仅在该子集内比较 |
 | ratio-2 Compressor | `compressor` | `compressor_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 双路压缩 KV | `compressed_kv` | `compressed_kv` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 Full Indexer | `full_indexer` | `full_indexer` | `ratio2_full_reuse`（layer.2→3，5 步） | 不足 top-k 时全选，截断只有合成证据 |
@@ -284,9 +285,8 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 尚未覆盖：
 
-- **完整模型参照**：embedding、40 层、head 与采样的端到端 oracle，以及与官方实现的端到端一致。
-- **多层 forward 调度**：完整 40 层调度；CED 编码器末层到解码器共享 KV 的交接。跨层连续入口含完整编码器与解码器；编码器全二十层数值 parity 使用小尺寸，真实权重对照见上表。
-- **状态与 prefill**：模型级持久 KV cache 与会话、batch、编码器-only prefill 与 SWA Bounded Replay；两个 session 各持二十层连续单 token 状态。
+- **完整模型验证**：真实 token 激活的全权重端到端对照、随机采样与官方实现端到端一致；完整 CPU 数值链的小尺寸覆盖见上表。
+- **状态与 prefill**：会话持久化/恢复、batch、编码器-only prefill 与 SWA Bounded Replay；模型 session 自持完整层序的连续单 token 状态。
 - **其他路径**：Engram token→hash 与行选择、DSpark、视觉塔与 `bias_vl` 的真实路径、生产 artifact 加载器与 checkpoint 转换。
 - **加速与目标机**：SIMD/CUDA kernel、K-E1/K-E2、官方 GPU 设备仲裁，以及 [HARDWARE](HARDWARE.md) 目标机上的运行与性能。
 

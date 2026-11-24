@@ -89,6 +89,7 @@ class Context:
     shape: tuple
     test_shape: bool
     workdir: Path
+    coverage: dict | None = None
 
 
 if sys.byteorder != "little":
@@ -261,10 +262,13 @@ def check(spec, checkpoint, exes, steps=None, test_shape=False, workdir=None):
                       [Path(exe).absolute() for exe in exes], steps, tuple(shape),
                       test_shape, work)
         comparisons = spec.check(ctx)
-    return {"spec": spec.NAME, "pass": True, **source, "checkpoint": str(ctx.checkpoint),
-            "executors": [str(exe) for exe in ctx.exes], "steps": steps,
-            "shape": list(shape), "test_shape": test_shape, "comparisons": comparisons,
-            "seconds": round(time.monotonic() - started, 1)}
+    report = {"spec": spec.NAME, "pass": True, **source, "checkpoint": str(ctx.checkpoint),
+              "executors": [str(exe) for exe in ctx.exes], "steps": steps,
+              "shape": list(shape), "test_shape": test_shape, "comparisons": comparisons,
+              "seconds": round(time.monotonic() - started, 1)}
+    if ctx.coverage is not None:
+        report["coverage"] = ctx.coverage
+    return report
 
 
 def main(argv=None):
