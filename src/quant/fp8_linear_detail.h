@@ -53,6 +53,14 @@ void trace_fp8_linear(std::span<const std::uint16_t> input, Fp8Matrix matrix,
                       Fp8LinearWorkspace work, std::span<std::uint16_t> out,
                       Fp8LinearTrace trace);
 
+// P0077 construction-bound seam: the caller validated the matrix shape, storage
+// separation and complete payload once at construction. This narrow entry skips
+// those static rescans but keeps the per-step input check, act_quant and every
+// generated product/accumulator failure; lengths and capacities are debug
+// preconditions.
+void run_fp8_linear(std::span<const std::uint16_t> input, Fp8Matrix matrix,
+                    Fp8LinearWorkspace work, std::span<std::uint16_t> out);
+
 // Unchecked block-scaled FP8 row core. Callers must validate lengths and
 // contents first; the function has no failure path and no allocation.
 std::uint32_t fp8_grouped_dot_core(std::span<const std::uint8_t> a_codes,

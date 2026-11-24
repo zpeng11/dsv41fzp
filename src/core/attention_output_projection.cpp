@@ -1,6 +1,7 @@
 #include "df/core/attention_output_projection.h"
 
 #include "attention_output_projection_detail.h"
+#include "bf16_grouped_linear_detail.h"
 #include "../quant/fp8_linear_detail.h"
 
 #include <algorithm>
@@ -22,7 +23,8 @@ constexpr Shape kModelShape{5120, 8, 1024, 4096};
 void evaluate(std::span<const std::uint16_t> input,
               AttentionOutputProjectionParams params,
               AttentionOutputProjectionWorkspace work,
-              std::span<std::uint16_t> out, const Trace* trace, Shape shape) {
+              std::span<std::uint16_t> out, const Trace* trace, Shape shape,
+              bool parameters_bound) {
   const std::size_t middle = shape.g * shape.n;
   assert(params.wo_a.g == shape.g && params.wo_a.n == shape.n &&
          params.wo_a.k == shape.k && params.wo_b.n == shape.d && params.wo_b.k == middle);
@@ -41,13 +43,24 @@ void evaluate(std::span<const std::uint16_t> input,
   const auto scale_work = work.wo_b.input_scales.first(middle / 32);
   const auto result = work.result_bf16.first(shape.d);
 
-  bf16_grouped_linear(
-      input, params.wo_a, Bf16GroupedLinearWorkspace{accumulator_work},
-      middle_bf16);
-  df::quant::fp8_linear(
-      middle_bf16, params.wo_b,
-      df::quant::Fp8LinearWorkspace{code_work, scale_work}, result);
-
+  // P0077 construction-bound seam: bound callers validated wo_a/wo_b once at
+  // construction, so the two stages take the narrow leaves. Both paths run the
+  // same core and publish out only after both stages succeed.
+  if (parameters_bound) {
+    detail::run_bf16_grouped_linear(
+        input, params.wo_a, Bf16GroupedLinearWorkspace{accumulator_work},
+        middle_bf16);
+    df::quant::detail::run_fp8_linear(
+        middle_bf16, params.wo_b,
+        df::quant::Fp8LinearWorkspace{code_work, scale_work}, result);
+  } else {
+    bf16_grouped_linear(
+        input, params.wo_a, Bf16GroupedLinearWorkspace{accumulator_work},
+        middle_bf16);
+    df::quant::fp8_linear(
+        middle_bf16, params.wo_b,
+        df::quant::Fp8LinearWorkspace{code_work, scale_work}, result);
+  }
   std::copy(result.begin(), result.end(), out.begin());
   if (trace != nullptr) {
     std::copy(accumulator_work.begin(), accumulator_work.end(),
@@ -80,8 +93,8 @@ void attention_output_projection_for_shape(
     std::span<const std::uint16_t> input,
     AttentionOutputProjectionParams params,
     AttentionOutputProjectionWorkspace work, std::span<std::uint16_t> out,
-    AttentionOutputProjectionShape shape) {
-  evaluate(input, params, work, out, nullptr, shape);
+    AttentionOutputProjectionShape shape, bool parameters_bound) {
+  evaluate(input, params, work, out, nullptr, shape, parameters_bound);
 }
 
 void trace_attention_output_projection_for_shape(
@@ -90,7 +103,7 @@ void trace_attention_output_projection_for_shape(
     AttentionOutputProjectionWorkspace work, std::span<std::uint16_t> out,
     AttentionOutputProjectionTrace trace,
     AttentionOutputProjectionShape shape) {
-  evaluate(input, params, work, out, &trace, shape);
+  evaluate(input, params, work, out, &trace, shape, false);
 }
 
 void trace_attention_output_projection(
@@ -98,7 +111,7 @@ void trace_attention_output_projection(
     AttentionOutputProjectionParams params,
     AttentionOutputProjectionWorkspace work, std::span<std::uint16_t> out,
     AttentionOutputProjectionTrace trace) {
-  evaluate(input, params, work, out, &trace, kModelShape);
+  evaluate(input, params, work, out, &trace, kModelShape, false);
 }
 
 }  // namespace detail
@@ -107,7 +120,7 @@ void attention_output_projection(std::span<const std::uint16_t> input,
                                  AttentionOutputProjectionParams params,
                                  AttentionOutputProjectionWorkspace work,
                                  std::span<std::uint16_t> out) {
-  evaluate(input, params, work, out, nullptr, kModelShape);
+  evaluate(input, params, work, out, nullptr, kModelShape, false);
 }
 
 }  // namespace df::core

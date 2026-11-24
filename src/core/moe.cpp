@@ -31,14 +31,20 @@ struct RoutedPair {
 void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
               std::span<const std::uint32_t> bias, std::span<const RoutedExpert> experts,
               RoutedWorkspace work, std::span<std::uint32_t> out, detail::RoutedTrace* trace,
-              bool image_token, std::optional<std::span<const std::uint32_t>> bias_vl) {
+              bool image_token, std::optional<std::span<const std::uint32_t>> bias_vl,
+              bool parameters_bound) {
   const std::size_t d = gate.k;
   assert(experts.size() == gate.n);
   assert(out.size() >= d && work.expert_output.size() >= d && work.accumulator_bits.size() >= d);
   assert(trace == nullptr || trace->partial_sums_bits.size() >= kRouterTopK * d);
-  validate_experts(input, experts);
+  if (!parameters_bound) {
+    validate_experts(input, experts);
+  }
 
-  const RouteResult route_result = route(input, gate, bias, work.router, image_token, bias_vl);
+  const RouteResult route_result =
+      parameters_bound
+          ? detail::run_route(input, gate, bias, work.router, image_token, bias_vl)
+          : route(input, gate, bias, work.router, image_token, bias_vl);
   std::array<RoutedPair, kRouterTopK> pairs{};
   for (std::size_t slot = 0; slot < kRouterTopK; ++slot) {
     pairs[slot] = RoutedPair{route_result.indices[slot], route_result.weights_bits[slot]};
@@ -60,8 +66,13 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
     const RoutedPair pair = pairs[slot];
     expert_indices[slot] = pair.index;
     const RoutedExpert& expert = experts[pair.index];
-    df::quant::expert(input, expert.w1, expert.w2, expert.w3, pair.weight_bits, work.expert,
-                      work.expert_output.first(d));
+    if (parameters_bound) {
+      df::quant::detail::run_expert(input, expert.w1, expert.w2, expert.w3, pair.weight_bits,
+                                    work.expert, work.expert_output.first(d));
+    } else {
+      df::quant::expert(input, expert.w1, expert.w2, expert.w3, pair.weight_bits, work.expert,
+                        work.expert_output.first(d));
+    }
     const auto partial = trace == nullptr ? std::span<std::uint32_t>{}
                                           : trace->partial_sums_bits.subspan(slot * d, d);
     detail::accumulate_expert_output(work.expert_output.first(d), accumulator, partial);
@@ -106,7 +117,15 @@ void trace_routed(std::span<const std::uint16_t> input, GateMatrix gate,
                   std::span<const RoutedExpert> experts, RoutedWorkspace work,
                   std::span<std::uint32_t> out, RoutedTrace& trace, bool image_token,
                   std::optional<std::span<const std::uint32_t>> bias_vl) {
-  evaluate(input, gate, bias, experts, work, out, &trace, image_token, bias_vl);
+  evaluate(input, gate, bias, experts, work, out, &trace, image_token, bias_vl, false);
+}
+
+void run_routed(std::span<const std::uint16_t> input, GateMatrix gate,
+                std::span<const std::uint32_t> bias,
+                std::span<const RoutedExpert> experts, RoutedWorkspace work,
+                std::span<std::uint32_t> out, bool image_token,
+                std::optional<std::span<const std::uint32_t>> bias_vl) {
+  evaluate(input, gate, bias, experts, work, out, nullptr, image_token, bias_vl, true);
 }
 
 }  // namespace detail
@@ -115,7 +134,7 @@ void routed(std::span<const std::uint16_t> input, GateMatrix gate,
             std::span<const std::uint32_t> bias, std::span<const RoutedExpert> experts,
             RoutedWorkspace work, std::span<std::uint32_t> out, bool image_token,
             std::optional<std::span<const std::uint32_t>> bias_vl) {
-  evaluate(input, gate, bias, experts, work, out, nullptr, image_token, bias_vl);
+  evaluate(input, gate, bias, experts, work, out, nullptr, image_token, bias_vl, false);
 }
 
 }  // namespace df::core

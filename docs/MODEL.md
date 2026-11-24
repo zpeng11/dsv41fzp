@@ -251,15 +251,17 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | SWA 注意力 | `swa_attention` | `swa_attention` | `two_layer_forward`（layer.0→1，p=65 单步） | 入口不拥有长期缓存 |
 | SWA 残差子层 | `swa_sublayer` | `swa_sublayer` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
 | layer.0 SWA Block | `swa_block` | `swa_block` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
-| Engram 消费 | `engram` | `engram_consume` | `two_layer_forward`（layer.0→1，p=65 单步） | 不含 token→hash 与行选择；layer.14 未对照 |
+| Engram 消费 | `engram` | `engram_consume` | `two_layer_forward`（layer.0→1，p=65 单步）、`encoder_forward`（layer.14→15，3 步） | 不含 token→hash 与行选择 |
 | layer.1 Block | `layer1_block` | `layer1_block` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias；Engram 行号显式给定 |
 | 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias |
 | 完整解码器 layer.20→39 | `decoder_group`、`reindex_block` | `DecoderGroupSession`（内部 Full/Reindex/Reuse Block） | `decoder_forward`（layer.20→25，默认 1 步）；`ratio1_reuse_block` 保留四层对照 | 二十层小尺寸连续 parity；真实六层，固定模型形状，无跨层回滚 |
+| 完整编码器 layer.0→19 | `encoder_group` | `EncoderGroupSession`（内部 ratio-2 Full/Reuse Block、Engram 与 SWA Block） | `encoder_forward`（layer.14→15，默认 3 步） | 真实权重仅 pair；全 20 层见 `encoder_group` 空 5 与 127 预填 3 步 |
 | ratio-2 Compressor | `compressor` | `compressor_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 双路压缩 KV | `compressed_kv` | `compressed_kv` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 Full Indexer | `full_indexer` | `full_indexer` | `ratio2_full_reuse`（layer.2→3，5 步） | 不足 top-k 时全选，截断只有合成证据 |
 | ratio-2 Full 压缩注意力与跨步 runtime | `compressed_attention`、`compressed_attention_runtime` | `compressed_attention`、`compressed_attention_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 Full 正式发布与 Reuse | `compressed_attention_publish`、`reuse_compressed_attention` | `compressed_attention_step_publish`、`reuse_compressed_attention` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
+| ratio-2 Full/Reuse Block | `ratio2_block` | 内部 `run_ratio2_block_step`、`run_ratio2_reuse_block_step` | `encoder_forward`（layer.14→15，3 步） | 真实权重仅 pair；小尺寸见 `encoder_group` |
 | ratio-1 双路 KV 行 | `ratio1_kv` | `ratio1_kv` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | — |
 | ratio-1 索引行与候选池 Indexer | `ratio1_index_k`、`candidate_indexer` | 同名入口 | `ratio1_runtime_chain`（layer.20→24→25，1 步） | 2048 块与 512 槽截断只用合成分数，非完整 Q→N 打分 |
 | Reindex Indexer | `reindex_indexer` | `reindex_indexer` | `ratio1_runtime_chain`（layer.20→24→25，1 步） | 大池裁剪只用合成分数或虚拟历史 |
@@ -275,7 +277,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 - **环境与平台**：结论限 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上的 CPU scalar。C++ 入口在八模式 MXCSR 下保持调用方完整 MXCSR（代表模式，非全部输入交叉）；Python 参照只保证结果不依赖舍入与 FTZ/DAZ，不承诺完整 MXCSR。未验证 SIMD/CUDA、官方 GPU 逐位等价与性能。
 - **小尺寸 parity**：C++ 对 `ref/` 的逐位对照在缩小维度（典型 D/R/O=32、L/I=64 或 96、FFN 中间维 32 与九专家）、代表位置与代表历史长度上进行；完整模型形状的公共入口只以零或共享权重做消费 smoke，不是完整权重 parity。SWA 满窗、top-k 512、2048 块与候选池上限等边界由合成或虚拟历史覆盖。
-- **真实权重样本**：输入为人工有限 BF16 残差与显式非默认 pre，不是模型真实激活；除 layer.0→1、layer.20→23 与 layer.20→25 连续入口外，各层输入彼此独立，不是跨层连续 hidden。历史至多 5 步，ratio-1 候选池为单块且全选，均未跨上述截断边界；所测样本未出现自然 Inf/NaN 极值。完整专家表绑定不等于全部专家求值。
+- **真实权重样本**：输入为人工有限 BF16 残差与显式非默认 pre，不是模型真实激活；除 layer.0→1、layer.20→23、layer.20→25 与 layer.14→15 连续入口外，各层输入彼此独立，不是跨层连续 hidden。历史至多 5 步，ratio-1 候选池为单块且全选，均未跨上述截断边界；所测样本未出现自然 Inf/NaN 极值。完整专家表绑定不等于全部专家求值。
 - **失败与检出**：非有限中间值、晚失败与认证预算耗尽多为注入，只证失败保护，不证明自然全链可达；错误接线变体可能只改变接缝或状态载荷，残差差异可被 BF16 舍入吸收。调用方提供的历史、共享材料与状态不做来源认证。
 
 量化路径与端到端：W4A16 decode 默认规划不变。K-E1 实现 parity 与相对官方 FP8 dynamic 路径的质量偏差分别验收；后者须从共同的量化前激活覆盖动态量化链并记录环境，不能以路径差异本身代替质量测量。K-E2 整数改写须相对官方路径独立验证。双 arch 顶层锁按冻结 prompt 集独立验收 sm80/sm120 端到端贪心逐 token 一致，不由局部参照保证。§2.9 三项 **[R]** 特性无参考实现，只能靠质量门禁三件套（困惑度 / needle / 贪心 parity）与官方 API 输出对照验证。Engram 三表（token_map/multipliers/primes）与官方逐位一致是 §2.6 不变量的硬要求。
@@ -283,9 +285,9 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 尚未覆盖：
 
 - **完整模型参照**：embedding、40 层、head 与采样的端到端 oracle，以及与官方实现的端到端一致。
-- **多层 forward 调度**：完整 40 层调度；ratio-2 层的残差子层和 Block；CED 编码器末层到解码器共享 KV 的交接。跨层连续入口为 layer.0→1 与 layer.20→39 解码器。
-- **状态与 prefill**：模型级持久 KV cache 与会话、batch、编码器-only prefill 与 SWA Bounded Replay；解码器 session 持有二十层的连续单 token 状态。
-- **其他路径**：Engram token→hash 与 layer.14、DSpark、视觉塔与 `bias_vl` 的真实路径、生产 artifact 加载器与 checkpoint 转换。
+- **多层 forward 调度**：完整 40 层调度；CED 编码器末层到解码器共享 KV 的交接。跨层连续入口含完整编码器与解码器；编码器全二十层数值 parity 使用小尺寸，真实权重对照见上表。
+- **状态与 prefill**：模型级持久 KV cache 与会话、batch、编码器-only prefill 与 SWA Bounded Replay；两个 session 各持二十层连续单 token 状态。
+- **其他路径**：Engram token→hash 与行选择、DSpark、视觉塔与 `bias_vl` 的真实路径、生产 artifact 加载器与 checkpoint 转换。
 - **加速与目标机**：SIMD/CUDA kernel、K-E1/K-E2、官方 GPU 设备仲裁，以及 [HARDWARE](HARDWARE.md) 目标机上的运行与性能。
 
 ## 5. 采样建议（官方）

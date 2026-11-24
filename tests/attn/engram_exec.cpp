@@ -1,6 +1,9 @@
 // P0045 production Engram executor. Test protocol only.
 //
 // Every request carries its materials and calls the private same-core entry.
+// An optional table=layer1|layer14 selects the fixed row identity; op=validate
+// exercises the step-boundary row preflight and op=weights the
+// construction-boundary weight preflight, both without the numerical core.
 // --mxcsr=<mode> and --status=<hex flags> set the floating-point environment for
 // every request; a request that changes MXCSR exits non-zero.
 
@@ -94,7 +97,10 @@ void parse_hash(std::string_view text, std::vector<std::int64_t>& values,
 
 struct Request {
   bool trace = false;
+  bool validate = false;
+  bool weights = false;
   unsigned budget = 12288;
+  detail::EngramTableIdentity table = detail::EngramTableIdentity::layer1;
   fixture_ns::Fixture fixture{};
 };
 
@@ -106,18 +112,34 @@ Request parse(std::string_view line) {
     die("expected engram-v1 request");
   Request request;
   bool have_op = false, have_shape = false, have_trace = false;
-  bool have_budget = false;
+  bool have_budget = false, have_table = false;
   std::string_view payload;
   for (std::size_t index = 1; index < header.size(); ++index) {
     const auto field = header[index];
     if (field.starts_with("op=")) {
       if (have_op) die("duplicate op");
-      if (field.substr(3) != "evaluate") die("unknown op");
+      const auto op = field.substr(3);
+      if (op == "validate") {
+        request.validate = true;
+      } else if (op == "weights") {
+        request.weights = true;
+      } else if (op != "evaluate") {
+        die("unknown op");
+      }
       have_op = true;
     } else if (field.starts_with("shape=")) {
       if (have_shape) die("duplicate shape");
       if (field.substr(6) != kShape) die("unknown shape");
       have_shape = true;
+    } else if (field.starts_with("table=")) {
+      if (have_table) die("duplicate table");
+      const auto table = field.substr(6);
+      if (table == "layer14") {
+        request.table = detail::EngramTableIdentity::layer14;
+      } else if (table != "layer1") {
+        die("unknown table identity");
+      }
+      have_table = true;
     } else if (field.starts_with("trace=")) {
       if (have_trace) die("duplicate trace");
       const auto value = number(field.substr(6), 10);
@@ -192,12 +214,39 @@ std::string run_evaluate(Request& request) {
   fixture_ns::Fixture& f = request.fixture;
   f.reset_destinations();
   auto params = f.params();
+  auto shape = f.template shape<detail::EngramShape>();
+  shape.table = request.table;
+  if (request.weights) {
+    try {
+      detail::validate_engram_weights(params, shape);
+    } catch (const std::invalid_argument&) {
+      return error_response("invalid_argument");
+    } catch (const std::overflow_error&) {
+      return error_response("overflow_error");
+    } catch (const std::runtime_error&) {
+      return error_response("runtime_error");
+    }
+    return std::string(kVersion) + " ok";
+  }
+  if (request.validate) {
+    try {
+      detail::validate_engram_rows(params.rows, shape);
+    } catch (const std::invalid_argument&) {
+      return error_response("invalid_argument");
+    } catch (const std::overflow_error&) {
+      return error_response("overflow_error");
+    } catch (const std::runtime_error&) {
+      return error_response("runtime_error");
+    }
+    return std::string(kVersion) + " ok";
+  }
   auto work = f.workspace();
   auto trace = f.template trace<detail::EngramTrace>();
   try {
+    detail::validate_engram_weights(params, shape);
     detail::evaluate_engram(f.residual_span(), params, work, f.out_prefix(),
-                            request.trace ? &trace : nullptr,
-                            f.template shape<detail::EngramShape>(), request.budget);
+                            request.trace ? &trace : nullptr, shape,
+                            request.budget);
   } catch (const std::invalid_argument&) {
     return error_response("invalid_argument");
   } catch (const std::overflow_error&) {

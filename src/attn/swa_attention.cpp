@@ -68,7 +68,8 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
               std::span<std::uint16_t> hidden_out,
               std::span<std::uint16_t> current_kv_out,
               const detail::SwaAttentionTrace* trace,
-              detail::SwaAttentionShape shape, unsigned max_precision) {
+              detail::SwaAttentionShape shape, unsigned max_precision,
+              bool parameters_bound = false) {
   assert(shape.heads == kAttentionHeads && shape.head_dim == kAttentionHeadDim &&
          shape.groups != 0 && (shape.heads * shape.head_dim) % shape.groups == 0);
   assert(position < df::core::kRopeContext);
@@ -101,7 +102,7 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
 
   df::core::detail::attention_projection_for_shape(
       input, params.projection, work.projection, projected_q, projected_kv,
-      {shape.d, shape.q_rank, shape.heads, shape.head_dim});
+      {shape.d, shape.q_rank, shape.heads, shape.head_dim}, parameters_bound);
   df::core::rope_qkv(position, df::core::RopeProfile::kBase, projected_q,
                      projected_kv, work.forward_rope, rotated_q, rotated_kv);
 
@@ -117,14 +118,14 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
 
   df::attn::detail::evaluate_sparse_attention(
       rotated_q, window, size.rows, selected, params.sink, work.attention, attention,
-      nullptr, df::attn::detail::kModelShape, max_precision);
+      nullptr, df::attn::detail::kModelShape, max_precision, parameters_bound);
 
   df::core::rope_attention_inverse(position, df::core::RopeProfile::kBase, attention,
                                    work.inverse_rope, inverse);
 
   df::core::detail::attention_output_projection_for_shape(
       inverse, params.output_projection, work.output_projection, hidden_out.first(shape.d),
-      {shape.d, shape.groups, shape.o_rank, size.group_k});
+      {shape.d, shape.groups, shape.o_rank, size.group_k}, parameters_bound);
 }
 
 }  // namespace
@@ -138,9 +139,9 @@ void evaluate_swa_attention(std::span<const std::uint16_t> input,
                             std::span<std::uint16_t> hidden_out,
                             std::span<std::uint16_t> current_kv_out,
                             const SwaAttentionTrace* trace, SwaAttentionShape shape,
-                            unsigned max_precision) {
+                            unsigned max_precision, bool parameters_bound) {
   evaluate(input, position, history, params, work, hidden_out, current_kv_out, trace,
-           shape, max_precision);
+           shape, max_precision, parameters_bound);
 }
 
 void trace_swa_attention(std::span<const std::uint16_t> input,

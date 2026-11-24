@@ -1,9 +1,10 @@
 #pragma once
 
+#include "df/attn/ratio2_weights.h"
 #include "df/attn/weights.h"
-#include "df/core/weights.h"
+#include "df/core/ffn.h"
 
-// Read-only ratio-1 and Reindex complete-block weight descriptors.
+// Read-only ratio-1, Reindex and ratio-2 complete-block weight descriptors.
 namespace df::block {
 
 struct Ratio1BlockParams {
@@ -18,6 +19,16 @@ struct Ratio1ReuseBlockParams {
 
 struct ReindexBlockParams {
   df::attn::ReindexAttentionSublayerParams attention;
+  df::core::FfnParams ffn;
+};
+
+struct Ratio2BlockParams {
+  df::attn::Ratio2AttentionSublayerParams attention;
+  df::core::FfnParams ffn;
+};
+
+struct Ratio2ReuseBlockParams {
+  df::attn::Ratio2ReuseAttentionSublayerParams attention;
   df::core::FfnParams ffn;
 };
 

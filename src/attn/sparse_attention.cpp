@@ -77,14 +77,17 @@ Counts counts(detail::Shape shape, std::size_t slots) {
 // Q and the sink are consumed whole; KV rows are consumed only where selected.
 bool check_contents(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
                     std::span<const std::int32_t> indices,
-                    std::span<const std::uint32_t> sink, std::size_t head_dim) {
+                    std::span<const std::uint32_t> sink, std::size_t head_dim,
+                    bool parameters_bound) {
   for (const auto bits : q) {
     if ((bits & 0x7F80u) == 0x7F80u) {
       throw std::invalid_argument("sparse attention Q must be finite BF16");
     }
   }
-  for (const auto bits : sink) {
-    require_finite(bits);
+  if (!parameters_bound) {
+    for (const auto bits : sink) {
+      require_finite(bits);
+    }
   }
   bool selected = false;
   for (const auto index : indices) {
@@ -205,7 +208,7 @@ void evaluate_sparse_attention(std::span<const std::uint16_t> q,
                                std::span<const std::uint32_t> sink,
                                SparseAttentionWorkspace work, std::span<std::uint16_t> out,
                                const SparseAttentionTrace* trace, Shape shape,
-                               unsigned max_precision) {
+                               unsigned max_precision, bool parameters_bound) {
   const Work target = trace != nullptr ? *trace : work;
   const Counts size = counts(shape, indices.size());
   assert(shape.heads != 0 && shape.heads <= kAttentionHeads && shape.head_dim != 0 &&
@@ -219,7 +222,8 @@ void evaluate_sparse_attention(std::span<const std::uint16_t> q,
   assert(std::all_of(indices.begin(), indices.end(), [kv_rows](std::int32_t index) {
     return index == -1 || (index >= 0 && static_cast<std::size_t>(index) < kv_rows);
   }));
-  const bool selected = check_contents(q, kv, indices, sink, shape.head_dim);
+  const bool selected =
+      check_contents(q, kv, indices, sink, shape.head_dim, parameters_bound);
   initialize(target, size);
   if (selected) {
     compute(q, kv, indices, sink, target, shape, size, max_precision);

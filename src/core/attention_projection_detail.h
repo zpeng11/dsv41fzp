@@ -27,12 +27,17 @@ void trace_attention_projection(std::span<const std::uint16_t> input,
 // and head_dim at most 2**24; it returns heads*head_dim and throws
 // std::invalid_argument otherwise.
 std::size_t check_attention_projection_shape(AttentionProjectionShape shape);
+
+// P0077 construction-bound seam: parameters_bound=true selects the narrow leaves
+// for matrices, scales and norm weights that were validated once at construction.
+// The default keeps the full preflight used by the existing callers.
 void attention_projection_for_shape(std::span<const std::uint16_t> input,
                                     AttentionProjectionParams params,
                                     AttentionProjectionWorkspace work,
                                     std::span<std::uint16_t> q_out,
                                     std::span<std::uint16_t> kv_out,
-                                    AttentionProjectionShape shape);
+                                    AttentionProjectionShape shape,
+                                    bool parameters_bound = false);
 // P0052 private result seam: the shared q_norm(wq_a(input)) output is a formal
 // third result; workspace and trace remain observations, not production inputs.
 void attention_projection_with_qr_for_shape(std::span<const std::uint16_t> input,
@@ -41,7 +46,8 @@ void attention_projection_with_qr_for_shape(std::span<const std::uint16_t> input
                                             std::span<std::uint16_t> q_out,
                                             std::span<std::uint16_t> kv_out,
                                             std::span<std::uint16_t> qr_out,
-                                            AttentionProjectionShape shape);
+                                            AttentionProjectionShape shape,
+                                            bool parameters_bound = false);
 void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
                                           AttentionProjectionParams params,
                                           AttentionProjectionWorkspace work,

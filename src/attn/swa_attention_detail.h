@@ -8,7 +8,8 @@
 
 // P0042 private same-core observation and reduced-matrix test shapes. Model
 // heads and head_dim stay fixed because RoPE and sparse attention are
-// model-specialized; only the remaining matrix dimensions may shrink.
+// model-specialized; only the remaining matrix dimensions may shrink. P0077
+// parameters_bound reuses construction-validated projection weights.
 namespace df::attn::detail {
 
 struct SwaAttentionShape {
@@ -36,7 +37,8 @@ void evaluate_swa_attention(std::span<const std::uint16_t> input,
                             std::span<std::uint16_t> current_kv_out,
                             const SwaAttentionTrace* trace,
                             SwaAttentionShape shape = kSwaModelShape,
-                            unsigned max_precision = 12288);
+                            unsigned max_precision = 12288,
+                            bool parameters_bound = false);
 
 void trace_swa_attention(std::span<const std::uint16_t> input,
                          std::uint32_t position,

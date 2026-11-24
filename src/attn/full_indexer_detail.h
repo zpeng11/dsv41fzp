@@ -46,7 +46,8 @@ std::size_t evaluate_full_indexer_view(
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
-    FullIndexerShape shape, unsigned max_precision, bool qr_is_external);
+    FullIndexerShape shape, unsigned max_precision, bool qr_is_external,
+    bool parameters_bound = false);
 
 // P0055 ratio-1 seams. visible_rows replaces the ratio-2 row derivation while
 // keeping the same score arithmetic, capacities and failure boundary. The run

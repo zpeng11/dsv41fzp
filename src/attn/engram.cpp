@@ -6,6 +6,7 @@
 #include "../core/router_fixed.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
+#include "df/quant/act_quant.h"
 #include "df/quant/dequant.h"
 
 #include <algorithm>
@@ -18,9 +19,10 @@
 #include <stdexcept>
 
 // P0045 production scalar layer.1 Engram consumption under docs/BLOCK.md.
-// The ordinary and observing entries share one core. The metadata and content
-// checks serve the Block entry preflight; evaluation checks only the encodings it
-// consumes directly and leaves the row codes and wkv to their stages.
+// The ordinary and observing entries share one core. Metadata and content
+// checks serve composing preflight; evaluation rechecks only the step inputs it
+// consumes and assumes the fixed weights were preflighted. The public entry
+// keeps its input-rejection contract by checking the q/k weights itself.
 namespace df::attn {
 namespace {
 
@@ -69,28 +71,36 @@ void require_capacity(std::span<T> values, std::size_t required) {
   }
 }
 
-void check_metadata(std::span<const std::uint16_t> residual,
-                    const EngramParams& params, const EngramWorkspace& work,
-                    std::span<std::uint16_t> out, const detail::EngramTrace* trace,
-                    const Counts& size) {
+void check_row_lengths(const EngramRows& rows, const Counts& size) {
+  if (rows.hash_ids.size() != size.c) {
+    throw std::invalid_argument("Engram hash id count must equal C");
+  }
+  if (rows.w_codes.size() != size.key_length ||
+      rows.scales.size() != size.scale_length) {
+    throw std::invalid_argument("Engram row payload lengths do not match C and J");
+  }
+}
+
+void check_weight_metadata(const EngramParams& params, const Counts& size) {
   if (params.wkv.n != size.n || params.wkv.k != size.key_length) {
     throw std::invalid_argument("Engram wkv must have shape [(H+1)*D, C*J]");
   }
   df::quant::detail::validate_fp8_matrix(params.wkv);
-  if (residual.size() != size.hidden) {
-    throw std::invalid_argument("Engram residual length must be H*D");
-  }
-  if (params.rows.hash_ids.size() != size.c) {
-    throw std::invalid_argument("Engram hash id count must equal C");
-  }
-  if (params.rows.w_codes.size() != size.key_length ||
-      params.rows.scales.size() != size.scale_length) {
-    throw std::invalid_argument("Engram row payload lengths do not match C and J");
-  }
   if (params.q_weight_bf16.size() != size.hidden ||
       params.k_weight_bf16.size() != size.hidden) {
     throw std::invalid_argument("Engram gate weight lengths must be H*D");
   }
+}
+
+void check_metadata(std::span<const std::uint16_t> residual,
+                    const EngramParams& params, const EngramWorkspace& work,
+                    std::span<std::uint16_t> out, const detail::EngramTrace* trace,
+                    const Counts& size) {
+  check_weight_metadata(params, size);
+  if (residual.size() != size.hidden) {
+    throw std::invalid_argument("Engram residual length must be H*D");
+  }
+  check_row_lengths(params.rows, size);
   require_capacity(work.rows_bf16, size.key_length);
   require_capacity(work.wkv_linear.input_codes, size.key_length);
   require_capacity(work.wkv_linear.input_scales, size.scale_length);
@@ -131,29 +141,35 @@ void require_finite_bf16(std::span<const std::uint16_t> values, const char* mess
   }
 }
 
+template <class T>
+void require_nonnull(std::span<T> values, const char* message) {
+  if (!values.empty() && values.data() == nullptr) {
+    throw std::invalid_argument(message);
+  }
+}
+
 void require_finite_fp32(std::uint32_t bits, const char* message) {
   if ((bits & kMagnitude) >= kInf) {
     throw std::invalid_argument(message);
   }
 }
 
-void check_row_contents(const EngramParams& params) {
-  for (const std::int64_t row : params.rows.hash_ids) {
-    if (row < 0 || static_cast<std::uint64_t>(row) >= detail::kEngramTableRows) {
-      throw std::invalid_argument("Engram hash id is outside the table");
-    }
-  }
-  for (const std::uint8_t code : params.rows.w_codes) {
+// Step-boundary row values: non-null borrows, bounds and code encodings only.
+void check_row_values(const EngramRows& rows, detail::EngramTableIdentity table) {
+  require_nonnull(rows.hash_ids, "Engram hash id span is null");
+  require_nonnull(rows.w_codes, "Engram row code span is null");
+  require_nonnull(rows.scales, "Engram row scale span is null");
+  detail::validate_engram_rows(rows.hash_ids, table);
+  for (const std::uint8_t code : rows.w_codes) {
     if ((code & 0x7Fu) == 0x7Fu) {
       throw std::invalid_argument("NaN Engram row codes are not accepted");
     }
   }
-  for (const std::uint8_t code : params.rows.scales) {
+  for (const std::uint8_t code : rows.scales) {
     if (code == 0xFFu) {
       throw std::invalid_argument("NaN Engram scale codes are not accepted");
     }
   }
-  df::quant::detail::validate_fp8_matrix_contents(params.wkv);
 }
 
 void check_gate_contents(const EngramParams& params) {
@@ -163,16 +179,28 @@ void check_gate_contents(const EngramParams& params) {
                       "Engram k weight contains nonfinite BF16 values");
 }
 
-void check_parameter_contents(const EngramParams& params) {
-  check_row_contents(params);
+// Construction-boundary weight contents, independent of the step rows.
+void check_weight_contents(const EngramParams& params) {
+  require_nonnull(params.wkv.w_codes, "Engram wkv code span is null");
+  require_nonnull(params.wkv.scale_b, "Engram wkv scale span is null");
+  require_nonnull(params.q_weight_bf16, "Engram q weight span is null");
+  require_nonnull(params.k_weight_bf16, "Engram k weight span is null");
+  df::quant::detail::validate_fp8_matrix_contents(params.wkv);
   check_gate_contents(params);
 }
 
+void check_parameter_contents(const EngramParams& params,
+                              detail::EngramTableIdentity table) {
+  check_row_values(params.rows, table);
+  check_weight_contents(params);
+}
+
 void check_contents(std::span<const std::uint16_t> residual,
-                    const EngramParams& params) {
-  check_row_contents(params);
+                    const EngramParams& params,
+                    detail::EngramTableIdentity table) {
+  check_row_values(params.rows, table);
   require_finite_bf16(residual, "Engram residual contains nonfinite BF16 values");
-  check_gate_contents(params);
+  check_weight_contents(params);
 }
 
 std::uint32_t widen(std::uint16_t bits) noexcept {
@@ -251,9 +279,10 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
          params.q_weight_bf16.size() == size.hidden &&
          params.k_weight_bf16.size() == size.hidden);
   assert(std::all_of(params.rows.hash_ids.begin(), params.rows.hash_ids.end(),
-                     [](std::int64_t row) {
+                     [rows = detail::engram_table_rows(shape.table)](
+                         std::int64_t row) {
                        return row >= 0 &&
-                              static_cast<std::uint64_t>(row) < detail::kEngramTableRows;
+                              static_cast<std::uint64_t>(row) < rows;
                      }));
   const auto rows_bf16 = trace != nullptr ? trace->rows_bf16 : work.rows_bf16;
   const auto kv_bf16 = trace != nullptr ? trace->kv_bf16 : work.kv_bf16;
@@ -263,7 +292,6 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
          work.wkv_linear.input_codes.size() >= size.key_length &&
          work.wkv_linear.input_scales.size() >= size.scale_length);
   require_finite_bf16(residual, "Engram residual contains nonfinite BF16 values");
-  check_gate_contents(params);
 
   const auto rows = rows_bf16.first(size.key_length);
   const auto input_codes = work.wkv_linear.input_codes.first(size.key_length);
@@ -277,8 +305,16 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
                                params.rows.scales, scale_shape, rows);
   require_finite_bf16(rows, "Engram row dequantization produced nonfinite BF16 values");
 
-  df::quant::fp8_linear(rows, params.wkv,
-                        df::quant::Fp8LinearWorkspace{input_codes, input_scales}, kv);
+  df::quant::act_quant(rows, input_codes, input_scales);
+  for (std::size_t row = 0; row < size.n; ++row) {
+    const std::uint32_t bits = df::quant::detail::fp8_grouped_dot_core(
+        input_codes, params.wkv.w_codes.subspan(row * size.key_length,
+                                                size.key_length),
+        input_scales,
+        params.wkv.scale_b.subspan((row / kGroup) * size.scale_length,
+                                   size.scale_length));
+    kv[row] = df::quant::detail::bf16_rne(bits);
+  }
   require_finite_bf16(kv, "Engram wkv projection produced nonfinite BF16 values");
 
   const std::span<const std::uint16_t> key = kv.first(size.hidden);
@@ -382,13 +418,40 @@ EngramCounts validate_engram_metadata(std::span<const std::uint16_t> residual_bf
   return size;
 }
 
-void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,
-                              const EngramParams& params) {
-  check_contents(residual_bf16, params);
+void validate_engram_rows(const EngramRows& rows, EngramShape shape) {
+  const Counts size = counts(shape);
+  check_row_lengths(rows, size);
+  check_row_values(rows, shape.table);
 }
 
-void validate_engram_parameter_contents(const EngramParams& params) {
-  check_parameter_contents(params);
+void validate_engram_rows(std::span<const std::int64_t> hash_ids,
+                          EngramTableIdentity table) {
+  if (!hash_ids.empty() && hash_ids.data() == nullptr) {
+    throw std::invalid_argument("Engram hash id span is null");
+  }
+  const std::size_t table_rows = engram_table_rows(table);
+  for (const std::int64_t row : hash_ids) {
+    if (row < 0 || static_cast<std::uint64_t>(row) >= table_rows) {
+      throw std::invalid_argument("Engram hash id is outside the table");
+    }
+  }
+}
+
+void validate_engram_weights(const EngramParams& params, EngramShape shape) {
+  const Counts size = counts(shape);
+  check_weight_metadata(params, size);
+  check_weight_contents(params);
+}
+
+void validate_engram_contents(std::span<const std::uint16_t> residual_bf16,
+                              const EngramParams& params,
+                              EngramTableIdentity table) {
+  check_contents(residual_bf16, params, table);
+}
+
+void validate_engram_parameter_contents(const EngramParams& params,
+                                        EngramTableIdentity table) {
+  check_parameter_contents(params, table);
 }
 
 void evaluate_engram(std::span<const std::uint16_t> residual_bf16, EngramParams params,
@@ -409,6 +472,7 @@ void trace_engram_consume(std::span<const std::uint16_t> residual_bf16,
 
 void engram_consume(std::span<const std::uint16_t> residual_bf16, EngramParams params,
                     EngramWorkspace work, std::span<std::uint16_t> out) {
+  detail::validate_engram_weights(params, detail::kEngramModelShape);
   detail::evaluate_engram(residual_bf16, params, work, out, nullptr,
                           detail::kEngramModelShape, 12288);
 }

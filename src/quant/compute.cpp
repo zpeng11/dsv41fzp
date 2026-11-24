@@ -198,6 +198,14 @@ std::uint32_t trace_expert_grouped_dot(std::span<const std::uint8_t> a_codes,
   return grouped_dot(a_codes, w_packed, scale_a, scale_b, &trace);
 }
 
+std::uint32_t expert_grouped_dot_core(std::span<const std::uint8_t> a_codes,
+                                      std::span<const std::uint8_t> w_packed,
+                                      std::span<const std::uint8_t> scale_a,
+                                      std::span<const std::uint8_t> scale_b,
+                                      const DotTrace* trace) noexcept {
+  return grouped_dot(a_codes, w_packed, scale_a, scale_b, trace);
+}
+
 }  // namespace detail
 
 void expert_grouped_dot(std::span<const std::uint8_t> a_codes, std::span<const std::uint8_t> w_packed,

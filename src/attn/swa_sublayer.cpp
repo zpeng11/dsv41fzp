@@ -3,6 +3,7 @@
 #include "../core/attention_output_projection_detail.h"
 #include "../core/attention_projection_detail.h"
 #include "../core/bf16_grouped_linear_detail.h"
+#include "../core/mhc_detail.h"
 #include "../quant/fp8_linear_detail.h"
 #include "swa_attention_detail.h"
 #include "swa_sublayer_detail.h"
@@ -295,7 +296,7 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
     SwaSublayerWorkspace work, std::span<std::uint16_t> out,
     std::span<std::uint16_t> current_kv_out,
     const detail::SwaSublayerTrace* trace, detail::SwaAttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, bool parameters_bound = false) {
   const std::size_t d = shape.d;
   const detail::SwaSublayerTrace stages =
       trace != nullptr ? *trace
@@ -312,12 +313,18 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
   const auto normalized = stages.normalized_bf16.first(d);
   const auto hidden = stages.swa_hidden_bf16.first(d);
 
-  const df::core::HcMixes mixes = df::core::hc_mixes(residual, params.hc);
+  const df::core::HcMixes mixes = parameters_bound
+      ? df::core::detail::run_hc_mixes(residual, params.hc)
+      : df::core::hc_mixes(residual, params.hc);
   df::core::hc_pre(residual, incoming_pre, work.pre, collapsed);
-  df::core::rms_norm(collapsed, params.norm_weight, work.norm, normalized);
+  if (parameters_bound) {
+    df::core::detail::run_rms_norm(collapsed, params.norm_weight, work.norm, normalized);
+  } else {
+    df::core::rms_norm(collapsed, params.norm_weight, work.norm, normalized);
+  }
   detail::evaluate_swa_attention(normalized, position, history, params.attention,
                                  work.attention, hidden, current_kv_out, nullptr, shape,
-                                 max_precision);
+                                 max_precision, parameters_bound);
   df::core::hc_post(hidden, residual, mixes.post_bits, mixes.comb_bits, work.post, out);
 
   if (trace != nullptr) {
@@ -366,9 +373,9 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_sublayer(
     std::span<const std::uint16_t> history, SwaSublayerParams params,
     SwaSublayerWorkspace work, std::span<std::uint16_t> out,
     std::span<std::uint16_t> current_kv_out, const SwaSublayerTrace* trace,
-    SwaAttentionShape shape, unsigned max_precision) {
+    SwaAttentionShape shape, unsigned max_precision, bool parameters_bound) {
   return evaluate(residual, incoming_pre, position, history, params, work, out,
-                  current_kv_out, trace, shape, max_precision);
+                  current_kv_out, trace, shape, max_precision, parameters_bound);
 }
 
 std::array<std::uint32_t, df::core::kMhcCopies> trace_swa_sublayer(

@@ -39,7 +39,7 @@ void evaluate_reuse_compressed_attention(
     std::span<std::uint16_t> current_kv_out,
     const ReuseCompressedAttentionTrace* trace = nullptr,
     ReuseCompressedAttentionShape shape = kReuseCompressedAttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288, bool parameters_bound = false);
 
 void trace_reuse_compressed_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

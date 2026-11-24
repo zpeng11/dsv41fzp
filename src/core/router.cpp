@@ -104,7 +104,7 @@ RouteResult evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
                      std::span<const std::uint32_t> bias, RouterWorkspace work,
                      detail::RouterTrace* trace, bool image_token,
                      std::optional<std::span<const std::uint32_t>> bias_vl,
-                     unsigned certification_bits) {
+                     unsigned certification_bits, bool parameters_bound) {
   assert(gate.n >= kRouterTopK && gate.k != 0);
   assert(input.size() == gate.k && gate.weight_bf16.size() == gate.n * gate.k);
   assert(bias.size() == gate.n && (!bias_vl.has_value() || bias_vl->size() == gate.n));
@@ -112,7 +112,15 @@ RouteResult evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
          work.softplus_bits.size() >= gate.n && work.score_bits.size() >= gate.n &&
          work.selection_bits.size() >= gate.n);
   assert(certification_bits == 0 || detail::fixed::valid_precision(certification_bits));
-  check_contents(input, gate, bias, bias_vl);
+  if (parameters_bound) {
+    for (const std::uint16_t bits : input) {
+      if ((bits & 0x7F80u) == 0x7F80u) {
+        throw std::invalid_argument("router input contains nonfinite BF16 values");
+      }
+    }
+  } else {
+    check_contents(input, gate, bias, bias_vl);
+  }
 
   const auto linear = work.linear_bits.first(gate.n);
   const auto temp = work.temp_bits.first(gate.n);
@@ -196,7 +204,17 @@ RouteResult trace_route(std::span<const std::uint16_t> input, GateMatrix gate,
                         RouterTrace& trace, bool image_token,
                         std::optional<std::span<const std::uint32_t>> bias_vl,
                         unsigned certification_bits) {
-  return evaluate(input, gate, bias, work, &trace, image_token, bias_vl, certification_bits);
+  return evaluate(input, gate, bias, work, &trace, image_token, bias_vl, certification_bits,
+                  false);
+}
+
+RouteResult run_route(std::span<const std::uint16_t> input, GateMatrix gate,
+                      std::span<const std::uint32_t> bias, RouterWorkspace work,
+                      bool image_token,
+                      std::optional<std::span<const std::uint32_t>> bias_vl,
+                      unsigned certification_bits) {
+  return evaluate(input, gate, bias, work, nullptr, image_token, bias_vl, certification_bits,
+                  true);
 }
 
 }  // namespace detail
@@ -204,7 +222,8 @@ RouteResult trace_route(std::span<const std::uint16_t> input, GateMatrix gate,
 RouteResult route(std::span<const std::uint16_t> input, GateMatrix gate,
                   std::span<const std::uint32_t> bias, RouterWorkspace work, bool image_token,
                   std::optional<std::span<const std::uint32_t>> bias_vl) {
-  return evaluate(input, gate, bias, work, nullptr, image_token, bias_vl, kCertificationBits);
+  return evaluate(input, gate, bias, work, nullptr, image_token, bias_vl, kCertificationBits,
+                  false);
 }
 
 }  // namespace df::core

@@ -23,7 +23,7 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
               SharedExpertMatrix shared_w1, SharedExpertMatrix shared_w2,
               SharedExpertMatrix shared_w3, FullMoEWorkspace work, std::span<std::uint16_t> out,
               const detail::FullMoETrace* trace, bool image_token,
-              std::optional<std::span<const std::uint32_t>> bias_vl) {
+              std::optional<std::span<const std::uint32_t>> bias_vl, bool parameters_bound) {
   const std::size_t d = gate.k;
   assert(work.routed_bits.size() >= d && work.shared_output.size() >= d &&
          work.merged_bits.size() >= d && out.size() >= d);
@@ -31,10 +31,17 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
          (trace->routed_bits.size() >= d && trace->shared_bf16.size() >= d &&
           trace->merged_bits.size() >= d));
 
-  routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d), image_token,
-         bias_vl);
-  df::quant::shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
-                           work.shared_output.first(d));
+  if (parameters_bound) {
+    detail::run_routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d),
+                       image_token, bias_vl);
+    df::quant::detail::run_shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
+                                         work.shared_output.first(d));
+  } else {
+    routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d), image_token,
+           bias_vl);
+    df::quant::shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
+                             work.shared_output.first(d));
+  }
   detail::merge_full_moe(work.routed_bits.first(d), work.shared_output.first(d),
                          work.merged_bits.first(d), out.first(d));
   if (trace != nullptr) {
@@ -70,7 +77,19 @@ void trace_full_moe(std::span<const std::uint16_t> input, GateMatrix gate,
                     std::span<std::uint16_t> out, const FullMoETrace& trace, bool image_token,
                     std::optional<std::span<const std::uint32_t>> bias_vl) {
   evaluate(input, gate, bias, experts, shared_w1, shared_w2, shared_w3, work, out, &trace,
-           image_token, bias_vl);
+           image_token, bias_vl, false);
+}
+
+void run_full_moe(std::span<const std::uint16_t> input, GateMatrix gate,
+                  std::span<const std::uint32_t> bias,
+                  std::span<const RoutedExpert> experts,
+                  df::quant::SharedExpertMatrix shared_w1,
+                  df::quant::SharedExpertMatrix shared_w2,
+                  df::quant::SharedExpertMatrix shared_w3, FullMoEWorkspace work,
+                  std::span<std::uint16_t> out, bool image_token,
+                  std::optional<std::span<const std::uint32_t>> bias_vl) {
+  evaluate(input, gate, bias, experts, shared_w1, shared_w2, shared_w3, work, out, nullptr,
+           image_token, bias_vl, true);
 }
 
 }  // namespace detail
@@ -82,7 +101,7 @@ void full_moe(std::span<const std::uint16_t> input, GateMatrix gate,
               std::span<std::uint16_t> out, bool image_token,
               std::optional<std::span<const std::uint32_t>> bias_vl) {
   evaluate(input, gate, bias, experts, shared_w1, shared_w2, shared_w3, work, out, nullptr,
-           image_token, bias_vl);
+           image_token, bias_vl, false);
 }
 
 }  // namespace df::core

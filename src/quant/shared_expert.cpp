@@ -4,8 +4,10 @@
 #include "df/quant/compute.h"
 #include "df/quant/swiglu.h"
 #include "detail.h"
+#include "fp8_linear_detail.h"
 
 #include <array>
+#include <cassert>
 #include <limits>
 #include <stdexcept>
 
@@ -84,11 +86,14 @@ void check_storage(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
 
 // Preflight all external payloads, including W2, before any numerical stage writes.
 void check_contents(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
-                    SharedExpertMatrix w2, SharedExpertMatrix w3) {
+                    SharedExpertMatrix w2, SharedExpertMatrix w3, bool parameters_bound) {
   for (const std::uint16_t code : input) {
     if ((code & 0x7F80u) == 0x7F80u) {
       throw std::invalid_argument("nonfinite BF16 shared expert input is not accepted");
     }
+  }
+  if (parameters_bound) {
+    return;
   }
   for (const auto codes : {w1.w_codes, w2.w_codes, w3.w_codes}) {
     for (const std::uint8_t code : codes) {
@@ -106,6 +111,25 @@ void check_contents(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
   }
 }
 
+// Shape and capacity preconditions already established at construction; only the
+// effective counts are derived.
+detail::SharedExpertCounts bound_counts(std::span<const std::uint16_t> input,
+                                        SharedExpertMatrix w1, SharedExpertMatrix w2,
+                                        SharedExpertMatrix w3) noexcept {
+  const std::size_t d = input.size();
+  const std::size_t h = w1.n;
+  assert(d != 0 && d % kGroup == 0 && h != 0 && h % kGroup == 0);
+  assert(w1.k == d && w2.n == d && w2.k == h && w3.n == h && w3.k == d);
+  return {d / kGroup,
+          h / kGroup,
+          w1.n * w1.k,
+          (w1.n / kGroup) * (w1.k / kGroup),
+          w2.n * w2.k,
+          (w2.n / kGroup) * (w2.k / kGroup),
+          w3.n * w3.k,
+          (w3.n / kGroup) * (w3.k / kGroup)};
+}
+
 // Each output row keeps the public BF16 dot boundary and reuses its 32-row scale block.
 void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
             SharedExpertMatrix matrix, std::span<std::uint16_t> out) {
@@ -117,14 +141,38 @@ void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> s
   }
 }
 
+// Construction-bound projection through the unchecked FP8 row core.
+void linear_core(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
+                 SharedExpertMatrix matrix, std::span<std::uint16_t> out) noexcept {
+  const std::size_t scale_stride = matrix.k / kGroup;
+  for (std::size_t row = 0; row < matrix.n; ++row) {
+    const std::uint32_t bits = detail::fp8_grouped_dot_core(
+        codes, matrix.w_codes.subspan(row * matrix.k, matrix.k), scales,
+        matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride));
+    out[row] = detail::bf16_rne(bits);
+  }
+}
+
 void evaluate(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
               SharedExpertMatrix w2, SharedExpertMatrix w3, SharedExpertWorkspace work,
-              std::span<std::uint16_t> out, const detail::SwigluTrace* trace) {
-  const detail::SharedExpertCounts counts = detail::check_shared_expert_counts(
-      input.size(), w1.n, w1.k, w2.n, w2.k, w3.n, w3.k, out.size(), trace != nullptr);
-  check_capacity(input, w1, w2, w3, work, out, trace, counts);
-  check_storage(input, w1, w2, w3, work, out, trace, counts);
-  check_contents(input, w1, w2, w3);
+              std::span<std::uint16_t> out, const detail::SwigluTrace* trace,
+              bool parameters_bound) {
+  const detail::SharedExpertCounts counts =
+      parameters_bound
+          ? bound_counts(input, w1, w2, w3)
+          : detail::check_shared_expert_counts(input.size(), w1.n, w1.k, w2.n, w2.k, w3.n,
+                                               w3.k, out.size(), trace != nullptr);
+  if (!parameters_bound) {
+    check_capacity(input, w1, w2, w3, work, out, trace, counts);
+    check_storage(input, w1, w2, w3, work, out, trace, counts);
+  } else {
+    assert(work.input_codes.size() >= input.size() &&
+           work.input_scales.size() >= counts.input_groups && work.gate.size() >= w1.n &&
+           work.up.size() >= w1.n && work.hidden.size() >= w1.n &&
+           work.hidden_codes.size() >= w1.n &&
+           work.hidden_scales.size() >= counts.hidden_groups && out.size() >= w2.n);
+  }
+  check_contents(input, w1, w2, w3, parameters_bound);
 
   const auto input_codes = work.input_codes.first(input.size());
   const auto input_scales = work.input_scales.first(counts.input_groups);
@@ -133,16 +181,26 @@ void evaluate(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
   const auto hidden = work.hidden.first(w1.n);
   const auto hidden_codes = work.hidden_codes.first(w1.n);
   const auto hidden_scales = work.hidden_scales.first(counts.hidden_groups);
+  const auto project = [parameters_bound](std::span<const std::uint8_t> codes,
+                                          std::span<const std::uint8_t> scales,
+                                          SharedExpertMatrix matrix,
+                                          std::span<std::uint16_t> target) {
+    if (parameters_bound) {
+      linear_core(codes, scales, matrix, target);
+    } else {
+      linear(codes, scales, matrix, target);
+    }
+  };
   act_quant(input, input_codes, input_scales);
-  linear(input_codes, input_scales, w1, gate);
-  linear(input_codes, input_scales, w3, up);
+  project(input_codes, input_scales, w1, gate);
+  project(input_codes, input_scales, w3, up);
   if (trace == nullptr) {
     swiglu(gate, up, hidden);
   } else {
     detail::trace_swiglu(gate, up, hidden, *trace);
   }
   act_quant(hidden, hidden_codes, hidden_scales);
-  linear(hidden_codes, hidden_scales, w2, out.first(w2.n));
+  project(hidden_codes, hidden_scales, w2, out.first(w2.n));
 }
 
 }  // namespace
@@ -198,14 +256,20 @@ SharedExpertCounts validate_shared_expert_parameters(std::span<const std::uint16
 
 void validate_shared_expert_contents(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
                                      SharedExpertMatrix w2, SharedExpertMatrix w3) {
-  check_contents(input, w1, w2, w3);
+  check_contents(input, w1, w2, w3, false);
 }
 
 void trace_shared_expert(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
                          SharedExpertMatrix w2, SharedExpertMatrix w3, SharedExpertWorkspace work,
                          std::span<std::uint16_t> out, const SwigluTrace& trace) {
   const SwigluTrace snapshot = trace;
-  evaluate(input, w1, w2, w3, work, out, &snapshot);
+  evaluate(input, w1, w2, w3, work, out, &snapshot, false);
+}
+
+void run_shared_expert(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
+                       SharedExpertMatrix w2, SharedExpertMatrix w3,
+                       SharedExpertWorkspace work, std::span<std::uint16_t> out) {
+  evaluate(input, w1, w2, w3, work, out, nullptr, true);
 }
 
 }  // namespace detail
@@ -213,7 +277,7 @@ void trace_shared_expert(std::span<const std::uint16_t> input, SharedExpertMatri
 void shared_expert(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
                    SharedExpertMatrix w2, SharedExpertMatrix w3, SharedExpertWorkspace work,
                    std::span<std::uint16_t> out) {
-  evaluate(input, w1, w2, w3, work, out, nullptr);
+  evaluate(input, w1, w2, w3, work, out, nullptr, false);
 }
 
 }  // namespace df::quant
