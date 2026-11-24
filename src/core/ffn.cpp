@@ -2,6 +2,8 @@
 
 #include "../quant/detail.h"
 #include "ffn_detail.h"
+#include "full_moe_detail.h"
+#include "mhc_detail.h"
 #include "moe_detail.h"
 
 #include <algorithm>
@@ -47,11 +49,13 @@ void require_finite_fp32(std::span<const std::uint32_t> values,
 }
 
 // Wires mHC, RMSNorm and the full MoE; each stage checks the encodings it consumes.
+// A bound call reuses the narrow same-core entries because the fixed weights were
+// validated at construction.
 std::array<std::uint32_t, kMhcCopies> evaluate(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, const FfnParams& params,
     const FfnWorkspace& work, std::span<std::uint16_t> out,
-    const detail::FfnTrace* trace) {
+    const detail::FfnTrace* trace, bool parameters_bound) {
   const std::size_t d = params.hc.dim;
   const std::size_t length = kMhcCopies * d;
   assert(residual.size() == length && incoming_pre.size() == kMhcCopies &&
@@ -64,13 +68,22 @@ std::array<std::uint32_t, kMhcCopies> evaluate(
           trace->collapsed_bf16.size() >= d && trace->normalized_bf16.size() >= d &&
           trace->moe_bf16.size() >= d));
 
-  const HcMixes mixes = hc_mixes(residual, params.hc);
+  const HcMixes mixes = parameters_bound ? detail::run_hc_mixes(residual, params.hc)
+                                         : hc_mixes(residual, params.hc);
   hc_pre(residual, incoming_pre, work.pre, work.collapsed_bf16.first(d));
-  rms_norm(work.collapsed_bf16.first(d), params.norm_weight, work.norm,
-           work.normalized_bf16.first(d));
-  full_moe(work.normalized_bf16.first(d), params.gate, params.bias, params.experts,
-           params.shared_w1, params.shared_w2, params.shared_w3, work.moe,
-           work.moe_bf16.first(d), params.image_token, params.bias_vl);
+  if (parameters_bound) {
+    detail::run_rms_norm(work.collapsed_bf16.first(d), params.norm_weight, work.norm,
+                         work.normalized_bf16.first(d));
+    detail::run_full_moe(work.normalized_bf16.first(d), params.gate, params.bias,
+                         params.experts, params.shared_w1, params.shared_w2, params.shared_w3,
+                         work.moe, work.moe_bf16.first(d), params.image_token, params.bias_vl);
+  } else {
+    rms_norm(work.collapsed_bf16.first(d), params.norm_weight, work.norm,
+             work.normalized_bf16.first(d));
+    full_moe(work.normalized_bf16.first(d), params.gate, params.bias, params.experts,
+             params.shared_w1, params.shared_w2, params.shared_w3, work.moe,
+             work.moe_bf16.first(d), params.image_token, params.bias_vl);
+  }
   hc_post(work.moe_bf16.first(d), residual, mixes.post_bits, mixes.comb_bits, work.post,
           out.first(length));
 
@@ -157,7 +170,14 @@ std::array<std::uint32_t, kMhcCopies> trace_ffn(
     std::span<const std::uint32_t> incoming_pre, FfnParams params,
     FfnWorkspace work, std::span<std::uint16_t> out,
     const FfnTrace& trace) {
-  return evaluate(residual, incoming_pre, params, work, out, &trace);
+  return evaluate(residual, incoming_pre, params, work, out, &trace, false);
+}
+
+std::array<std::uint32_t, kMhcCopies> run_ffn(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, FfnParams params,
+    FfnWorkspace work, std::span<std::uint16_t> out) {
+  return evaluate(residual, incoming_pre, params, work, out, nullptr, true);
 }
 
 }  // namespace detail
@@ -166,7 +186,7 @@ std::array<std::uint32_t, kMhcCopies> ffn(
     std::span<const std::uint16_t> residual,
     std::span<const std::uint32_t> incoming_pre, FfnParams params,
     FfnWorkspace work, std::span<std::uint16_t> out) {
-  return evaluate(residual, incoming_pre, params, work, out, nullptr);
+  return evaluate(residual, incoming_pre, params, work, out, nullptr, false);
 }
 
 }  // namespace df::core

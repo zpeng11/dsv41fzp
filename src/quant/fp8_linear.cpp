@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -164,15 +165,38 @@ void check_matrix_contents(Fp8Matrix matrix) {
 
 // One preflight, one activation quantization, then an unchecked row core; the
 // first formal output write starts only after every potentially failing step.
+// P0077 construction-bound seam: a bound caller has already validated the shape,
+// storage separation and the complete matrix payload, so that path skips those
+// static rescans while keeping the per-step input check, act_quant and every
+// generated product/accumulator failure; shapes are debug preconditions.
 void evaluate(std::span<const std::uint16_t> input, Fp8Matrix matrix, Fp8LinearWorkspace work,
-              std::span<std::uint16_t> out, const detail::Fp8LinearTrace* trace) {
-  const detail::Fp8LinearCounts counts = detail::check_fp8_linear_counts(matrix.n, matrix.k);
-  check_matrix_lengths(matrix, counts);
-  check_capacity(input, work, out, trace, counts);
-  check_ranges(input, matrix, work, out, trace);
-  check_storage(input, matrix, work, out, trace, counts);
+              std::span<std::uint16_t> out, const detail::Fp8LinearTrace* trace,
+              bool parameters_bound) {
+  const detail::Fp8LinearCounts counts =
+      parameters_bound
+          ? detail::Fp8LinearCounts{matrix.n, matrix.k, matrix.k / kGroup}
+          : detail::check_fp8_linear_counts(matrix.n, matrix.k);
+  if (parameters_bound) {
+    assert(matrix.n != 0 && matrix.k != 0 && matrix.n % kGroup == 0 &&
+           matrix.k % kGroup == 0);
+    assert(matrix.w_codes.size() == matrix.n * matrix.k);
+    assert(matrix.scale_b.size() == (matrix.n / kGroup) * counts.groups);
+    assert(input.size() == counts.k);
+    assert(work.input_codes.size() >= counts.k &&
+           work.input_scales.size() >= counts.groups && out.size() >= counts.n);
+    assert(trace == nullptr ||
+           (trace->input_codes.size() >= counts.k &&
+            trace->input_scales.size() >= counts.groups));
+  } else {
+    check_matrix_lengths(matrix, counts);
+    check_capacity(input, work, out, trace, counts);
+    check_ranges(input, matrix, work, out, trace);
+    check_storage(input, matrix, work, out, trace, counts);
+  }
   check_input_contents(input);
-  check_matrix_contents(matrix);
+  if (!parameters_bound) {
+    check_matrix_contents(matrix);
+  }
 
   const auto input_codes = work.input_codes.first(counts.k);
   const auto input_scales = work.input_scales.first(counts.groups);
@@ -247,14 +271,23 @@ void validate_fp8_linear_contents(std::span<const std::uint16_t> input, Fp8Matri
 void trace_fp8_linear(std::span<const std::uint16_t> input, Fp8Matrix matrix,
                       Fp8LinearWorkspace work, std::span<std::uint16_t> out,
                       Fp8LinearTrace trace) {
-  evaluate(input, matrix, work, out, &trace);
+  evaluate(input, matrix, work, out, &trace, false);
+}
+
+// P0077 construction-bound seam: the caller validated the matrix shape, storage
+// separation and complete payload once at construction. This narrow entry skips
+// those rescans but keeps the per-step input check, act_quant and every generated
+// product/accumulator failure; lengths and capacities are debug preconditions.
+void run_fp8_linear(std::span<const std::uint16_t> input, Fp8Matrix matrix,
+                    Fp8LinearWorkspace work, std::span<std::uint16_t> out) {
+  evaluate(input, matrix, work, out, nullptr, true);
 }
 
 }  // namespace detail
 
 void fp8_linear(std::span<const std::uint16_t> input, Fp8Matrix matrix,
                 Fp8LinearWorkspace work, std::span<std::uint16_t> out) {
-  evaluate(input, matrix, work, out, nullptr);
+  evaluate(input, matrix, work, out, nullptr, false);
 }
 
 }  // namespace df::quant

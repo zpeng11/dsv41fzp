@@ -165,6 +165,32 @@ add_test(NAME block.decoder_group.contract COMMAND df_decoder_group_contract)
 df_add_python_test(block.decoder_group
   "${CMAKE_CURRENT_SOURCE_DIR}/test_decoder_group.py")
 
+# P0077 ratio-2 and encoder reference compositions, public boundary and shared
+# checkpoint executor for the complete small encoder and real layer.14 -> 15.
+df_add_python_test(block.ratio2_block
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_ratio2_block.py")
+df_add_python_test(block.encoder_group
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_encoder_group.py")
+foreach(_target IN ITEMS ratio2_block_failure_exec encoder_group_consumer encoder_group_contract encoder_forward_ckpt_exec)
+  add_executable(df_${_target} ${_target}.cpp)
+  target_link_libraries(df_${_target} PRIVATE
+    df_block df_cxx_baseline df_sanitize)
+  if(NOT _target STREQUAL "encoder_group_consumer")
+    target_include_directories(df_${_target} PRIVATE
+      "${PROJECT_SOURCE_DIR}/src/block"
+      "${PROJECT_SOURCE_DIR}/src/attn"
+      "${PROJECT_SOURCE_DIR}/src/core"
+      "${PROJECT_SOURCE_DIR}/tests/attn"
+      "${PROJECT_SOURCE_DIR}/tests/core")
+  endif()
+endforeach()
+add_test(NAME block.ratio2_block.failure COMMAND df_ratio2_block_failure_exec)
+add_test(NAME block.encoder_group.consumer COMMAND df_encoder_group_consumer)
+add_test(NAME block.encoder_group.contract COMMAND df_encoder_group_contract)
+df_add_python_test(block.encoder_forward.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec encoder_forward --exe "$<TARGET_FILE:df_encoder_forward_ckpt_exec>")
+
 # D0061: measured over 60 s at 0.1.73.
 set_tests_properties(
   block.swa_block.scalar.parity
@@ -178,3 +204,9 @@ set_tests_properties(
   PROPERTIES LABELS golden)
 set_tests_properties(block.decoder_group block.decoder_group.consumer
   block.decoder_forward.ckpt PROPERTIES LABELS golden)
+
+# P0077: reference chains and full-shape consumers exceed 60 s; the group
+# contract also crosses that threshold in Debug and sanitizer builds.
+set_tests_properties(block.ratio2_block block.encoder_group
+  block.encoder_group.consumer block.encoder_group.contract
+  block.encoder_forward.ckpt PROPERTIES LABELS golden)

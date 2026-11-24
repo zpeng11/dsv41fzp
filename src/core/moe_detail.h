@@ -38,4 +38,13 @@ void trace_routed(std::span<const std::uint16_t> input, GateMatrix gate,
                   std::span<std::uint32_t> out, RoutedTrace& trace, bool image_token = false,
                   std::optional<std::span<const std::uint32_t>> bias_vl = std::nullopt);
 
+// Narrow same-core entry for a bound composition: fixed shapes, expert encodings
+// and router biases were checked at construction. Step input, every selected
+// expert's generated stages and the router certification stay checked.
+void run_routed(std::span<const std::uint16_t> input, GateMatrix gate,
+                std::span<const std::uint32_t> bias,
+                std::span<const RoutedExpert> experts, RoutedWorkspace work,
+                std::span<std::uint32_t> out, bool image_token = false,
+                std::optional<std::span<const std::uint32_t>> bias_vl = std::nullopt);
+
 }  // namespace df::core::detail

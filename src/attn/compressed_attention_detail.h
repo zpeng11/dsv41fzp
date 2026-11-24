@@ -56,11 +56,12 @@ void trace_compressed_attention(
 // Evaluation over a committed prefix plus an optional generated tail row. The
 // view changes only row addressing; N, slot numbers, scoring, selection,
 // main-row decoding, candidate order and reduction order stay identical.
+// parameters_bound skips static-weight rescans already accepted by a binding.
 void evaluate_compressed_attention_view(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressedAttentionHistoryView history, CompressedAttentionParams params,
     CompressedAttentionWorkspace work, std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out, CompressedAttentionShape shape,
-    unsigned max_precision);
+    unsigned max_precision, bool parameters_bound = false);
 
 }  // namespace df::attn::detail

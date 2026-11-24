@@ -2,6 +2,7 @@
 
 #include "compressor_detail.h"
 #include "sparse_attention_math.h"
+#include "../core/mhc_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
 #include "../quant/detail.h"
@@ -124,15 +125,18 @@ void require_zero(std::span<const std::uint32_t> values, const char* message) {
 
 void check_contents(std::span<const std::uint16_t> input_bf16,
                     const CompressorParams& params,
-                    const CompressorStateIn& state, std::uint32_t position) {
+                    CompressorStateIn state, std::uint32_t position,
+                    bool parameters_bound) {
   require_finite_bf16(input_bf16,
                       "Compressor input contains nonfinite BF16 values");
-  require_finite_bf16(params.wkv_weight_bf16,
-                      "Compressor wkv weight contains nonfinite BF16 values");
-  require_finite_bf16(params.wgate_weight_bf16,
-                      "Compressor wgate weight contains nonfinite BF16 values");
-  require_finite_bf16(params.norm_weight_bf16,
-                      "Compressor norm weight contains nonfinite BF16 values");
+  if (!parameters_bound) {
+    require_finite_bf16(params.wkv_weight_bf16,
+                        "Compressor wkv weight contains nonfinite BF16 values");
+    require_finite_bf16(params.wgate_weight_bf16,
+                        "Compressor wgate weight contains nonfinite BF16 values");
+    require_finite_bf16(params.norm_weight_bf16,
+                        "Compressor norm weight contains nonfinite BF16 values");
+  }
   require_finite_fp32(state.pending_kv_bits,
                       "Compressor pending kv contains nonfinite FP32 values");
   require_finite_fp32(state.pending_score_bits,
@@ -210,7 +214,8 @@ CompressorStep evaluate(
     CompressorStateIn state, CompressorParams params,
     CompressorStateOut next_state, CompressorWorkspace work,
     std::span<std::uint16_t> latent_out, const detail::CompressorTrace* trace,
-    detail::CompressorShape shape, unsigned max_precision) {
+    detail::CompressorShape shape, unsigned max_precision,
+    bool parameters_bound) {
   const std::size_t dim = shape.dim;
   const std::size_t length = shape.head_dim;
   assert(dim != 0 && length != 0 && length <= kStatisticLimit);
@@ -234,7 +239,7 @@ CompressorStep evaluate(
           trace->score_projected_bits.size() >= length &&
           trace->pooled_bits.size() >= length &&
           trace->norm_input_bf16.size() >= length));
-  check_contents(input_bf16, params, state, position);
+  check_contents(input_bf16, params, state, position, parameters_bound);
 
   const bool completes = position % kCompressorRatio != 0;
   const auto kv = completes ? work.kv_projected_bits.first(length)
@@ -262,8 +267,13 @@ CompressorStep evaluate(
                      score[channel], max_precision);
     norm_input[channel] = df::quant::detail::bf16_rne(pooled[channel]);
   }
-  df::core::rms_norm(norm_input, params.norm_weight_bf16, work.norm,
-                     latent_out);
+  if (parameters_bound) {
+    df::core::detail::run_rms_norm(norm_input, params.norm_weight_bf16,
+                                   work.norm, latent_out);
+  } else {
+    df::core::rms_norm(norm_input, params.norm_weight_bf16, work.norm,
+                       latent_out);
+  }
 
   std::fill(next_state.pending_kv_bits.begin(),
             next_state.pending_kv_bits.end(), std::uint32_t{0});
@@ -286,9 +296,9 @@ CompressorStep evaluate_compressor_step(
     CompressorStateIn state, CompressorParams params,
     CompressorStateOut next_state, CompressorWorkspace work,
     std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
-    CompressorShape shape, unsigned max_precision) {
+    CompressorShape shape, unsigned max_precision, bool parameters_bound) {
   return evaluate(input_bf16, position, state, params, next_state, work,
-                  latent_out, trace, shape, max_precision);
+                  latent_out, trace, shape, max_precision, parameters_bound);
 }
 
 CompressorStep trace_compressor_step(
@@ -298,7 +308,7 @@ CompressorStep trace_compressor_step(
     std::span<std::uint16_t> latent_out, CompressorTrace trace,
     CompressorShape shape, unsigned max_precision) {
   return evaluate(input_bf16, position, state, params, next_state, work,
-                  latent_out, &trace, shape, max_precision);
+                  latent_out, &trace, shape, max_precision, false);
 }
 
 }  // namespace detail

@@ -71,7 +71,7 @@ void evaluate_view(std::span<const std::uint16_t> input, std::uint32_t position,
                    std::span<std::uint16_t> current_kv_out,
                    const detail::CompressedAttentionTrace* trace,
                    detail::CompressedAttentionShape shape,
-                   unsigned max_precision) {
+                   unsigned max_precision, bool parameters_bound) {
   assert(max_precision != 0 && max_precision <= kMaximumPrecision);
   assert(shape.index_head_dim >= kRopeWidth && shape.index_head_dim % 32 == 0 &&
          shape.index_head_dim <= kPrivateRowCapacity);
@@ -105,19 +105,19 @@ void evaluate_view(std::span<const std::uint16_t> input, std::uint32_t position,
   const auto qr = work.qr_bf16.first(core.q_rank);
   const auto selected = work.selected.first(core.selected);
   detail::run_projection_stage(input, position, params.projection, workspace,
-                               qr, core, max_precision);
+                               qr, core, max_precision, parameters_bound);
   detail::evaluate_full_indexer_view(
       input, qr, position,
       {history.index_packed, history.index_scales,
        history.check_prefix_contents, history.tail_generated},
       params.indexer, work.indexer, selected,
       {shape.d, shape.q_rank, shape.index_heads, shape.index_head_dim},
-      max_precision, false);
+      max_precision, false, parameters_bound);
   detail::run_consume_stage(
       core, work.rotated_q_bf16.first(core.q_count), history.swa_bf16,
       history.main_packed, history.main_scales, history.tail_generated,
       selected, position, params.sink, params.output_projection, workspace,
-      hidden_out.first(core.d), max_precision);
+      hidden_out.first(core.d), max_precision, parameters_bound);
   if (trace != nullptr) {
     copy_trace(work, *trace, core);
   }
@@ -142,7 +142,7 @@ void evaluate(std::span<const std::uint16_t> input, std::uint32_t position,
       true,
       false};
   evaluate_view(input, position, view, params, work, hidden_out,
-                current_kv_out, trace, shape, max_precision);
+                current_kv_out, trace, shape, max_precision, false);
 }
 
 }  // namespace
@@ -176,9 +176,10 @@ void evaluate_compressed_attention_view(
     CompressedAttentionHistoryView history, CompressedAttentionParams params,
     CompressedAttentionWorkspace work, std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out, CompressedAttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, bool parameters_bound) {
   evaluate_view(input_bf16, position, history, params, work, hidden_out,
-                current_kv_out, nullptr, shape, max_precision);
+                current_kv_out, nullptr, shape, max_precision,
+                parameters_bound);
 }
 
 }  // namespace detail

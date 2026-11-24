@@ -317,7 +317,8 @@ HcMixes split_core(std::span<const std::uint32_t> mixes, std::span<const std::ui
 }
 
 HcMixes mixes_core(std::span<const std::uint16_t> residual, HcParams params,
-                   const detail::HcMixesTrace* trace, unsigned certification_bits) {
+                   const detail::HcMixesTrace* trace, unsigned certification_bits,
+                   bool parameters_bound) {
   const std::size_t dim = params.dim;
   const std::size_t length = kMhcCopies * dim;
   assert(dim != 0 && dim <= kStatisticLimit / kMhcCopies);
@@ -325,9 +326,11 @@ HcMixes mixes_core(std::span<const std::uint16_t> residual, HcParams params,
   assert(params.scale_bits.size() == 3 && params.base_bits.size() == kMhcMixCount);
   assert(certification_bits == 0 || detail::fixed::valid_precision(certification_bits));
   require_finite_bf16(residual, "residual");
-  require_finite_fp32(params.fn_bits, "fn");
-  require_finite_fp32(params.scale_bits, "scale");
-  require_finite_fp32(params.base_bits, "base");
+  if (!parameters_bound) {
+    require_finite_fp32(params.fn_bits, "fn");
+    require_finite_fp32(params.scale_bits, "scale");
+    require_finite_fp32(params.base_bits, "base");
+  }
 
   std::uint32_t square_sum = 0;
   for (std::size_t index = 0; index < length; ++index) {
@@ -377,12 +380,14 @@ HcMixes mixes_core(std::span<const std::uint16_t> residual, HcParams params,
 
 void rms_norm_core(std::span<const std::uint16_t> x, std::span<const std::uint16_t> weight,
                    RmsNormWorkspace work, std::span<std::uint16_t> out,
-                   const detail::RmsNormTrace* trace) {
+                   const detail::RmsNormTrace* trace, bool parameters_bound) {
   const std::size_t d = x.size();
   assert(weight.size() == d && d != 0 && d <= kStatisticLimit);
   assert(work.normalized_bits.size() >= d && work.weighted_bits.size() >= d && out.size() >= d);
   require_finite_bf16(x, "input");
-  require_finite_bf16(weight, "weight");
+  if (!parameters_bound) {
+    require_finite_bf16(weight, "weight");
+  }
 
   const auto normalized = work.normalized_bits.first(d);
   const auto weighted = work.weighted_bits.first(d);
@@ -496,11 +501,11 @@ void post_core(std::span<const std::uint16_t> x, std::span<const std::uint16_t> 
 
 void rms_norm(std::span<const std::uint16_t> x, std::span<const std::uint16_t> weight,
               RmsNormWorkspace work, std::span<std::uint16_t> out) {
-  rms_norm_core(x, weight, work, out, nullptr);
+  rms_norm_core(x, weight, work, out, nullptr, false);
 }
 
 HcMixes hc_mixes(std::span<const std::uint16_t> residual, HcParams params) {
-  return mixes_core(residual, params, nullptr, kCertificationBits);
+  return mixes_core(residual, params, nullptr, kCertificationBits, false);
 }
 
 HcMixes hc_split_sinkhorn(std::span<const std::uint32_t> mixes,
@@ -525,12 +530,12 @@ namespace detail {
 void trace_rms_norm(std::span<const std::uint16_t> x,
                     std::span<const std::uint16_t> weight, RmsNormWorkspace work,
                     std::span<std::uint16_t> out, const RmsNormTrace& trace) {
-  rms_norm_core(x, weight, work, out, &trace);
+  rms_norm_core(x, weight, work, out, &trace, false);
 }
 
 HcMixes trace_hc_mixes(std::span<const std::uint16_t> residual, HcParams params,
                        const HcMixesTrace& trace, unsigned certification_bits) {
-  return mixes_core(residual, params, &trace, certification_bits);
+  return mixes_core(residual, params, &trace, certification_bits, false);
 }
 
 HcMixes trace_hc_split_sinkhorn(std::span<const std::uint32_t> mixes,
@@ -549,6 +554,22 @@ void trace_hc_post(std::span<const std::uint16_t> x, std::span<const std::uint16
                    std::span<const std::uint32_t> post, std::span<const std::uint32_t> comb,
                    HcPostWorkspace work, std::span<std::uint16_t> out, const HcPostTrace& trace) {
   post_core(x, residual, post, comb, work, out, &trace);
+}
+
+// P0077 construction-bound seam: once the caller has validated fixed parameters at
+// the construction boundary, these narrow entries reuse the ordinary numeric core
+// without rescanning them (fn/scale/base and the RMSNorm weight). Per-step input
+// encodings, every generated product/accumulator/certification failure check and
+// the output publication order are unchanged; shapes and capacities are debug
+// preconditions. The ordinary and observing entries above keep the full preflight.
+HcMixes run_hc_mixes(std::span<const std::uint16_t> residual, HcParams params,
+                     unsigned certification_bits) {
+  return mixes_core(residual, params, nullptr, certification_bits, true);
+}
+
+void run_rms_norm(std::span<const std::uint16_t> x, std::span<const std::uint16_t> weight,
+                  RmsNormWorkspace work, std::span<std::uint16_t> out) {
+  rms_norm_core(x, weight, work, out, nullptr, true);
 }
 
 }  // namespace detail

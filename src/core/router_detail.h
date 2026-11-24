@@ -17,6 +17,15 @@ RouteResult trace_route(std::span<const std::uint16_t> input, GateMatrix gate,
                         std::optional<std::span<const std::uint32_t>> bias_vl = std::nullopt,
                         unsigned certification_bits = 12288);
 
+// Narrow same-core entry for a bound composition: the fixed gate and biases were
+// checked at construction, while the step input and every generated stage keep
+// their failure checks.
+RouteResult run_route(std::span<const std::uint16_t> input, GateMatrix gate,
+                      std::span<const std::uint32_t> bias, RouterWorkspace work,
+                      bool image_token = false,
+                      std::optional<std::span<const std::uint32_t>> bias_vl = std::nullopt,
+                      unsigned certification_bits = 12288);
+
 std::uint32_t divide_fp32(std::uint32_t numerator, std::uint32_t denominator);
 std::uint32_t sqrt_fp32(std::uint32_t bits);
 std::uint32_t softplus_fp32(std::uint32_t bits, unsigned max_precision = 12288);

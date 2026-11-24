@@ -1,6 +1,7 @@
 #include "df/attn/full_indexer.h"
 
 #include "full_indexer_detail.h"
+#include "../core/bf16_grouped_linear_detail.h"
 #include "../core/rope_detail.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
@@ -204,15 +205,19 @@ void contents(std::span<const std::uint16_t> x,
               std::span<const std::uint16_t> qr,
               FullIndexerHistoryView history,
               const FullIndexerParams& params, const Counts& size,
-              bool qr_is_external) {
+              bool qr_is_external, bool parameters_bound) {
   require_finite_bf16(x, "full indexer x is nonfinite");
-  if (qr_is_external) {
-    df::quant::detail::validate_fp8_linear_contents(qr, params.wq_b);
-  } else {
-    df::quant::detail::validate_fp8_matrix_contents(params.wq_b);
+  if (!parameters_bound) {
+    if (qr_is_external) {
+      df::quant::detail::validate_fp8_linear_contents(qr, params.wq_b);
+    } else {
+      df::quant::detail::validate_fp8_matrix_contents(params.wq_b);
+    }
+    require_finite_bf16(params.weights_proj_bf16,
+                        "full indexer weights are nonfinite");
+  } else if (qr_is_external) {
+    require_finite_bf16(qr, "full indexer qr is nonfinite");
   }
-  require_finite_bf16(params.weights_proj_bf16,
-                      "full indexer weights are nonfinite");
 
   std::array<std::uint16_t, kPrivateRowCapacity> row{};
   const std::size_t data_shape_values[1] = {size.packed_stride};
@@ -291,16 +296,22 @@ void run_query_weights(std::span<const std::uint16_t> x,
                        std::span<const std::uint16_t> qr,
                        std::uint32_t position, const Counts& size,
                        FullIndexerParams params, FullIndexerWorkspace work,
-                       unsigned max_precision) {
+                       unsigned max_precision, bool parameters_bound) {
   const auto q_codes =
       work.q_projection.input_codes.first(size.q_rank);
   const auto q_work_scales =
       work.q_projection.input_scales.first(size.q_rank / kGroup);
   const auto projected =
       work.q_projected_bf16.first(size.q_count);
-  df::quant::fp8_linear(qr, params.wq_b,
-                        df::quant::Fp8LinearWorkspace{q_codes, q_work_scales},
-                        projected);
+  if (parameters_bound) {
+    df::quant::detail::run_fp8_linear(
+        qr, params.wq_b,
+        df::quant::Fp8LinearWorkspace{q_codes, q_work_scales}, projected);
+  } else {
+    df::quant::fp8_linear(qr, params.wq_b,
+                          df::quant::Fp8LinearWorkspace{q_codes, q_work_scales},
+                          projected);
+  }
   require_finite_bf16(projected,
                       "full indexer projected Q is nonfinite");
 
@@ -346,11 +357,17 @@ void run_query_weights(std::span<const std::uint16_t> x,
       work.weights_projection.accumulator_bits.first(size.heads);
   const auto weights_projected =
       work.weights_projected_bf16.first(size.heads);
-  df::core::bf16_grouped_linear(
-      x,
-      df::core::Bf16GroupedMatrix{1, size.heads, size.dim,
-                                  params.weights_proj_bf16},
-      df::core::Bf16GroupedLinearWorkspace{accumulators}, weights_projected);
+  const df::core::Bf16GroupedMatrix weights_matrix{
+      1, size.heads, size.dim, params.weights_proj_bf16};
+  if (parameters_bound) {
+    df::core::detail::run_bf16_grouped_linear(
+        x, weights_matrix,
+        df::core::Bf16GroupedLinearWorkspace{accumulators}, weights_projected);
+  } else {
+    df::core::bf16_grouped_linear(
+        x, weights_matrix,
+        df::core::Bf16GroupedLinearWorkspace{accumulators}, weights_projected);
+  }
   require_finite_bf16(weights_projected,
                       "full indexer projected weights are nonfinite");
   const auto weights_scaled =
@@ -374,12 +391,14 @@ std::size_t run_full_core(std::span<const std::uint16_t> x,
                           FullIndexerParams params,
                           FullIndexerWorkspace work,
                           unsigned max_precision, const Counts& size,
-                          std::span<std::int32_t> selected) {
+                          std::span<std::int32_t> selected,
+                          bool parameters_bound) {
   if (size.rows == 0) {
     return 0;
   }
 
-  run_query_weights(x, qr, position, size, params, work, max_precision);
+  run_query_weights(x, qr, position, size, params, work, max_precision,
+                    parameters_bound);
 
   const auto reconstructed =
       work.q_reconstructed_bf16.first(size.q_count);
@@ -467,7 +486,7 @@ void validate_contents_impl_rows(std::span<const std::uint16_t> x,
                                  FullIndexerParams params, Dims shape,
                                  std::size_t rows, bool qr_is_external) {
   const Counts size = counts_rows(shape, position, rows);
-  contents(x, qr, history, params, size, qr_is_external);
+  contents(x, qr, history, params, size, qr_is_external, false);
 }
 
 [[maybe_unused]] bool holds_rows(const SplitRows& rows, std::size_t total, std::size_t stride) {
@@ -487,7 +506,7 @@ std::size_t evaluate_view(std::span<const std::uint16_t> x,
                           FullIndexerParams params, FullIndexerWorkspace work,
                           std::span<std::int32_t> out, const Trace* trace,
                           Dims shape, unsigned max_precision,
-                          bool qr_is_external) {
+                          bool qr_is_external, bool parameters_bound) {
   const Counts size = make_counts(
       shape, (static_cast<std::size_t>(position) + 1) / kRatio);
   assert(position < kFullIndexerContext);
@@ -525,11 +544,12 @@ std::size_t evaluate_view(std::span<const std::uint16_t> x,
           trace->weights_scaled_bf16.size() >= size.heads &&
           trace->score_bf16.size() >= size.rows));
   if (size.rows == 0) {
-    contents(x, qr, history, params, size, qr_is_external);
+    contents(x, qr, history, params, size, qr_is_external, parameters_bound);
     return 0;
   }
   const std::size_t emitted = run_full_core(x, qr, position, history, params,
-                                            work, max_precision, size, out);
+                                            work, max_precision, size, out,
+                                            parameters_bound);
   copy_trace(work, trace, size);
   return emitted;
 }
@@ -543,7 +563,7 @@ std::size_t evaluate(std::span<const std::uint16_t> x,
   const FullIndexerHistoryView view{
       {history.packed, {}, rows}, {history.scales, {}, rows}, true, false};
   return evaluate_view(x, qr, position, view, params, work, out, trace, shape,
-                       max_precision, true);
+                       max_precision, true, false);
 }
 
 }  // namespace
@@ -576,9 +596,11 @@ std::size_t evaluate_full_indexer_view(
     std::span<const std::uint16_t> qr_bf16, std::uint32_t position,
     FullIndexerHistoryView history, FullIndexerParams params,
     FullIndexerWorkspace work, std::span<std::int32_t> out,
-    FullIndexerShape shape, unsigned max_precision, bool qr_is_external) {
+    FullIndexerShape shape, unsigned max_precision, bool qr_is_external,
+    bool parameters_bound) {
   return evaluate_view(x_bf16, qr_bf16, position, history, params, work, out,
-                       nullptr, shape, max_precision, qr_is_external);
+                       nullptr, shape, max_precision, qr_is_external,
+                       parameters_bound);
 }
 
 void preflight_full_indexer_rows_metadata(
@@ -610,7 +632,7 @@ std::size_t run_full_indexer_core_rows(
     std::size_t visible_rows, unsigned max_precision) {
   const Counts size = counts_rows(shape, position, visible_rows);
   return run_full_core(x_bf16, qr_bf16, position, history, params, work,
-                       max_precision, size, work.selected);
+                       max_precision, size, work.selected, false);
 }
 
 void commit_full_indexer_rows(
@@ -698,7 +720,7 @@ void run_full_query_weights(
     FullIndexerShape shape, unsigned max_precision) {
   const Counts size = counts_rows(shape, position, 1);
   run_query_weights(x_bf16, qr_bf16, position, size, params, work,
-                    max_precision);
+                    max_precision, false);
 }
 
 std::uint16_t score_full_indexer_row(

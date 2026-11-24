@@ -378,7 +378,7 @@ void run_projection_stage(std::span<const std::uint16_t> input,
                           const AttentionCoreWorkspace& work,
                           std::span<std::uint16_t> qr,
                           const AttentionCoreCounts& size,
-                          unsigned max_precision) {
+                          unsigned max_precision, bool parameters_bound) {
   const auto projected_q = work.projected_q_bf16.first(size.q_count);
   const auto projected_kv = work.projected_kv_bf16.first(size.head_dim);
   const auto rotated_q = work.rotated_q_bf16.first(size.q_count);
@@ -392,11 +392,12 @@ void run_projection_stage(std::span<const std::uint16_t> input,
 
   if (qr.empty()) {
     df::core::detail::attention_projection_for_shape(
-        input, params, projection, projected_q, projected_kv, shape);
+        input, params, projection, projected_q, projected_kv, shape,
+        parameters_bound);
   } else {
     df::core::detail::attention_projection_with_qr_for_shape(
         input, params, projection, projected_q, projected_kv,
-        qr.first(size.q_rank), shape);
+        qr.first(size.q_rank), shape, parameters_bound);
   }
 
   const auto forward_rope = df::core::RopeWorkspace{
@@ -423,7 +424,7 @@ void run_consume_stage(
     std::span<const std::uint32_t> sink,
     const df::core::AttentionOutputProjectionParams& params,
     const AttentionCoreWorkspace& work, std::span<std::uint16_t> hidden,
-    unsigned max_precision) {
+    unsigned max_precision, bool parameters_bound) {
   const auto candidates =
       work.candidates_bf16.first(size.candidate_rows * size.head_dim);
   const auto indices = work.indices.first(size.slots);
@@ -478,7 +479,7 @@ void run_consume_stage(
       work.attention_bf16.first(size.q_count), nullptr,
       {size.heads, size.head_dim, kAttentionKvRows, kAttentionSlots,
        size.scale_bits},
-      max_precision);
+      max_precision, parameters_bound);
 
   const auto inverse_rope = df::core::RopeWorkspace{
       work.inverse_rope.rotated_bits.first(size.heads * kRopeWidth)};
@@ -491,7 +492,7 @@ void run_consume_stage(
   df::core::detail::attention_output_projection_for_shape(
       work.inverse_bf16.first(size.q_count), params,
       output_projection_workspace(work.output_projection, size), hidden,
-      {size.d, size.groups, size.o_rank, size.group_k});
+      {size.d, size.groups, size.o_rank, size.group_k}, parameters_bound);
 }
 
 void check_attention_main_scales(SplitRows scales, std::size_t rows,

@@ -45,7 +45,7 @@ hc_post(x, residual, post, comb):
 
 ## 2. Attention 残差子层
 
-三种注意力共用同一残差包装（`model.py:976–986`），只替换中间的注意力步：
+各注意力变体共用同一残差包装（`model.py:976–986`），只替换中间的注意力步：
 
 ```text
 next_pre, post, comb = hc_mixes(residual, hc_attn)
@@ -61,8 +61,10 @@ commit(state, output, next_pre, attention_results)
 | SWA | 无状态；调用方提供同层、同参数、对应位置的窗口历史，本步不修改历史 | 新残差、next_pre、current KV |
 | ratio-1 Full | 持有本层进度、SWA 窗口与双路压缩历史；同次 normalized 产生新双路行、qr、检索与主注意力 | 更新后的 state、新残差、next_pre、current KV、selection（selected 与候选池） |
 | ratio-1 Reuse | state 只有本层进度与 SWA 窗口；只读借用同一步 Full/Reindex 发布的共享主前缀与正式选择 | 更新后的 state、新残差、next_pre、current KV |
+| ratio-2 Full | 持有本层进度、窗口、双路压缩历史与 pending；注意力只写暂存 | state、残差、next_pre、current KV、selection |
+| ratio-2 Reuse | 仅本层进度与窗口；借用同组 Full 已提交主前缀与选择 | state、残差、next_pre、current KV |
 
-注意力本体分别见 [ATTENTION §5](ATTENTION.md#5-swa-注意力)（纯 SWA）与 [ATTENTION §7.6](ATTENTION.md#76-跨步状态)（ratio-1 Full / Reuse 跨步状态）。
+注意力本体分别见 [ATTENTION §5](ATTENTION.md#5-swa-注意力)（纯 SWA）、[ATTENTION §6](ATTENTION.md#6-ratio-2-压缩注意力)（ratio-2 压缩）与 [ATTENTION §7.6](ATTENTION.md#76-跨步状态)（ratio-1 Full / Reuse 跨步状态）。
 
 - **pre**：`incoming_pre` 为 H 个有限 FP32，由上一子层给出，不强制 one-hot、正值或归一化，不裁剪或重算。本次折叠只用 incoming_pre，本次 next_pre 交给下一子层（FFN），不回灌。post 使用原始输入残差与本次 post/comb，不另加残差。[代码]
 - **BF16 落点**：collapsed、normalized、hidden 都是上游正式 BF16 结果，不保留高精度旁路。`attn_norm` 权重不是投影内部的 q_norm/kv_norm。注意力的投影、当前 KV（Full 另含新双路行、qr 与检索）必须实际消费同次 normalized，不以原始残差、collapsed 或旧输入替代。[代码][CPU]
@@ -106,6 +108,7 @@ commit(attention.state_update, ffn.residual, ffn.next_pre,
 ```
 
 - FFN 的 hc_mixes、折叠、归一化与残差回写都基于 Attention 更新后的残差；FFN 折叠只用 Attention 产生的 next_pre，不用 Block incoming_pre，也不回灌 FFN 自己的 pre。Block 返回的 next_pre 来自 FFN，交给下一层的 Attention。[代码]
+- **ratio-2 局部提交**：Full 只写暂存的 pending、新双路行、hidden、current KV 与 selected，FFN 成功后才提交 pending/新行/窗口并发布；失败不提交，重试与无失败路径一致。三 Full 各持独立历史/pending/窗口；Reuse 先暂存本层 KV，FFN 成功后只续本层窗口/进度，并借用同组 Full 已提交主前缀与选择。[CPU]
 - Attention 残差合法的 BF16 Inf 在进入 FFN 时按有限输入域拒绝，成为 Block 运行失败；最终残差保留 FFN 的合法 Inf 域，成功不含 NaN。[CPU]
 - **整块成功后才推进状态**：Attention 已成功而 FFN 失败时，state、残差、current KV、选择与 pre 都不交付；C++ 复用 FFN 末端 hc_post 的成功后写出，之后只执行不会失败的状态推进与复制。修正失败原因后，以原 state 与同输入重试须与无失败路径一致。[CPU]
 
@@ -116,10 +119,12 @@ commit(attention.state_update, ffn.residual, ffn.next_pre,
 | ratio-1 Full Block | 层 20（Full，kv_source） | Full 子层 → FFN | state、残差、next_pre、current KV、selection |
 | ratio-1 Reindex Block | 层 24/28/32/36 | mHC/RMSNorm → Reindex 注意力 → mHC 残差 → FFN | state、残差、next_pre、current KV、selection |
 | ratio-1 Reuse Block | ratio-1 段的 Reuse 层 | Reuse 子层 → FFN | state、残差、next_pre、current KV |
+| ratio-2 Full Block | 编码器层 2/8/14 | ratio-2 Full 子层 → FFN | state、残差、next_pre、current KV、selection |
+| ratio-2 Reuse Block | 编码器层 3–7、9–13、15–19 | ratio-2 Reuse 子层 → FFN | state、残差、next_pre、current KV |
 
 - layer.1：Engram 合法的 BF16 Inf 输出在进入 Attention 前成为整层运行失败；Engram 成功不是整层成功。Attention 的 hc_mixes 与折叠都基于 Engram 输出，incoming_pre 原样进入 Attention。[代码][CPU]
 - FFN 的 `image_token` 与可选 `bias_vl` 只透传给 FFN；layer.1 与多层入口固定文本路径，`image_token` 须为假，提供的 bias_vl 仍完整验证但不选择。[CPU]
-- 观测：各 Block 的 trace 保留实际交给 FFN 的 `attention_residual_bf16`（H*D）与 `attention_pre_bits`（H），layer.1 另有 `engram_residual_bf16`（H*D）；子层 trace 保留 `collapsed_bf16`、`normalized_bf16` 与注意力 hidden（各 D）。[CPU]
+- 观测：Python Block 的 trace 保留实际交给 FFN 的 `attention_residual_bf16`（H*D）与 `attention_pre_bits`（H），layer.1 另有 `engram_residual_bf16`（H*D）；子层 trace 保留 `collapsed_bf16`、`normalized_bf16` 与注意力 hidden（各 D）。[CPU]
 
 ## 5. 多层连续前向
 
@@ -144,13 +149,19 @@ return last.output, last.next_pre, first.current_kv, last.current_kv
 - **调用**：`step(residual_bf16, incoming_pre_bits)` 输入为 `[H,D]` 有限 BF16 与 H 个有限 FP32 编码，位置由 session 管理。成功返回末层残差的只读借用与按值 next_pre，随后组位置推进一步。借用在下一次有效 step 开始或 session 销毁时失效；末层合法 BF16 Inf 不另行筛除。[代码][CPU]
 - **失败**：求值前的非法输入与容量用尽拒绝不损坏仍有效的 session。进入层序列求值后发生运行失败，本步不交付有效结果，session 失效，后续 step 拒绝；各层按成功顺序独立提交，已提交层不回滚。调用方销毁并重建 session。[代码][CPU]
 
+### 5.2 编码器 session
+
+`EncoderGroupSession` 固定 layer.0→19：层 0 SWA，层 1 Engram→SWA，层 2/8/14 为 ratio-2 Full，其余 Reuse；Reuse 按 3–7、9–13、15–19 借用同组 Full 同一步已提交主前缀与正式选择。层 1、14 各接收当步行号/行码/scale，层 14 按自身表行数校验，Engram 不改 pre；层间传递实际残差与 FFN pre。[代码][CPU]
+
+- **所有权与失败**：权重、容量、输入拒绝、失败失效及各层独立提交同 §5.1；编码器另有固定 20 层、三组互不共享的 Full 历史/pending/窗口，以及层 1/14 两组 Engram 输入。位置由 session 管理，成功返回末层残差借用与 next_pre。[代码][CPU]
+
 ## 6. 实现与环境
 
-- **Python 参照**：`ref/mhc.py`（`rms_norm`、`hc_mixes`、`hc_split_sinkhorn`、`hc_pre`、`hc_post`）、`ref/engram.py`（`engram_consume`）、`ref/swa_sublayer.py`、`ref/swa_block.py`、`ref/layer1_block.py`、`ref/two_layer_forward.py`、`ref/ratio1_attention_sublayer.py`、`ref/ratio1_block.py`、`ref/ratio1_reuse_attention_sublayer.py`、`ref/ratio1_reuse_block.py`、`ref/reindex_block.py`、`ref/decoder_group.py`。每个入口有共用核心的 `trace_*` 对应入口，只在成功时返回同次阶段值：RMSNorm 保留 mean、denominator、inverse、normalized、weighted；hc_mixes 保留投影统计、mixes 与拆分/Sinkhorn 各轮分母及矩阵；hc_pre 保留 collapsed，hc_post 保留 expanded、mixed、merged；Engram 保留 rows_bf16、kv_bf16、两侧统计、rstd、点积三阶段、sqrt、gate 与 merged；子层与 Block 的观测见 §4。
+- **Python 参照**：`ref/mhc.py`（`rms_norm`、`hc_mixes`、`hc_split_sinkhorn`、`hc_pre`、`hc_post`）、`ref/engram.py`（`engram_consume`）、`ref/swa_sublayer.py`、`ref/swa_block.py`、`ref/layer1_block.py`、`ref/two_layer_forward.py`、`ref/ratio1_attention_sublayer.py`、`ref/ratio1_block.py`、`ref/ratio1_reuse_attention_sublayer.py`、`ref/ratio1_reuse_block.py`、`ref/reindex_block.py`、`ref/decoder_group.py`、`ref/ratio2_block.py`、`ref/encoder_group.py`。每个入口有共用核心的 `trace_*` 对应入口，只在成功时返回同次阶段值：RMSNorm 保留 mean、denominator、inverse、normalized、weighted；hc_mixes 保留投影统计、mixes 与拆分/Sinkhorn 各轮分母及矩阵；hc_pre 保留 collapsed，hc_post 保留 expanded、mixed、merged；Engram 保留 rows_bf16、kv_bf16、两侧统计、rstd、点积三阶段、sqrt、gate 与 merged；子层与 Block 的观测见 §4。
 - **权重**：每层 mHC 参数为 `layers.N.hc_{attn,ffn}_{fn,base,scale}`（FP32），归一化权重为 `layers.N.{attn,ffn}_norm.weight`（BF16）；Engram 为 `layers.N.engram` 下的 embed、wkv 与 q/k 权重，存储格式见 [MODEL §2.1](MODEL.md#2-结构与格式)。
-- **C++**：对外 Block 入口为 `df::block::swa_block`、`layer1_block`、`two_layer_forward` 与 `DecoderGroupSession`（`include/df/block/decoder_group.h`）。前三者由调用方提供存储，成功路径无动态分配，失败不提交正式结果；session 自持存储，生命周期与失败语义见 §5.1。ratio-1 Full / Reindex / Reuse 的 Block 与已内收的 Attention 子层、runtime 计算头位于 `src/`，权重数据描述与计算入口分离。mHC / RMSNorm、FFN 与 Attention 数值实现仍由 Block 组合复用。
+- **C++**：对外 Block 入口为 `df::block::swa_block`、`layer1_block`、`two_layer_forward`、`DecoderGroupSession` 与 `EncoderGroupSession`（`include/df/block/{decoder_group,encoder_group}.h`）。前三者由调用方提供存储，成功路径无动态分配，失败不提交正式结果；两个 session 自持存储，生命周期与失败语义见 §5.1–5.2。ratio-1/ratio-2 的 Full、Reindex、Reuse Block 与已内收的 Attention 子层、runtime 计算头位于 `src/`，权重数据描述与计算入口分离。mHC / RMSNorm、FFN 与 Attention 数值实现仍由 Block 组合复用。
 - **环境**：Python 参照的输出不依赖舍入模式与 FTZ/DAZ，要求硬件异常屏蔽，Decimal 可能新增 sticky 位，不承诺完整 MXCSR 不变。C++ 为纯整数数值路径，输出不依赖舍入模式与 FTZ/DAZ，在 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上的成功、拒绝与运行失败分支均保持完整 MXCSR 不变（验证模式见 [BUILD §7](BUILD.md#7-测试清单)）。
-- **验证**：参照以 Fraction 精确运算、独立格点搜索与级数界构造期望，不调用被测 helper；生产直接对照上一级参照。真实权重连续对照入口覆盖层 0→1、20→23 与 20→25，见 BUILD §7；覆盖边界见 [MODEL §4](MODEL.md#4-精确性链条)。
+- **验证**：参照以 Fraction 精确运算、独立格点搜索与级数界构造期望，不调用被测 helper；生产直接对照上一级参照。真实权重连续对照入口覆盖层 0→1、20→23、20→25 与编码器 layer.14→15，见 BUILD §7；覆盖边界见 [MODEL §4](MODEL.md#4-精确性链条)。
 
 ## 7. 待设备仲裁
 

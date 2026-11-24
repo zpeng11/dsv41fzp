@@ -34,6 +34,7 @@ from ref import engram as impl  # noqa: E402
 EXE = None
 VERSION = "engram-v1"
 MODEL_T = impl._MODEL.t
+LAYER14_T = 384_016_682
 SHAPE = impl._Shape(4, 32, 3, 32, MODEL_T)
 H, D, C, J = SHAPE.h, SHAPE.d, SHAPE.c, SHAPE.j
 K = C * J
@@ -72,10 +73,13 @@ class Case:
     trace: bool = True
     budget: int = 12288
     profile: str = ""
+    op: str = "evaluate"
+    table: str = "layer1"
 
     def line(self):
-        head = (f"{VERSION} op=evaluate shape=h{H}d{D}c{C}j{J} "
-                f"trace={int(self.trace)} budget={self.budget}")
+        head = (f"{VERSION} op={self.op} shape=h{H}d{D}c{C}j{J} "
+                f"table={self.table} trace={int(self.trace)} "
+                f"budget={self.budget}")
         sections = (
             ("residual", self.material.residual, 4),
             ("hash", self.material.hash_ids, 16),
@@ -176,6 +180,10 @@ def parse(case, line):
         if len(parts) != 3 or parts[2] not in ERROR_KINDS:
             raise AssertionError(f"{case.name}: malformed error response {line!r}")
         return {"error": parts[2]}
+    if case.op in ("validate", "weights"):
+        if line != f"{VERSION} ok":
+            raise AssertionError(f"{case.name}: malformed response {line!r}")
+        return {}
     segments = line.split(" ; ")
     if not segments or segments[0] != f"{VERSION} ok":
         raise AssertionError(f"{case.name}: malformed response {line!r}")
@@ -377,6 +385,46 @@ class RejectionTests(unittest.TestCase):
                 self.assertEqual(response, {"error": error})
 
 
+class IdentityTests(unittest.TestCase):
+    def test_fixed_table_identity_accepts_only_its_row_range(self):
+        base = fixture("standard")
+        last = len(base.hash_ids) - 1
+        tail = dataclasses.replace(
+            base, hash_ids=at(base.hash_ids, last, LAYER14_T - 1))
+        limit = dataclasses.replace(
+            base, hash_ids=at(base.hash_ids, last, LAYER14_T))
+        cases = (
+            Case("layer1.legal", base, False, op="validate", table="layer1"),
+            Case("layer14.tail", tail, False, op="validate", table="layer14"),
+            Case("layer1.layer14-tail", tail, False, op="validate",
+                 table="layer1"),
+            Case("layer14.limit", limit, False, op="validate", table="layer14"),
+            Case("layer1.layer14-limit", limit, False, op="validate",
+                 table="layer1"),
+        )
+        responses = run_cached(cases)
+        self.assertEqual(responses[0], {})
+        self.assertEqual(responses[1], {})
+        for response in responses[2:]:
+            self.assertEqual(response, {"error": "invalid_argument"})
+
+    def test_weight_preflight_is_independent_of_step_rows(self):
+        base = fixture("standard")
+        bad_wkv = dataclasses.replace(
+            base, wkv_codes=at(base.wkv_codes, 0, 0x7F),
+            wkv_scales=at(base.wkv_scales, 0, 0xFF))
+        bad_q = dataclasses.replace(base, q=at(base.q, 0, 0x7F80))
+        cases = (
+            Case("weights.legal", base, False, op="weights"),
+            Case("weights.bad-wkv", bad_wkv, False, op="weights"),
+            Case("weights.bad-q", bad_q, False, op="weights"),
+        )
+        responses = run_cached(cases)
+        self.assertEqual(responses[0], {})
+        for response in responses[1:]:
+            self.assertEqual(response, {"error": "invalid_argument"})
+
+
 MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
 MXCSR_STATUSES = ("0", "3f")
 
@@ -400,9 +448,9 @@ class EnvironmentTests(unittest.TestCase):
 
 
 SUITES = {
-    "parity": (ParityTests, RejectionTests),
+    "parity": (ParityTests, RejectionTests, IdentityTests),
     "environment": (EnvironmentTests,),
-    "all": (ParityTests, RejectionTests, EnvironmentTests),
+    "all": (ParityTests, RejectionTests, IdentityTests, EnvironmentTests),
 }
 
 

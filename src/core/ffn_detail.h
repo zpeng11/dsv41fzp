@@ -41,4 +41,12 @@ std::array<std::uint32_t, kMhcCopies> trace_ffn(
     FfnWorkspace work, std::span<std::uint16_t> out,
     const FfnTrace& trace);
 
+// Narrow same-core FFN entry for a session that validated every fixed weight once
+// at construction. Shapes and capacities are debug preconditions; the step residual,
+// generated stages and final BF16 domain keep their failure checks.
+std::array<std::uint32_t, kMhcCopies> run_ffn(
+    std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre, FfnParams params,
+    FfnWorkspace work, std::span<std::uint16_t> out);
+
 }  // namespace df::core::detail

@@ -6,6 +6,7 @@
 #include "detail.h"
 
 #include <array>
+#include <cassert>
 #include <limits>
 #include <stdexcept>
 
@@ -86,7 +87,8 @@ void check_storage(std::span<const std::uint16_t> input, ExpertMatrix w1, Expert
 }
 
 void check_contents(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
-                    ExpertMatrix w3, bool weighted, std::uint32_t route_weight_bits) {
+                    ExpertMatrix w3, bool weighted, std::uint32_t route_weight_bits,
+                    bool parameters_bound) {
   if (weighted && (route_weight_bits & kFp32Magnitude) >= kFp32Inf) {
     throw std::invalid_argument("route weight must be finite FP32");
   }
@@ -95,6 +97,9 @@ void check_contents(std::span<const std::uint16_t> input, ExpertMatrix w1, Exper
       throw std::invalid_argument("nonfinite BF16 expert input is not accepted");
     }
   }
+  if (parameters_bound) {
+    return;
+  }
   for (const auto scales : {w1.scale_b, w2.scale_b, w3.scale_b}) {
     for (const std::uint8_t code : scales) {
       if (code == 0xFFu) {
@@ -102,6 +107,24 @@ void check_contents(std::span<const std::uint16_t> input, ExpertMatrix w1, Exper
       }
     }
   }
+}
+
+// Shape and capacity preconditions already established at construction; only the
+// effective counts are derived.
+detail::ExpertCounts bound_counts(std::span<const std::uint16_t> input, ExpertMatrix w1,
+                                  ExpertMatrix w2, ExpertMatrix w3) noexcept {
+  const std::size_t d = input.size();
+  const std::size_t h = w1.n;
+  assert(d != 0 && d % kGroup == 0 && h != 0 && h % kGroup == 0);
+  assert(w1.k == d && w2.n == d && w2.k == h && w3.n == h && w3.k == d);
+  return {d / kGroup,
+          h / kGroup,
+          w1.n * (w1.k / 2),
+          w1.n * (w1.k / kGroup),
+          w2.n * (w2.k / 2),
+          w2.n * (w2.k / kGroup),
+          w3.n * (w3.k / 2),
+          w3.n * (w3.k / kGroup)};
 }
 
 void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
@@ -115,21 +138,43 @@ void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> s
   }
 }
 
+// Construction-bound projection: the same row core without the fixed-payload rescans
+// of the public dot entry.
+void linear_core(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
+                 ExpertMatrix matrix, std::span<std::uint16_t> out) noexcept {
+  const std::size_t weight_stride = matrix.k / 2;
+  const std::size_t scale_stride = matrix.k / kGroup;
+  for (std::size_t row = 0; row < matrix.n; ++row) {
+    const std::uint32_t bits = detail::expert_grouped_dot_core(
+        codes, matrix.w_packed.subspan(row * weight_stride, weight_stride), scales,
+        matrix.scale_b.subspan(row * scale_stride, scale_stride));
+    out[row] = detail::bf16_rne(bits);
+  }
+}
+
 void evaluate(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
               ExpertMatrix w3, bool weighted, std::uint32_t route_weight_bits,
               ExpertWorkspace work, std::span<std::uint16_t> out,
-              const detail::SwigluTrace* trace) {
-  const detail::ExpertCounts counts = trace == nullptr
-                                           ? detail::validate_expert_parameters(input, w1, w2, w3,
-                                                                                work, out)
-                                           : detail::check_expert_counts(
-                                                 input.size(), w1.n, w1.k, w2.n, w2.k, w3.n,
-                                                 w3.k, out.size(), true);
-  if (trace != nullptr) {
-    check_capacity(input, w1, w2, w3, work, out, trace, counts);
+              const detail::SwigluTrace* trace, bool parameters_bound) {
+  const detail::ExpertCounts counts =
+      parameters_bound
+          ? bound_counts(input, w1, w2, w3)
+          : (trace == nullptr ? detail::validate_expert_parameters(input, w1, w2, w3, work, out)
+                              : detail::check_expert_counts(input.size(), w1.n, w1.k, w2.n,
+                                                            w2.k, w3.n, w3.k, out.size(), true));
+  if (!parameters_bound) {
+    if (trace != nullptr) {
+      check_capacity(input, w1, w2, w3, work, out, trace, counts);
+    }
+    check_storage(input, w1, w2, w3, work, out, trace, counts);
+  } else {
+    assert(work.input_codes.size() >= input.size() &&
+           work.input_scales.size() >= counts.input_groups && work.gate.size() >= w1.n &&
+           work.up.size() >= w1.n && work.hidden.size() >= w1.n &&
+           work.hidden_codes.size() >= w1.n &&
+           work.hidden_scales.size() >= counts.hidden_groups && out.size() >= w2.n);
   }
-  check_storage(input, w1, w2, w3, work, out, trace, counts);
-  detail::validate_expert_contents(input, w1, w2, w3, weighted, route_weight_bits);
+  check_contents(input, w1, w2, w3, weighted, route_weight_bits, parameters_bound);
 
   const auto input_codes = work.input_codes.first(input.size());
   const auto input_scales = work.input_scales.first(counts.input_groups);
@@ -138,9 +183,18 @@ void evaluate(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatri
   const auto hidden = work.hidden.first(w1.n);
   const auto hidden_codes = work.hidden_codes.first(w1.n);
   const auto hidden_scales = work.hidden_scales.first(counts.hidden_groups);
+  const auto project = [parameters_bound](std::span<const std::uint8_t> codes,
+                                          std::span<const std::uint8_t> scales,
+                                          ExpertMatrix matrix, std::span<std::uint16_t> target) {
+    if (parameters_bound) {
+      linear_core(codes, scales, matrix, target);
+    } else {
+      linear(codes, scales, matrix, target);
+    }
+  };
   act_quant(input, input_codes, input_scales);
-  linear(input_codes, input_scales, w1, gate);
-  linear(input_codes, input_scales, w3, up);
+  project(input_codes, input_scales, w1, gate);
+  project(input_codes, input_scales, w3, up);
   if (trace == nullptr) {
     if (weighted) {
       swiglu(gate, up, route_weight_bits, hidden);
@@ -153,7 +207,7 @@ void evaluate(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatri
     detail::trace_swiglu(gate, up, hidden, *trace);
   }
   act_quant(hidden, hidden_codes, hidden_scales);
-  linear(hidden_codes, hidden_scales, w2, out.first(w2.n));
+  project(hidden_codes, hidden_scales, w2, out.first(w2.n));
 }
 
 }  // namespace
@@ -229,34 +283,40 @@ ExpertCounts validate_expert_parameters(std::span<const std::uint16_t> input, Ex
 void validate_expert_contents(std::span<const std::uint16_t> input, ExpertMatrix w1,
                               ExpertMatrix w2, ExpertMatrix w3, bool weighted,
                               std::uint32_t route_weight_bits) {
-  check_contents(input, w1, w2, w3, weighted, route_weight_bits);
+  check_contents(input, w1, w2, w3, weighted, route_weight_bits, false);
 }
 
 void trace_expert(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
                   ExpertMatrix w3, ExpertWorkspace work, std::span<std::uint16_t> out,
                   const SwigluTrace& trace) {
   const SwigluTrace snapshot = trace;
-  evaluate(input, w1, w2, w3, false, 0, work, out, &snapshot);
+  evaluate(input, w1, w2, w3, false, 0, work, out, &snapshot, false);
 }
 
 void trace_expert(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
                   ExpertMatrix w3, std::uint32_t route_weight_bits, ExpertWorkspace work,
                   std::span<std::uint16_t> out, const SwigluTrace& trace) {
   const SwigluTrace snapshot = trace;
-  evaluate(input, w1, w2, w3, true, route_weight_bits, work, out, &snapshot);
+  evaluate(input, w1, w2, w3, true, route_weight_bits, work, out, &snapshot, false);
+}
+
+void run_expert(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
+                ExpertMatrix w3, std::uint32_t route_weight_bits, ExpertWorkspace work,
+                std::span<std::uint16_t> out) {
+  evaluate(input, w1, w2, w3, true, route_weight_bits, work, out, nullptr, true);
 }
 
 }  // namespace detail
 
 void expert(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
             ExpertMatrix w3, ExpertWorkspace work, std::span<std::uint16_t> out) {
-  evaluate(input, w1, w2, w3, false, 0, work, out, nullptr);
+  evaluate(input, w1, w2, w3, false, 0, work, out, nullptr, false);
 }
 
 void expert(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatrix w2,
             ExpertMatrix w3, std::uint32_t route_weight_bits, ExpertWorkspace work,
             std::span<std::uint16_t> out) {
-  evaluate(input, w1, w2, w3, true, route_weight_bits, work, out, nullptr);
+  evaluate(input, w1, w2, w3, true, route_weight_bits, work, out, nullptr, false);
 }
 
 }  // namespace df::quant

@@ -15,7 +15,8 @@
 // their fixed budgets, so exhausting it does not demonstrate mHC exhaustion.
 //
 // The metadata, capacity and content checks serve the Block entry preflight
-// (P0044); the sublayer evaluation does not repeat them.
+// (P0044). parameters_bound uses the P0077 construction-validated weights;
+// the numeric stages still check generated values and certification failures.
 namespace df::attn::detail {
 
 struct SwaSublayerTrace {
@@ -58,7 +59,7 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate_swa_sublayer(
     SwaSublayerParams params, SwaSublayerWorkspace work,
     std::span<std::uint16_t> out, std::span<std::uint16_t> current_kv_out,
     const SwaSublayerTrace* trace, SwaAttentionShape shape = kSwaModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288, bool parameters_bound = false);
 
 std::array<std::uint32_t, df::core::kMhcCopies> trace_swa_sublayer(
     std::span<const std::uint16_t> residual,

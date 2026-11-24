@@ -1,6 +1,8 @@
 #include "df/core/attention_projection.h"
 
 #include "attention_projection_detail.h"
+#include "../quant/fp8_linear_detail.h"
+#include "mhc_detail.h"
 
 #include <algorithm>
 #include <cassert>
@@ -23,7 +25,7 @@ bool holds(std::span<T> values, std::size_t required) {
 void evaluate(std::span<const std::uint16_t> input, AttentionProjectionParams params,
               AttentionProjectionWorkspace work, std::span<std::uint16_t> q_out,
               std::span<std::uint16_t> kv_out, std::span<std::uint16_t>* qr_out,
-              const Trace* trace, Shape shape) {
+              const Trace* trace, Shape shape, bool parameters_bound) {
   const std::size_t q_count = shape.heads * shape.head_dim;
   assert(input.size() == shape.d && params.q_norm_weight.size() == shape.r &&
          params.kv_norm_weight.size() == shape.head_dim);
@@ -62,11 +64,34 @@ void evaluate(std::span<const std::uint16_t> input, AttentionProjectionParams pa
   const auto norm_work = [](RmsNormWorkspace value, std::size_t size) {
     return RmsNormWorkspace{value.normalized_bits.first(size), value.weighted_bits.first(size)};
   };
-  df::quant::fp8_linear(input, params.wq_a, linear_work(work.q_a_linear, shape.d), q_a);
-  rms_norm(q_a, params.q_norm_weight, norm_work(work.q_norm, shape.r), qr);
-  df::quant::fp8_linear(qr, params.wq_b, linear_work(work.q_b_linear, shape.r), q);
-  df::quant::fp8_linear(input, params.wkv, linear_work(work.kv_linear, shape.d), v);
-  rms_norm(v, params.kv_norm_weight, norm_work(work.kv_norm, shape.head_dim), kv);
+  // P0077 construction-bound seam: bound callers validated the fixed matrices,
+  // scales and norm weights once at construction, so these stages take the narrow
+  // leaves. Both paths run the same core and publish q/kv/qr only after success.
+  const auto fp8_stage = [parameters_bound](std::span<const std::uint16_t> stage_input,
+                                            df::quant::Fp8Matrix matrix,
+                                            df::quant::Fp8LinearWorkspace stage_work,
+                                            std::span<std::uint16_t> stage_out) {
+    if (parameters_bound) {
+      df::quant::detail::run_fp8_linear(stage_input, matrix, stage_work, stage_out);
+    } else {
+      df::quant::fp8_linear(stage_input, matrix, stage_work, stage_out);
+    }
+  };
+  const auto norm_stage = [parameters_bound](std::span<const std::uint16_t> stage_input,
+                                             std::span<const std::uint16_t> weight,
+                                             RmsNormWorkspace stage_work,
+                                             std::span<std::uint16_t> stage_out) {
+    if (parameters_bound) {
+      detail::run_rms_norm(stage_input, weight, stage_work, stage_out);
+    } else {
+      rms_norm(stage_input, weight, stage_work, stage_out);
+    }
+  };
+  fp8_stage(input, params.wq_a, linear_work(work.q_a_linear, shape.d), q_a);
+  norm_stage(q_a, params.q_norm_weight, norm_work(work.q_norm, shape.r), qr);
+  fp8_stage(qr, params.wq_b, linear_work(work.q_b_linear, shape.r), q);
+  fp8_stage(input, params.wkv, linear_work(work.kv_linear, shape.d), v);
+  norm_stage(v, params.kv_norm_weight, norm_work(work.kv_norm, shape.head_dim), kv);
 
   std::copy(q.begin(), q.end(), q_out.begin());
   std::copy(kv.begin(), kv.end(), kv_out.begin());
@@ -106,7 +131,7 @@ void trace_attention_projection(std::span<const std::uint16_t> input,
                                 std::span<std::uint16_t> q_out,
                                 std::span<std::uint16_t> kv_out,
                                 AttentionProjectionTrace trace) {
-  evaluate(input, params, work, q_out, kv_out, nullptr, &trace, kModelShape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, &trace, kModelShape, false);
 }
 
 void attention_projection_for_shape(std::span<const std::uint16_t> input,
@@ -114,8 +139,9 @@ void attention_projection_for_shape(std::span<const std::uint16_t> input,
                                     AttentionProjectionWorkspace work,
                                     std::span<std::uint16_t> q_out,
                                     std::span<std::uint16_t> kv_out,
-                                    AttentionProjectionShape shape) {
-  evaluate(input, params, work, q_out, kv_out, nullptr, nullptr, shape);
+                                    AttentionProjectionShape shape,
+                                    bool parameters_bound) {
+  evaluate(input, params, work, q_out, kv_out, nullptr, nullptr, shape, parameters_bound);
 }
 
 void attention_projection_with_qr_for_shape(std::span<const std::uint16_t> input,
@@ -124,8 +150,9 @@ void attention_projection_with_qr_for_shape(std::span<const std::uint16_t> input
                                             std::span<std::uint16_t> q_out,
                                             std::span<std::uint16_t> kv_out,
                                             std::span<std::uint16_t> qr_out,
-                                            AttentionProjectionShape shape) {
-  evaluate(input, params, work, q_out, kv_out, &qr_out, nullptr, shape);
+                                            AttentionProjectionShape shape,
+                                            bool parameters_bound) {
+  evaluate(input, params, work, q_out, kv_out, &qr_out, nullptr, shape, parameters_bound);
 }
 
 void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
@@ -135,7 +162,7 @@ void trace_attention_projection_for_shape(std::span<const std::uint16_t> input,
                                           std::span<std::uint16_t> kv_out,
                                           AttentionProjectionTrace trace,
                                           AttentionProjectionShape shape) {
-  evaluate(input, params, work, q_out, kv_out, nullptr, &trace, shape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, &trace, shape, false);
 }
 
 }  // namespace detail
@@ -145,7 +172,7 @@ void attention_projection(std::span<const std::uint16_t> input,
                           AttentionProjectionWorkspace work,
                           std::span<std::uint16_t> q_out,
                           std::span<std::uint16_t> kv_out) {
-  evaluate(input, params, work, q_out, kv_out, nullptr, nullptr, kModelShape);
+  evaluate(input, params, work, q_out, kv_out, nullptr, nullptr, kModelShape, false);
 }
 
 }  // namespace df::core

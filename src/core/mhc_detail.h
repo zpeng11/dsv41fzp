@@ -51,6 +51,16 @@ void trace_hc_post(std::span<const std::uint16_t> x,
                    std::span<const std::uint32_t> comb, HcPostWorkspace work,
                    std::span<std::uint16_t> out, const HcPostTrace& trace);
 
+// P0077 construction-bound seam: the fixed parameters were validated once at the
+// construction boundary, so these narrow entries skip rescanning fn/scale/base or
+// the RMSNorm weight. They share the ordinary core, keep every per-step input and
+// generated-stage failure check, and treat shapes and capacities as debug
+// preconditions. The ordinary and trace entries keep the full preflight.
+HcMixes run_hc_mixes(std::span<const std::uint16_t> residual, HcParams params,
+                     unsigned certification_bits = 12288);
+void run_rms_norm(std::span<const std::uint16_t> x, std::span<const std::uint16_t> weight,
+                  RmsNormWorkspace work, std::span<std::uint16_t> out);
+
 // RNE encodings of rigorous interval endpoints, not outward FP32 real bounds.
 struct MhcBounds {
   std::uint32_t lower_bits, upper_bits;

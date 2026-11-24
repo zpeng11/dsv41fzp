@@ -80,7 +80,8 @@ void run_projection_stage(std::span<const std::uint16_t> input,
                           const AttentionCoreWorkspace& work,
                           std::span<std::uint16_t> qr,
                           const AttentionCoreCounts& size,
-                          unsigned max_precision);
+                          unsigned max_precision,
+                          bool parameters_bound = false);
 
 void run_consume_stage(
     const AttentionCoreCounts& size, std::span<const std::uint16_t> rotated_q,
@@ -90,7 +91,7 @@ void run_consume_stage(
     std::span<const std::uint32_t> sink,
     const df::core::AttentionOutputProjectionParams& params,
     const AttentionCoreWorkspace& work, std::span<std::uint16_t> hidden,
-    unsigned max_precision);
+    unsigned max_precision, bool parameters_bound = false);
 
 void check_attention_main_scales(SplitRows scales, std::size_t rows,
                                  std::size_t stride);

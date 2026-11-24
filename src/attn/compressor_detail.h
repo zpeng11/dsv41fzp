@@ -25,13 +25,15 @@ struct CompressorTrace {
 
 // Shared core behind the public entry. A null trace runs the ordinary path.
 // next_state may alias state; max_precision is zero or a certified precision.
+// parameters_bound skips rechecking static weights already accepted by a
+// binding; input, pending and generated values are still checked.
 CompressorStep evaluate_compressor_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressorStateIn state, CompressorParams params,
     CompressorStateOut next_state, CompressorWorkspace work,
     std::span<std::uint16_t> latent_out, const CompressorTrace* trace,
     CompressorShape shape = kCompressorModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288, bool parameters_bound = false);
 
 CompressorStep trace_compressor_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

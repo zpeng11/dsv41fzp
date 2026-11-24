@@ -28,7 +28,8 @@ bool finite_fp32(std::uint32_t value) noexcept {
 
 void evaluate(std::span<const std::uint16_t> input,
               Bf16GroupedMatrix matrix, Bf16GroupedLinearWorkspace work,
-              std::span<std::uint16_t> out, const Trace* trace) {
+              std::span<std::uint16_t> out, const Trace* trace,
+              bool parameters_bound) {
   const std::size_t output_count = matrix.g * matrix.n;
   assert(matrix.g != 0 && matrix.n != 0 && matrix.k != 0);
   assert(input.size() == matrix.g * matrix.k &&
@@ -36,7 +37,9 @@ void evaluate(std::span<const std::uint16_t> input,
   assert(work.accumulator_bits.size() >= output_count && out.size() >= output_count);
   assert(trace == nullptr || trace->accumulator_bits.size() >= output_count);
   require_finite(input);
-  require_finite(matrix.weight_bf16);
+  if (!parameters_bound) {
+    require_finite(matrix.weight_bf16);
+  }
 
   const auto accumulators = work.accumulator_bits.first(output_count);
   for (std::size_t group = 0; group < matrix.g; ++group) {
@@ -82,7 +85,19 @@ void trace_bf16_grouped_linear(std::span<const std::uint16_t> input,
                                Bf16GroupedLinearWorkspace work,
                                std::span<std::uint16_t> out,
                                Bf16GroupedLinearTrace trace) {
-  evaluate(input, matrix, work, out, &trace);
+  evaluate(input, matrix, work, out, &trace, false);
+}
+
+// P0077 construction-bound seam: the matrix was validated once at construction,
+// so this narrow entry skips the full weight rescan. It shares the ordinary core,
+// keeps the per-step input check and every generated product/accumulator failure
+// check, and writes out only after all accumulations succeed; shapes and
+// capacities are debug preconditions.
+void run_bf16_grouped_linear(std::span<const std::uint16_t> input,
+                             Bf16GroupedMatrix matrix,
+                             Bf16GroupedLinearWorkspace work,
+                             std::span<std::uint16_t> out) {
+  evaluate(input, matrix, work, out, nullptr, true);
 }
 
 }  // namespace detail
@@ -91,7 +106,7 @@ void bf16_grouped_linear(std::span<const std::uint16_t> input,
                          Bf16GroupedMatrix matrix,
                          Bf16GroupedLinearWorkspace work,
                          std::span<std::uint16_t> out) {
-  evaluate(input, matrix, work, out, nullptr);
+  evaluate(input, matrix, work, out, nullptr, false);
 }
 
 }  // namespace df::core

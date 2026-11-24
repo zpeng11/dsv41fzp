@@ -54,7 +54,8 @@ void evaluate_reuse_compressed_attention(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const ReuseCompressedAttentionTrace* trace,
-    ReuseCompressedAttentionShape shape, unsigned max_precision) {
+    ReuseCompressedAttentionShape shape, unsigned max_precision,
+    bool parameters_bound) {
   assert(max_precision != 0 && max_precision <= kMaximumPrecision);
   const AttentionCoreCounts core = attention_core_counts(
       {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
@@ -77,13 +78,13 @@ void evaluate_reuse_compressed_attention(
   const AttentionCoreWorkspace workspace =
       core_workspace(work, hidden_out, current_kv_out);
   run_projection_stage(input_bf16, position, params.projection, workspace, {},
-                       core, max_precision);
+                       core, max_precision, parameters_bound);
   run_consume_stage(core, work.rotated_q_bf16.first(core.q_count),
                     history.swa_bf16,
                     SplitRows{history.main_packed, {}, core.compressed_rows},
                     main_scales, false, selection.selected, position,
                     params.sink, params.output_projection, workspace,
-                    hidden_out.first(core.d), max_precision);
+                    hidden_out.first(core.d), max_precision, parameters_bound);
 
   if (trace != nullptr) {
     std::copy_n(work.rotated_q_bf16.begin(), core.q_count,
