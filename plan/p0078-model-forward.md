@@ -1,7 +1,7 @@
 ---
 id: P0078
 title: 模型级连续单 token 前向与 logits
-status: active
+status: completed
 created: 2026-11-24
 updated: 2026-11-24
 decisions: [D0060, D0061]
@@ -37,16 +37,18 @@ followups: []
 
 ## 证据
 
-验证工作树 `0.1.77+dirty`，基线 `1b26b4a`；源码摘要及日志位于 `scratch/p0078-validation/`。
+实现提交 `9ac5cfa`；验收使用其对应工作树 `0.1.77+dirty`，原始 manifest 基线 `1b26b4a` 保留。572 个源码文件逐字节对应见 `scratch/p0078-validation/committed-source-match.json`；日志均在同目录。
 
-- 2026-11-24 · 工作树 · 三配置构建及模型首尾/参照/合成 checkpoint 定向 CTest · Debug/Release/ASan 各 4/4。
-- 2026-11-24 · 工作树 · `ctest --test-dir build/<cpu-debug|cpu-release> -j24 --output-on-failure --no-tests=error` · 各 215/215，Debug 1893.81 s / Release 1912.55 s；`ctest-{debug,release}-all.log`。
-- 2026-11-24 · 工作树 · `ctest --test-dir build/cpu-asan-core -R '^block\.model_(io|forward)(\.|$)' -j4 --output-on-failure --no-tests=error` · 7/7，1792.96 s；`ctest-asan-model-group.log`。
-- 2026-11-24 · 工作树 · `python3 -I tools/ckpt_check.py model_io --checkpoint <BUILD §7.7 快照> --exe build/cpu-release/tests/block/df_model_io_ckpt_exec --steps 1 --report scratch/p0078-validation/real-model-io.json` · 71,808 元素一致，5.5 s；报告保留 128 个 head 行与子集贪心范围。
-- 2026-11-24 · 工作树 · `ctest --test-dir build/cpu-asan-core -R '^core\.compile_flags$' --output-on-failure --no-tests=error`、`python3 tools/check_repo.py --strict`、`git diff --check` · 通过；`python3 -I scratch/p0078-validation/summarize_gates.py` 汇总门禁与源码一致性。
+- 2026-11-24 · `9ac5cfa` 同源工作树 · 三配置构建及模型首尾/参照/合成 checkpoint 定向 CTest · Debug/Release/ASan 各 4/4。
+- 2026-11-24 · `9ac5cfa` 同源工作树 · `ctest --test-dir build/<cpu-debug|cpu-release> -j24 --output-on-failure --no-tests=error` · 各 215/215，Debug 1893.81 s / Release 1912.55 s；`ctest-{debug,release}-all.log`。
+- 2026-11-24 · `9ac5cfa` 同源工作树 · `ctest --test-dir build/cpu-asan-core -R '^block\.model_(io|forward)(\.|$)' -j4 --output-on-failure --no-tests=error` · 7/7，1792.96 s；`ctest-asan-model-group.log`。
+- 2026-11-24 · `9ac5cfa` 同源工作树 · `python3 -I tools/ckpt_check.py model_io --checkpoint <BUILD §7.7 快照> --exe build/cpu-release/tests/block/df_model_io_ckpt_exec --steps 1 --report scratch/p0078-validation/real-model-io.json` · 71,808 元素一致，5.5 s；报告保留 128 个 head 行与子集贪心范围。
+- 2026-11-24 · `9ac5cfa` 同源工作树 · `ctest --test-dir build/cpu-asan-core -R '^core\.compile_flags$' --output-on-failure --no-tests=error`、`python3 tools/check_repo.py --strict`、`git diff --check` · 通过；`python3 -I scratch/p0078-validation/summarize_gates.py` 汇总门禁与源码一致性。
+
+- 2026-11-24 · `9ac5cfa` / 收尾工作树 · `precommit-directed-release.log`、`closeout-commit-directed.log` 与 `python3 tools/check_repo.py --range main..HEAD --strict` · 定向 10/10、收尾 5/5，E=0/W=0。
 
 ## 收尾
 
-- 验收或停止依据：六项技术验收与代码审阅通过，待合入关口；完整模型两步 parity 实测 Release 138.75 s / Debug 229.17 s，已计入全量。
+- 验收或停止依据：六项验收与代码审阅通过，2026-11-24 用户批准提交与合入；完整模型两步 parity 实测 Release 138.75 s / Debug 229.17 s，已计入全量。
 - 知识处置：BLOCK §5–6、MODEL §4、BUILD §7。tests/src 超出提示预算：完整模型描述符绑定、首尾独立期望与公共失败协议承担固定测试成本。
-- 剩余义务：实现/收尾提交及合入关口。
+- 剩余义务：无。
