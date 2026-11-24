@@ -1,7 +1,7 @@
 ---
 id: P0077
 title: 完整编码器连续单 token 会话
-status: active
+status: completed
 created: 2026-11-19
 updated: 2026-11-24
 decisions: [D0060, D0061]
@@ -24,17 +24,19 @@ followups: []
 
 ## 证据
 
-下列均为 2026-11-23 · P0077 工作树（HEAD `8c58515`，`0.1.76+dirty`），日志与报告位于 `scratch/p0077-validation/`。
+实现源码：`5b31351`。2026-11-23 的全量与黄金验证使用对应工作树（`0.1.76+dirty`），原始 manifest 保留于报告；日志与报告位于 `scratch/p0077-validation/`。
 
 - `cmake --build build/<cpu-debug|cpu-release|cpu-asan-core>`：三配置构建通过；`build-stable-clean-*.log` 无编译警告。
 - `ctest --test-dir build/<cpu-debug|cpu-release> -j24 --output-on-failure --no-tests=error`：各 208/208；`ctest-stable-{debug,release}-all.log`。
 - `python3 scratch/p0077-validation/replay_encoder_golden.py --workdir scratch/p0077-validation/three-config-golden/work --exe <Debug> --exe <Release> --exe <ASan wrapper> --report <report>`：空 5 步、127 预填 3 步，三配置 2,847,897 元素一致；`encoder-golden-stable-replay.json`。
 - `ctest --test-dir build/cpu-asan-core -R '^block\.(ratio2_block|encoder_group|encoder_forward)(\.|$)' -j6 --output-on-failure --no-tests=error`：6/6；`ctest-stable-asan-group.log`。按 BUILD §7.3 将预载限定于 C++ 进程。
 - `python3 tools/ckpt_check.py encoder_forward --checkpoint <snapshot> --exe build/cpu-release/tests/block/df_encoder_forward_ckpt_exec --steps 3 --workdir scratch/p0077-validation/real-encoder-forward --report scratch/p0077-validation/real-encoder-forward.json`：真实 layer.14→15 三步通过，289,518 元素一致；快照与 manifest 见报告。
-- `python3 tools/check_repo.py --range HEAD..HEAD --strict` 与 `git diff --check`：通过。
+- 2026-11-24 · `5b31351` · Release 定向 CTest（Engram、Compressor、compressed KV/runtime、FFN 失败提交及构建基线）：13/13；`precommit-directed-release.log`。
+- 2026-11-24 · `5b31351` · `python3 tools/check_repo.py --range 8c58515..5b31351 --strict` 与 `git diff --check`：通过。
+- 2026-11-24 · 收尾工作树 · CTest `tools.check_repo`、`core.compile_flags`、`bb.smoke/version/compile_flags`：5/5；`closeout-directed-release.log`。
 
 ## 收尾
 
-- 验收或停止依据：七项验收通过；待收尾同步终态与 STATUS。
+- 验收或停止依据：七项验收通过，固定二十层编码器连续单 token 会话交付。
 - 知识处置：BLOCK §2、§4–6、MODEL §4、BUILD §7。
 - 剩余义务：无。
