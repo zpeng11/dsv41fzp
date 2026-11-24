@@ -210,3 +210,49 @@ set_tests_properties(block.decoder_group block.decoder_group.consumer
 set_tests_properties(block.ratio2_block block.encoder_group
   block.encoder_group.consumer block.encoder_group.contract
   block.encoder_forward.ckpt PROPERTIES LABELS golden)
+
+# P0078 model endpoints, complete-model seams and the one public model boundary.
+foreach(_target IN ITEMS model_io_exec model_io_ckpt_exec model_forward_exec model_forward_contract model_forward_consumer)
+  add_executable(df_${_target} ${_target}.cpp)
+  target_link_libraries(df_${_target} PRIVATE
+    df_block df_cxx_baseline df_sanitize)
+  if(NOT _target STREQUAL "model_forward_consumer")
+    target_include_directories(df_${_target} PRIVATE
+      "${PROJECT_SOURCE_DIR}/src/block"
+      "${PROJECT_SOURCE_DIR}/src/attn"
+      "${PROJECT_SOURCE_DIR}/src/core"
+      "${PROJECT_SOURCE_DIR}/tests/attn"
+      "${PROJECT_SOURCE_DIR}/tests/core")
+  endif()
+endforeach()
+if(DF_SANITIZE)
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+    OUTPUT_VARIABLE _model_asan_library OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+endif()
+foreach(_target IN ITEMS model_io_exec model_io_ckpt_exec model_forward_exec model_forward_contract model_forward_consumer)
+  set(_model_${_target} "$<TARGET_FILE:df_${_target}>")
+  if(DF_SANITIZE)
+    set(_model_${_target} "${CMAKE_CURRENT_BINARY_DIR}/${_target}_sanitized")
+    file(GENERATE OUTPUT "${_model_${_target}}" CONTENT
+      "#!/bin/sh\nexport LD_PRELOAD=\"${_model_asan_library}\"\nexport ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86\nexport UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1\nexec \"$<TARGET_FILE:df_${_target}>\" \"$@\"\n"
+      FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+  endif()
+endforeach()
+foreach(_suite IN ITEMS parity environment)
+  df_add_python_test(block.model_io.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_model_io.py"
+    --exe "${_model_model_io_exec}" --suite ${_suite})
+endforeach()
+df_add_python_test(block.model_io.ckpt
+  "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
+  --spec model_io --exe "${_model_model_io_ckpt_exec}")
+df_add_python_test(block.model_forward.reference
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_forward.py" --suite wiring)
+df_add_python_test(block.model_forward.parity
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_forward.py"
+  --suite parity --exe "${_model_model_forward_exec}")
+add_test(NAME block.model_forward.consumer COMMAND "${_model_model_forward_consumer}")
+add_test(NAME block.model_forward.contract COMMAND "${_model_model_forward_contract}")
+set_tests_properties(block.model_forward.parity block.model_forward.consumer
+  block.model_forward.contract PROPERTIES LABELS golden)
