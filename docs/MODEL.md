@@ -118,7 +118,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 **④ 哈希构造**：压缩 id 序列上，每位置回看 0..3 共 4 个 token；越界或遇 **DEAD（−1，图像 span 掩码）** 即阻断（阻断累积——n-gram 不跨图像 span 与序列起点）；阻断位填 pad 的压缩 id。`rolling = XOR(token × multiplier)`，第 i 步后的 rolling 即 (i+1)-gram 哈希 → `mod` 该（阶, 头）素数 → `+` 段偏移 = 表行号。输出 `[B, L, 2 层, 24 列]`。
 
-**⑤ 状态**：压缩 id 缓存 `[B, max_seq_len]` int64 跨 prefill/decode 维护——**会话缓存设计的一个状态项**。
+**⑤ 状态**：官方以压缩 id 缓存 `[B, max_seq_len]` int64 跨 prefill/decode 维护。引擎连续单 token 供行器 `EngramLookup` 保留最近三个压缩 id（含 DEAD），足以生成当前 2/3/4-gram；两层行读取成功后一起推进。三表由 `tools/gen_engram_tables.py` 离线生成，运行时直接读取 `DFENGR01` 工件，供行与消费接缝见 [BLOCK §3](BLOCK.md#3-engram-消费)。[代码]
 
 **⑥ 消费**（model.py）：24 行 × 256 维 FP8 反量化（每行 264B）→ `wkv` 投影 key(4×5120) + value(5120) → 门 `sigmoid(copysign(sqrt(clamp(|归一化点积|,1e-6)), dot))` → `h + gate·value` 广播到 4 份残差。
 
@@ -251,7 +251,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | SWA 注意力 | `swa_attention` | `swa_attention` | `two_layer_forward`（layer.0→1，p=65 单步） | 入口不拥有长期缓存 |
 | SWA 残差子层 | `swa_sublayer` | `swa_sublayer` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
 | layer.0 SWA Block | `swa_block` | `swa_block` | `two_layer_forward`（layer.0→1，p=65 单步） | — |
-| Engram 消费 | `engram` | `engram_consume` | `two_layer_forward`（layer.0→1，p=65 单步）、`encoder_forward`（layer.14→15，3 步） | 不含 token→hash 与行选择 |
+| Engram 选行、供行与消费 | `engram_lookup`、`engram` | `EngramLookup`、`engram_consume` | `engram_lookup`（两层选中行与 BF16 反量化，5 token）；消费经 `two_layer_forward` 与 `encoder_forward` | 选行/供行在消费调用方；完整消费组合为小尺寸 parity |
 | layer.1 Block | `layer1_block` | `layer1_block` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias；Engram 行号显式给定 |
 | 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias |
 | 完整解码器 layer.20→39 | `decoder_group`、`reindex_block` | `DecoderGroupSession`（内部 Full/Reindex/Reuse Block） | `decoder_forward`（layer.20→25，默认 1 步）；`ratio1_reuse_block` 保留四层对照 | 二十层小尺寸连续 parity；真实六层，固定模型形状，无跨层回滚 |
@@ -287,7 +287,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 - **完整模型验证**：真实 token 激活的全权重端到端对照、随机采样与官方实现端到端一致；完整 CPU 数值链的小尺寸覆盖见上表。
 - **状态与 prefill**：会话持久化/恢复、batch、编码器-only prefill 与 SWA Bounded Replay；模型 session 自持完整层序的连续单 token 状态。
-- **其他路径**：Engram token→hash 与行选择、DSpark、视觉塔与 `bias_vl` 的真实路径、生产 artifact 加载器与 checkpoint 转换。
+- **其他路径**：DSpark、视觉塔与 `bias_vl` 的真实路径、全模型生产 artifact 加载器与 checkpoint 转换。
 - **加速与目标机**：SIMD/CUDA kernel、K-E1/K-E2、官方 GPU 设备仲裁，以及 [HARDWARE](HARDWARE.md) 目标机上的运行与性能。
 
 ## 5. 采样建议（官方）

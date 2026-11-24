@@ -96,6 +96,14 @@ output = B(merged)
 - 数值域：反量化可产生 Inf、矩阵可产生 Inf/NaN，在各自后继处拒绝；门控、统计与 merged 的每个 FP32 结果采用 §1 的有限域；最终 BF16 可为 Inf，成功不含 NaN。[CPU]
 - 官方在图像 span 内经 `token_mask` 关闭门值（`model.py:1251,1263`）；本入口只覆盖文本路径，不接收 token_mask。入口不做 I/O、不读取整张表、不拥有缓存，行选择与来源由调用方负责。磁盘上第 r 行的码与 scale 分别位于 `embed.weight` 的 `[r*J,(r+1)*J)` 与 `embed.scale` 的 `[r*(J/32),(r+1)*(J/32))` 字节区间，scale 按同一行号取，不用矩阵权重的 `row//32` 映射。[代码][CPU]
 
+### 3.1 token 驱动的调用方供行
+
+`include/df/attn/engram_lookup.h` 的 `EngramLookup` 拥有三表和两个只读表文件；构造参数为三表工件路径及层 1、14 的 `EngramTableSource{path, codes_offset, scales_offset}`。两个偏移分别是 safetensors 对应张量载荷的绝对文件偏移，行布局见上文。三表工件为 `DFENGR01`、小端 u64 的 token 数/压缩类数/pad token id、`token_map`、两层各四个乘子及各二十四个素数；桶偏移从素数前缀和推导。生成命令与来源 manifest 见 [BUILD §7.6](BUILD.md#76-构建期生成物)。[代码]
+
+`step(token_id, active=true)` 按 [MODEL §2.6](MODEL.md#26-engram-条件记忆层-114k-g1-规格) 生成两层行号，依列序直接读取码与同号 scale；`active=false` 在历史中记 DEAD。选行只需最近三个压缩 id，成功后 `next_position()` 加一。任一文件读取失败保持历史和上次结果，允许修复文件后重试；返回的两层 `EngramRows` 借用至下次成功 step 或对象销毁。供行器不解释图像门控。[代码]
+
+调用方先取齐两层材料，再分别赋给 `ModelInput.engram_layer1` / `.engram_layer14` 或 `EncoderGroupInput` 同名字段；`engram_consume` 保持显式行输入。供行位置独立于模型 session；模型预求值拒绝时保留并复用当步材料，直到模型成功接受该 token 才调用下一次供行。模型求值失败后的会话处置沿用模型契约。[代码]
+
 ## 4. 完整 Block
 
 Block 由 Attention 残差子层（§2）接 FFN 残差子层（FFN §5）组成（`model.py:976–994`）：

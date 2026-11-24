@@ -11,10 +11,11 @@
 - ratio-2 编码器：Full/Reuse 完整 Block；layer.0→19 session 自持状态与工作区，层 1/14 先消费 Engram，三 Full 独立压缩历史与 pending，Reuse 借用本组同一步主前缀与选择。真实 layer.14→15 三步对照通过（[P0077](p0077-encoder-forward.md)）。
 - ratio-1 层：Full / Reindex / Reuse 完整 Block；layer.20→39 解码器 session 自持状态与工作区，支持连续单 token 前向，全部 Reindex 借用同一步 Full 候选池，Reuse 消费本组选择。
 - 模型级前向：`ModelSession` 从 token id 与显式 Engram 行材料连续推进至完整 logits / 贪心 token；小尺寸完整层序两步 parity 与真实首尾抽样对照通过（[P0078](p0078-model-forward.md)）。
-- 未开始：Engram 自动选行与生产加载、CUDA 路径、目标机验证、性能基线；不可部署。
+- 未开始：生产加载、CUDA 路径、目标机验证、性能基线；不可部署。
 
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0079 — Engram 自动选行与供行](p0079-engram-lookup.md) | active | 实现与数值门禁通过；全量 Debug/Release 各 220/220，待提交与合入评审 |

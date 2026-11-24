@@ -145,10 +145,22 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 
 模型定向入口为 `-R '^block\.model_(io|forward)(\.|$)'`：首尾 parity / 八模式 environment、薄 ref 接线、完整模型空历史两步 parity、公共 consumer/contract 与合成 `model_io.ckpt`。模型长测标 `golden`；ASan 配置由 CMake 生成 C++ 启动包装，预载仅作用于 C++，Python/CTest 保持原环境。[代码]
 
+Engram 供行的定向入口为 `-R '^(attn\.engram_lookup\.|attn\.engram\.scalar\.|tools\.engram_tables$)'`。新路径是一组整数 parity 与公共 consumer/contract；`attn.engram_lookup.reference` 验收 Python 选行参照，`tools.engram_tables` 只用标准库检查工件与素数布局。供行、原始行/BF16 及小尺寸消费组合共用 `test_engram_lookup.py`，支持重复 `--exe` 共享参照。ASan 使用 CMake 生成的 C++ 子进程包装。[代码]
+
 ### 7.6 构建期生成物
 
 - `df_quant` 构建时运行 `tools/gen_silu_table.py`，在 `build/<preset>/generated/df/quant/silu_table.h` 生成 65,536 项私有 BF16→SiLU 表；`gen_silu_table.py`、`ref/expert.py`、`ref/formats.py` 变化时重新生成。生成器只依赖标准库与 `ref/`，校验固定 little-endian 表字节的 SHA-256，摘要不符或任一码点无法认证时构建失败。生成头不入库，运行时不加载 Python 或表文件。[D][代码]
 - 版本头 `df/version_info.h` 见 §6。
+- Engram 三表由 `tools/gen_engram_tables.py` 离线生成，运行时仅依赖二进制工件；生成环境固定 `numpy==2.2.6`、`tokenizers==0.22.1`。manifest 记录 tokenizer/config/工具版本与 SHA-256、依赖版本、工件 hash 和仓库版本。生成物存 `build/` 或工件目录。三表完整官方规则核对在生成器或输入变化时运行一次，普通 CTest 使用定向向量。[代码]
+
+```bash
+python3 tools/gen_engram_tables.py --tokenizer third_party/reference/tokenizer.json \
+  --config third_party/reference/inference/config.json --output build/engram_tables.bin
+python3 tests/tools/test_engram_tables.py --official \
+  --output build/engram_tables.bin --evidence build/engram-tables-check.json
+```
+
+第二条以官方纯函数作离线仲裁：AST 提取映射/乘子/素数布局，NumPy 承载整数张量，镜像不参与构建。[代码]
 
 ### 7.7 真实 checkpoint 离线验证
 
@@ -179,6 +191,9 @@ python3 tools/ckpt_check.py <spec> --checkpoint <snapshot> --exe <ckpt exec> [--
 | `decoder_forward` | layer.20→25 完整 Block，含 Full / Reindex / Reuse | `df_ratio1_reuse_block_ckpt_exec` | 1 |
 | `encoder_forward` | layer.14 Engram → ratio-2 Full Block → layer.15 Reuse Block；合成全 20 层空 5 步/127 预填 3 步 | `df_encoder_forward_ckpt_exec` | 3 |
 | `model_io` | embedding 代表行 → 人工 residual/pre 的最终 hc_pre / norm / 128 个分散 head 行 | `df_model_io_ckpt_exec` | 1 |
+| `engram_lookup` | token→层 1/14 行号、原始码/scale 与 BF16 反量化 | `df_engram_lookup_exec` | 5 |
+
+`engram_lookup` 的 `--workdir` 先放入 §7.6 生成的 `engram_tables.bin`；spec 从 index 绑定两层码/scale 张量，只读取固定短序列的选中行，报告记录行载荷字节数和三表工件 hash。数值消费组合复用小尺寸 parity。[代码]
 
 - spec 先按 index 与 shard 头部绑定张量（名称、dtype、shape 须与布局一致），只读所需区间，不修改 checkpoint；wo_a 由执行器转换为 BF16 后以 `ref/dequant` 分带复算。同一输入只计算一次参照，供多个 `--exe` 与普通 / trace 模式共享，逐字段位级比较（hidden 等字段按 spec 用 NaN 类比较）。
 - 报告记录 `version`、`git_sha`、`dirty`（仅已跟踪文件）、步数、形状、比较元素数与墙钟；`model_io` 另记录抽样行号和子集贪心范围，按行读取首尾载荷。报告属生成物，不入库。退出码 0 为通过，1 为失败。参照含完整专家表的 spec 以 bytes 承载 FP4 权重，避免整数展开耗尽内存。
