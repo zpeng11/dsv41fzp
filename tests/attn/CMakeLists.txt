@@ -202,6 +202,38 @@ df_add_python_test(attn.ratio1_reuse_attention_runtime.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec ratio1_runtime_chain --exe "$<TARGET_FILE:df_ratio1_reuse_attention_runtime_ckpt_exec>")
 
+# P0079 caller-side row supply and its public boundary.
+foreach(_target IN ITEMS engram_lookup_exec engram_lookup_boundary)
+  add_executable(df_${_target} ${_target}.cpp)
+  target_link_libraries(df_${_target} PRIVATE df_attn df_cxx_baseline df_sanitize)
+endforeach()
+target_include_directories(df_engram_lookup_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/attn")
+if(DF_SANITIZE)
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+    OUTPUT_VARIABLE _lookup_asan_library OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+endif()
+foreach(_target IN ITEMS engram_lookup_exec engram_lookup_boundary)
+  set(_lookup_${_target} "$<TARGET_FILE:df_${_target}>")
+  if(DF_SANITIZE)
+    set(_lookup_${_target} "${CMAKE_CURRENT_BINARY_DIR}/${_target}_sanitized")
+    file(GENERATE OUTPUT "${_lookup_${_target}}" CONTENT
+      "#!/bin/sh\nexport LD_PRELOAD=\"${_lookup_asan_library}\"\nexport ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86\nexport UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1\nexec \"$<TARGET_FILE:df_${_target}>\" \"$@\"\n"
+      FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+  endif()
+endforeach()
+df_add_python_test(attn.engram_lookup.reference
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_engram_lookup_reference.py")
+df_add_python_test(attn.engram_lookup.parity
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_engram_lookup.py"
+  --exe "${_lookup_engram_lookup_exec}" --suite parity)
+foreach(_suite IN ITEMS consumer contract)
+  df_add_python_test(attn.engram_lookup.${_suite}
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_engram_lookup.py"
+    --boundary "${_lookup_engram_lookup_boundary}" --suite ${_suite})
+endforeach()
+
 # D0061: measured over 60 s at 0.1.73.
 set_tests_properties(
   attn.swa_attention.scalar.parity
