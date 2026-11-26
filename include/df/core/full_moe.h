@@ -17,7 +17,8 @@
 // Shapes follow the routed and shared-expert preconditions with one common D and H;
 // the three new work spans hold at least D elements. Each branch checks the encodings
 // it consumes; a rejection may change workspace prefixes only. The successful
-// numerical path allocates no storage and the integer path never reads or changes the
+// default serial path allocates no storage; opt-in expert row workers may allocate OS
+// thread resources (see docs/BUILD.md). The integer path never reads or changes the
 // floating-point environment.
 namespace df::core {
 

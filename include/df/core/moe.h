@@ -13,7 +13,8 @@
 // preconditions with one expert per gate row and D = gate.k; out, expert_output and
 // accumulator hold at least D elements. Every expert's encodings are checked before
 // routing; a numeric failure may change workspace prefixes, and out is written only
-// after every selected expert succeeds. The numeric path allocates no storage.
+// after every selected expert succeeds. The default serial path allocates no storage;
+// opt-in expert row workers may allocate OS thread resources (see docs/BUILD.md).
 namespace df::core {
 
 struct RoutedWorkspace {

@@ -19,3 +19,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0082 — CPU FP4 专家矩阵投影的可切换行级并行](p0082-cpu-row-parallel.md) | active | 实现与验收证据齐备，待实现/收尾提交及合入关口 |

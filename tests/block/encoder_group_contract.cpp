@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -18,8 +19,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <xmmintrin.h>
+
+#define DF_THREAD_PROBE_IMPLEMENTATION
+#include "thread_probe.h"
 
 namespace {
 
@@ -541,6 +546,109 @@ void check_failure_layer_positions(std::size_t failing_layer) {
   require(!session->valid(), "rejected step restored the invalid session");
 }
 
+// P0082: the bound FFN behind this pair shares the public expert row dispatcher.
+// Fixed weights and one-step input must stay bitwise identical to serial for
+// every worker split, including counts above the 32 output rows.
+void row_parallel_matches_serial() {
+  Fixture material;
+  const block::EncoderGroupWeights weights = material.weights();
+  const block::detail::EncoderPairWeights pair{
+      weights.engram14, weights.full[2], weights.reuse[10]};
+  const std::vector<std::uint16_t> residual = residual_input();
+  const std::array<std::uint32_t, kH> pre = pre_input();
+  const block::EncoderGroupInput input{residual, pre, {}, material.rows()};
+
+  struct Run {
+    std::vector<std::byte> bytes;
+    df_test::ThreadProbeReport probe;
+  };
+  const auto run = [&](const char* workers) {
+    if (workers == nullptr) {
+      require(unsetenv("DF_EXPERT_ROW_PARALLEL") == 0 &&
+                  unsetenv("DF_EXPERT_ROW_WORKERS") == 0,
+              "cannot clear the row-parallel environment");
+    } else {
+      require(setenv("DF_EXPERT_ROW_PARALLEL", "1", 1) == 0 &&
+                  setenv("DF_EXPERT_ROW_WORKERS", workers, 1) == 0,
+              "cannot set the row-parallel environment");
+    }
+    auto session = Access::create_pair(pair, 1, material.shape(), kMaxPrecision);
+    df_test::thread_probe_reset();
+    const block::EncoderGroupStepResult step = session->step(input);
+    const df_test::ThreadProbeReport probe = df_test::thread_probe_report();
+    const Observation observation = Access::observe(*session);
+    std::vector<std::byte> bytes;
+    const auto append = [&bytes](auto values) {
+      if (values.empty()) return;
+      const auto raw = std::as_bytes(values);
+      bytes.insert(bytes.end(), raw.begin(), raw.end());
+    };
+    const auto append_scalar = [&bytes](auto value) {
+      const auto raw = std::as_bytes(std::span<const decltype(value)>(&value, 1));
+      bytes.insert(bytes.end(), raw.begin(), raw.end());
+    };
+    append(step.residual_bf16);
+    append(std::span<const std::uint32_t>(step.next_pre_bits));
+    for (const LayerObservation& layer : observation.layers) {
+      append_scalar(layer.layer_index);
+      append_scalar(layer.next_position);
+      append(layer.residual_bf16);
+      append(layer.current_kv_bf16);
+      append(layer.swa_bf16);
+      append(layer.collapsed_bf16);
+      append(layer.normalized_bf16);
+      append(std::span<const std::uint32_t>(layer.next_pre_bits));
+      append(layer.selected);
+    }
+    for (const auto& full : observation.full) {
+      append_scalar(full.next_position);
+      append(full.pending_kv_bits);
+      append(full.pending_score_bits);
+      append(full.main_packed);
+      append(full.main_scales);
+      append(full.index_packed);
+      append(full.index_scales);
+      append(full.selected);
+    }
+    for (const auto& borrow : observation.reuse_borrow) {
+      append(borrow.main_packed);
+      append(borrow.main_scales);
+    }
+    append(observation.engram1_residual_bf16);
+    append(observation.engram14_residual_bf16);
+    return Run{std::move(bytes), probe};
+  };
+
+  const Run serial = run(nullptr);
+  require(!serial.bytes.empty(), "serial pair snapshot is empty");
+  require(serial.probe.attempts == 0,
+          "serial row dispatch created a worker thread");
+  for (const char* workers : {static_cast<const char*>(nullptr), "1", "2", "3", "5", "256"}) {
+    const Run parallel = run(workers);
+    const bool enabled = workers != nullptr && std::string_view(workers) != "1";
+    require(parallel.bytes == serial.bytes,
+            std::string("row-parallel pair step differs at workers=") +
+                (workers == nullptr ? "unset" : workers));
+    if (enabled) {
+      require(parallel.probe.created > 0 &&
+                  parallel.probe.started == parallel.probe.created &&
+                  parallel.probe.finished == parallel.probe.created &&
+                  parallel.probe.failed == 0 &&
+                  parallel.probe.create_env_mismatch == 0 &&
+                  parallel.probe.end_env_mismatch == 0 &&
+                  parallel.probe.status_flags_changed == 0,
+              std::string("row workers did not run at workers=") + workers);
+    } else {
+      require(parallel.probe.attempts == 0,
+              std::string("effective-serial dispatch created a worker at workers=") +
+                  (workers == nullptr ? "unset" : workers));
+    }
+  }
+  require(unsetenv("DF_EXPERT_ROW_PARALLEL") == 0 &&
+              unsetenv("DF_EXPERT_ROW_WORKERS") == 0,
+          "cannot restore serial row dispatch");
+}
+
 // P0077 fixed pair: eight MXCSR controls and one default sticky-set probe across
 // success, input/capacity rejection and independent Full/Reuse FFN failures.
 void environment_modes() {
@@ -656,6 +764,7 @@ int main() {
     engram_table_identities_and_tail_rows();
     check_failure_layer_positions(kLayers - 1);
     check_failure_layer_positions(4);
+    row_parallel_matches_serial();
     environment_modes();
   } catch (const std::exception& error) {
     std::cerr << "encoder_group_contract: " << error.what() << '\n';

@@ -87,6 +87,7 @@ return output, next_pre
 ## 6. 实现
 
 - **Python 参照**：`ref/router.py`、`ref/expert.py`（含 `swiglu`）、`ref/shared_expert.py`、`ref/moe.py`（routed）、`ref/full_moe.py`、`ref/ffn.py`。各有 `trace_*` 入口与普通入口共用核心。
-- **C++**：`df::quant::swiglu` / `expert` / `shared_expert`（`include/df/quant/`），`df::core::route` / `routed` / `full_moe` / `ffn`（`include/df/core/`）。调用方提供全部存储，成功路径无动态分配；纯整数数值路径，不读写调用方浮点环境，完整 MXCSR 不变。
+- **C++**：`df::quant::swiglu` / `expert` / `shared_expert`（`include/df/quant/`），`df::core::route` / `routed` / `full_moe` / `ffn`（`include/df/core/`）。调用方提供全部张量存储，默认串行成功路径无动态分配；纯整数数值路径，不读写调用方浮点环境，完整 MXCSR 不变。
+- **FP4 专家行并行**（P0082）：`src/quant/expert.cpp` 的普通与 construction-bound 投影共用连续输出行分片；行内分别复用 `expert_grouped_dot` 与 `detail::expert_grouped_dot_core`，归约、scale 与 BF16 落点不变。worker 只共享只读输入并写各自输出行，不复制权重；启用时系统线程创建可分配资源，每次投影返回前回收，创建不足的分片由调用线程计算。运行时开关与 worker 配置见 [BUILD §3](BUILD.md#3-命令)。
 - **环境**：Python 参照的输出不依赖调用方舍入模式与 FTZ/DAZ，要求硬件异常屏蔽；Decimal 可能新增 sticky 异常位，不承诺完整 MXCSR 不变。生产 C++ 在 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上保持完整 MXCSR。
 - **独立期望**：Fraction 精确运算、Taylor 级数与保守余项、FP32 格点搜索；不调用被测的 exp/ln/sqrt 或舍入 helper。生产 SwiGLU 穷举全部 BF16 gate 编码对照参照。

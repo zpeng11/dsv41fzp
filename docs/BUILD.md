@@ -47,6 +47,21 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 
 仓库纪律独立检查：分支增量用 `python3 tools/check_repo.py --range <base>..<tip> --strict`；合入后的范围用 `<merge>^1..<merge>`，包含合并提交与版本递增。`--audit --strict` 检查治理起点以来全部提交。Oracle / Bench trailer 的路径按所属提交的 Git 树解析，Bench 必须是 `bench/results/` 下的目录；后续删除或改名不影响历史有效性，未提交文件不构成提交证据。[代码]
 
+### CPU FP4 专家行并行
+
+`DF_EXPERT_ROW_PARALLEL=1` 启用 `expert` 的输出行并行；其他值或未设置时串行。`DF_EXPERT_ROW_WORKERS` 为包含调用线程的 worker 数，接受十进制整数 `1..256`；启用但未设置时为 2，非法值回退串行，实际数量不超过输出行数。每次投影读取配置，进程执行期间环境变量须保持稳定。[代码]（P0082）
+
+```bash
+DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
+  ctest --preset cpu-release -R 'quant.expert|core.moe|core.full_moe|core.ffn' --output-on-failure
+```
+
+普通与 construction-bound FP4 专家投影使用相同行分发；每次投影以显式 joinable 属性创建 worker 并在返回前 join，资源创建失败时调用线程补齐未启动分片。关闭开关不创建线程。构建通过 CMake `Threads::Threads` 链接系统线程库。[代码]
+
+`quant.expert.parallel` 以已验证串行输出为参照，覆盖 worker 数、非整除分片、非法配置、创建失败、宿主 detached 默认属性及普通/bound 路径。环境验收覆盖调用线程与 worker 的八模式 MXCSR × 状态位清空/置满；worker 创建、进入、退出分别采样 MXCSR，x87 不在该探针覆盖中。该 suite 自持执行器参数与环境，不接受 `--case` / `--exe-arg`。[代码][实测]
+
+开关两侧测量与复现命令：[2026-11-26 P0082](../bench/results/2026-11-26-p0082-cpu-row-parallel/README.md)（ENV-A、0.1.79+dirty）。同进程交错测量包含普通/bound 两入口、四种形状与 2/4/8 worker；结论仅适用于记录的后台负载。[实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -57,7 +72,7 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 | `df_strict_fp` | INTERFACE | `-fno-fast-math -ffp-contract=off`；Debug 与 Release 均生效，数值 target 显式链接 |
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
-| `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者只传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` |
+| `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads` |
 | `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 | `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合、ratio-2 Compressor、主 KV/索引 K 双路压缩行、单 query Full Indexer、显式双路历史上的压缩注意力主体及单序列跨步编排 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
 | `df_block` | STATIC | layer.0 纯 SWA Block、layer.1 完整层、固定双层连续前向、固定二十层解码器 session、固定二十层编码器 session、token→logits 模型 session，以及 ratio-1/ratio-2 Full/Reuse Block scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；链接 `df_attn`、`df_core`、`df_quant`，私有链接 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
@@ -117,6 +132,7 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 
 - `cpu-asan*` 的 `df_sanitize` 选项见 §4；测试 preset 设 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，任何 sanitizer 报告使测试失败。[代码]
 - ENV-A 的系统预载库（`/etc/ld.so.preload`）排在 libasan 之前。运行 sanitizer C++ 二进制时设 `LD_PRELOAD=$(g++ -print-file-name=libasan.so)`；CTest 只运行直接 C++ 测试时可同样设置。Python 驱动的测试将预载与 sanitizer 选项限定在 C++ 子进程，可用临时执行器包装脚本传给 `--exe`，避免给 Python 父进程预载。未预载导致的 loader 顺序失败不计 sanitizer 发现。[实测]
+- 保留系统预载的另一种运行方式：设置 `ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，使用 `ctest --test-dir build/<sanitizer preset>`，避免 preset 覆盖环境。P0082 的 expert 与直接下游验证采用此方式，仅关闭加载顺序检查。[实测]
 - Python 驱动不整体预载：`--asan-exe <exe> --asan-preload <libasan.so>` 只对标记的 C++ 子进程设置预载与上述选项，父 Python、CTest 与编译器不预载。`--asan-exe` 在部分驱动中标记已列入 `--exe` 的路径、在另一些中追加执行器，以 `--help` 为准。[代码]
 - 执行器位于 `build/<preset>/tests/<子树>/`：`df_<组件>_exec`（生产）、`df_<组件>_ckpt_exec`（§7.7 的真实权重对照，共享执行器）、`df_<组件>_consumer`（只用公共头）、`df_<组件>_contract --suite <suite>`（合同与环境）。quant 早期入口共用 `df_quant_exec`，router 与 routed 分支共用 `df_core_exec`。执行器以测试专用文本协议承载 shape 与原始编码，不是生产加载器、序列化或 pack 格式；非共享缓冲按精确长度分配，使越界对 ASan 可见。[代码]
 - 支持重复 `--exe` 的驱动对同一输入只求一次上一级参照，供 Debug、Release、ASan 各执行器与普通 / trace 入口共享；跨配置验证宜一次驱动汇集三份执行器。[代码]

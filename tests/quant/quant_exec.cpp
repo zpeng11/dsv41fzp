@@ -79,6 +79,22 @@
 // --fault=crash|exit|garbage|mismatch|drop deliberately breaks the executor;
 // input-write|shared-gap-write mutates activation storage after a successful call
 // but before snapshot checks, proving that write-contract failures reach CTest.
+//
+// P0082 row-parallel dispatch: --row-entry=public|bound selects the public expert entry
+// or the construction-bound detail::run_expert whose parameters the production model
+// runner already validated; the bound form always applies its route weight (route= or
+// 1.0). --row-fail-at=<1-based create indices> injects EAGAIN into those pthread_create
+// calls of each row_probe_reset window, so caller fallback is observable. The
+// row_probe_reset and row_probe_report ops drive the --wrap=pthread_create/pthread_join
+// hooks in thread_probe.h; report words are attempts, created, failed, started, finished,
+// create_env_mismatch, end_env_mismatch, status_flags_changed, last_error, joins,
+// join_failures and create_status_mismatch. --row-default-detached sets glibc's per-process
+// default thread attributes to DETACHED, proving the engine's explicit JOINABLE attributes
+// still allow joins.
+
+#define DF_THREAD_PROBE_IMPLEMENTATION
+#define DF_THREAD_PROBE_WRAP_JOIN
+#include "thread_probe.h"
 
 #include <algorithm>
 #include <array>
@@ -91,6 +107,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <pthread.h>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -184,6 +201,9 @@ constexpr std::string_view kExpertBuffers[] = {
     "hidden_scales", "out", "gate_bits", "up_bits", "silu_bits", "gated_bits",
     "weighted_bits"};
 constexpr std::string_view kExpertStorageBuffers[] = {"read", "scratch", "out"};
+
+// Selects the construction-bound detail::run_expert entry for unweighted expert requests.
+bool g_bound_entry = false;
 
 bool is_linear(const Request& req) {
   return req.op == "expert_linear_fp32" || req.op == "expert_linear_bf16";
@@ -1695,6 +1715,9 @@ std::string run_expert_counts(const Request& req, bool traced) {
 template <bool Shared = false>
 std::string run_expert(const Request& req, std::string_view fault) {
   const bool traced = req.op == (Shared ? "shared_expert_trace" : "expert_trace");
+  if constexpr (Shared) {
+    if (g_bound_entry) die("bound expert entry requires the public expert op");
+  }
   if (!req.has_cap || !req.has_shape || req.shape.size() != 6 || !req.has_work_shape ||
       req.work_shape.size() != 7 || req.has_scale_shape || req.has_scale_cap || req.has_a_cap ||
       req.workspace || req.alias || req.scale_alias || req.has_trace_alias ||
@@ -1851,6 +1874,9 @@ std::string run_expert(const Request& req, std::string_view fault) {
         if (req.has_route) q::detail::trace_expert(input, matrices[0], matrices[1], matrices[2],
                                                    req.route, work, output, trace);
         else q::detail::trace_expert(input, matrices[0], matrices[1], matrices[2], work, output, trace);
+      } else if (g_bound_entry) {
+        q::detail::run_expert(input, matrices[0], matrices[1], matrices[2],
+                              req.has_route ? req.route : 0x3F800000u, work, output);
       } else if (req.has_route) {
         q::expert(input, matrices[0], matrices[1], matrices[2], req.route, work, output);
       } else {
@@ -1980,6 +2006,35 @@ std::string dispatch(const Request& req, std::string_view fault) {
   using u16 = std::uint16_t;
   using u32 = std::uint32_t;
   using i8 = std::int8_t;
+  if (req.op == "row_probe_reset" || req.op == "row_probe_report") {
+    if (req.has_cap || req.has_shape || req.has_scale_shape || req.has_scale_cap ||
+        req.has_out_cap || req.has_input_count || req.has_trace_shape || req.has_work_shape ||
+        req.alias || req.scale_alias || req.has_scale_section || req.has_overlap ||
+        req.has_trace_alias || req.trace_object_alias || req.has_in_offset ||
+        req.has_out_offset || req.poison || req.poison_writes || req.runtime_failure ||
+        req.workspace || req.has_route || req.has_a_cap || req.sections.size() != 1 ||
+        !req.sections[0].empty()) {
+      die("row probe ops take no fields or payload");
+    }
+    if (req.op == "row_probe_reset") {
+      df_test::thread_probe_reset();
+      return "ok";
+    }
+    const df_test::ThreadProbeReport probe = df_test::thread_probe_report();
+    const std::uint32_t words[] = {static_cast<std::uint32_t>(probe.attempts),
+                                   static_cast<std::uint32_t>(probe.created),
+                                   static_cast<std::uint32_t>(probe.failed),
+                                   static_cast<std::uint32_t>(probe.started),
+                                   static_cast<std::uint32_t>(probe.finished),
+                                   static_cast<std::uint32_t>(probe.create_env_mismatch),
+                                   static_cast<std::uint32_t>(probe.end_env_mismatch),
+                                   static_cast<std::uint32_t>(probe.status_flags_changed),
+                                   static_cast<std::uint32_t>(probe.last_error),
+                                   static_cast<std::uint32_t>(probe.joins),
+                                   static_cast<std::uint32_t>(probe.join_failures),
+                                   static_cast<std::uint32_t>(probe.create_status_mismatch)};
+    return ok_response(words, std::size(words));
+  }
   if (req.has_out_cap && !is_fp8_trace(req)) die("out_cap field on another request family");
   if (req.op == "expert_bf16" || req.op == "expert_trace") return run_expert(req, fault);
   if (req.op == "expert_counts") return run_expert_counts(req, false);
@@ -2085,6 +2140,9 @@ int main(int argc, char** argv) {
   std::string env = "default";
   std::string fault = "none";
   std::string status = "clear";
+  std::string row_entry = "public";
+  std::string row_fail_at;
+  bool row_default_detached = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
     if (arg.starts_with("--mxcsr=")) {
@@ -2093,10 +2151,41 @@ int main(int argc, char** argv) {
       fault = arg.substr(8);
     } else if (arg.starts_with("--status=")) {
       status = arg.substr(9);
+    } else if (arg.starts_with("--row-entry=")) {
+      row_entry = arg.substr(12);
+    } else if (arg.starts_with("--row-fail-at=")) {
+      row_fail_at = arg.substr(14);
+    } else if (arg == "--row-default-detached") {
+      row_default_detached = true;
     } else {
       die("unknown argument '" + std::string(arg) + "'");
     }
   }
+  if (row_entry != "public" && row_entry != "bound") {
+    die("unknown --row-entry value '" + row_entry + "'");
+  }
+  g_bound_entry = row_entry == "bound";
+#if defined(__GLIBC__)
+  if (row_default_detached) {
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) die("cannot initialize thread attributes");
+    int applied = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (applied == 0) applied = pthread_setattr_default_np(&attributes);
+    pthread_attr_destroy(&attributes);
+    if (applied != 0) die("cannot set detached default thread attributes");
+  }
+#else
+  if (row_default_detached) die("--row-default-detached requires glibc");
+#endif
+  std::vector<unsigned> row_failures;
+  for (const auto token : split(row_fail_at, ',')) {
+    const std::uint64_t value = parse_number(token, 10);
+    if (value == 0 || value > std::numeric_limits<unsigned>::max()) {
+      die("row failure index out of range");
+    }
+    row_failures.push_back(static_cast<unsigned>(value));
+  }
+  df_test::thread_probe_fail(std::span<const unsigned>(row_failures));
   if (fault != "none" && fault != "crash" && fault != "exit" && fault != "garbage" &&
       fault != "mismatch" && fault != "drop" && fault != "input-write" &&
       fault != "reject-input-write" && fault != "shared-gap-write" &&

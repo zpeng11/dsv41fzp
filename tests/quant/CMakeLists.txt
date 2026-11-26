@@ -2,8 +2,12 @@
 # never its sources.
 
 add_executable(df_quant_exec quant_exec.cpp)
-target_link_libraries(df_quant_exec PRIVATE df_quant df_cxx_baseline df_sanitize)
+target_link_libraries(df_quant_exec PRIVATE df_quant df_cxx_baseline df_sanitize Threads::Threads)
 target_include_directories(df_quant_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/quant")
+# P0082: observe the engine's worker threads through the thread_probe.h hooks.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_link_options(df_quant_exec PRIVATE "-Wl,--wrap=pthread_create" "-Wl,--wrap=pthread_join")
+endif()
 
 foreach(_suite IN ITEMS parity contract harness)
   df_add_python_test(quant.codec.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_codec_parity.py"
@@ -106,7 +110,7 @@ foreach(_suite IN ITEMS parity contract harness)
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
 endforeach()
 
-foreach(_suite IN ITEMS parity contract harness)
+foreach(_suite IN ITEMS parity contract harness parallel)
   df_add_python_test(quant.expert.${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/test_expert_parity.py"
     --exe "$<TARGET_FILE:df_quant_exec>" --suite ${_suite})
 endforeach()

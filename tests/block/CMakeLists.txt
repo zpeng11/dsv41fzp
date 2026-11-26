@@ -187,6 +187,12 @@ endforeach()
 add_test(NAME block.ratio2_block.failure COMMAND df_ratio2_block_failure_exec)
 add_test(NAME block.encoder_group.consumer COMMAND df_encoder_group_consumer)
 add_test(NAME block.encoder_group.contract COMMAND df_encoder_group_contract)
+# P0082: observe the shared row dispatcher's worker creation in the contract call.
+target_include_directories(df_encoder_group_contract PRIVATE
+  "${PROJECT_SOURCE_DIR}/tests/quant")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_link_options(df_encoder_group_contract PRIVATE "-Wl,--wrap=pthread_create")
+endif()
 df_add_python_test(block.encoder_forward.ckpt
   "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_spec.py"
   --spec encoder_forward --exe "$<TARGET_FILE:df_encoder_forward_ckpt_exec>")

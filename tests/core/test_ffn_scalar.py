@@ -3,6 +3,7 @@
 
 import argparse
 import dataclasses
+import os
 import re
 import subprocess
 import sys
@@ -78,10 +79,15 @@ def parse(case, line):
     return result
 
 
-def execute(cases, extra=()):
+def execute(cases, extra=(), env=None, unset=()):
+    environment = None
+    if env is not None or unset:
+        environment = {key: value for key, value in os.environ.items() if key not in unset}
+        if env:
+            environment.update(env)
     process = subprocess.run([str(EXE), *extra],
                              input="".join(case.line() + "\n" for case in cases),
-                             text=True, capture_output=True, timeout=3600)
+                             text=True, capture_output=True, timeout=3600, env=environment)
     if process.returncode or process.stderr:
         raise AssertionError(f"executor failed {process.returncode}: {process.stderr[-2000:]}")
     lines = process.stdout.splitlines()
@@ -184,6 +190,23 @@ class EnvironmentTests(unittest.TestCase):
                 with self.subTest(mode=mode, status=status):
                     self.assertEqual(execute(cases, (f"--mxcsr={mode}", f"--status={status}")),
                                      [result, result])
+
+    def test_row_parallel_matches_serial_at_every_worker_split(self):
+        args, kwargs, result = baselines()[0]
+        cases = (Case("ordinary", args, kwargs), Case("trace", args, kwargs, trace=True))
+        variables = ("DF_EXPERT_ROW_PARALLEL", "DF_EXPERT_ROW_WORKERS")
+        serial = execute(cases, unset=variables)
+        self.assertEqual(serial, [result, result])
+        for workers in ("1", "2", "3", "5", "256"):
+            with self.subTest(workers=workers):
+                self.assertEqual(execute(cases, env={"DF_EXPERT_ROW_PARALLEL": "1",
+                                                     "DF_EXPERT_ROW_WORKERS": workers},
+                                         unset=variables),
+                                 serial)
+        with self.subTest(workers="default"):
+            self.assertEqual(execute(cases, env={"DF_EXPERT_ROW_PARALLEL": "1"},
+                                     unset=variables),
+                             serial)
 
 
 SUITES = {"parity": (ParityTests,), "wiring": (WiringTests,),
