@@ -1,4 +1,4 @@
-# BUILD.md — CPU-only 构建与测试契约
+# BUILD.md — CPU 构建、运行与测试契约
 
 本页归档 C++ 构建契约、操作命令、支持环境与测试运行入口；数值规格见 [QUANT](QUANT.md)、[FFN](FFN.md)、[ATTENTION](ATTENTION.md)、[BLOCK](BLOCK.md)。
 
@@ -46,6 +46,19 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 越界与未定义行为检查配置把三处换为 `cpu-asan`：Debug，`DF_SANITIZE=ON`、`DF_TEST_SCOPE=quant`，只构建 quant 生产库与测试执行器，只注册 quant C++ 测试与其编译选项检查。测试 preset 设 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，任何 sanitizer 报告使对应测试失败。依赖 GCC 自带的 libasan/libubsan，实测于 §1 的 GCC 15.2.0；工具链缺这些库时构建失败，不 skip。[D][代码][实测]
 
 仓库纪律独立检查：分支增量用 `python3 tools/check_repo.py --range <base>..<tip> --strict`；合入后的范围用 `<merge>^1..<merge>`，包含合并提交与版本递增。`--audit --strict` 检查治理起点以来全部提交。Oracle / Bench trailer 的路径按所属提交的 Git 树解析，Bench 必须是 `bench/results/` 下的目录；后续删除或改名不影响历史有效性，未提交文件不构成提交证据。[代码]
+
+### 3.1 token-id 模型运行器
+
+`df_model_run` 读取固定模型 checkpoint 与 §7.6 生成的 Engram 三表；加载对象持有只读映射和 `wo_a` 的 BF16 转换缓冲，生命周期覆盖模型会话。专家保持压缩格式，Engram 逐 token 读取两层选中行。[代码]
+
+```bash
+cmake --build --preset cpu-release --target df_model_run
+build/cpu-release/src/program/df_model_run \
+  --checkpoint <snapshot> --engram-tables <engram_tables.bin> \
+  --tokens 3 --capacity 3 --generate 2 --logits <new-logits.bin>
+```
+
+`--tokens` 为逗号分隔的十进制 token id；`--generate` 为提示序列后的额外贪心回喂次数，容量覆盖两者总步数。stdout 每步输出一行 JSON：`position` 为执行后的 1-based 位置，另含 `token_id` 与 `greedy_token`。可选 `--logits` 向新文件依次写入每步完整词表的 little-endian uint32 位模式，无文件头；已有文件拒绝覆盖。运行失败写 stderr 并非零退出。[代码]
 
 ## 4. target 契约
 
@@ -192,8 +205,11 @@ python3 tools/ckpt_check.py <spec> --checkpoint <snapshot> --exe <ckpt exec> [--
 | `encoder_forward` | layer.14 Engram → ratio-2 Full Block → layer.15 Reuse Block；合成全 20 层空 5 步/127 预填 3 步 | `df_encoder_forward_ckpt_exec` | 3 |
 | `model_io` | embedding 代表行 → 人工 residual/pre 的最终 hc_pre / norm / 128 个分散 head 行 | `df_model_io_ckpt_exec` | 1 |
 | `engram_lookup` | token→层 1/14 行号、原始码/scale 与 BF16 反量化 | `df_engram_lookup_exec` | 5 |
+| `model_runner` | 真实 token → 自动供行 → 完整主干 → 全词表 logits | `df_model_run` | 3（首步数值对照，后两步贪心回喂） |
 
 `engram_lookup` 的 `--workdir` 先放入 §7.6 生成的 `engram_tables.bin`；spec 从 index 绑定两层码/scale 张量，只读取固定短序列的选中行，报告记录行载荷字节数和三表工件 hash。数值消费组合复用小尺寸 parity。[代码]
+
+`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照全部三步。[代码]
 
 - spec 先按 index 与 shard 头部绑定张量（名称、dtype、shape 须与布局一致），只读所需区间，不修改 checkpoint；wo_a 由执行器转换为 BF16 后以 `ref/dequant` 分带复算。同一输入只计算一次参照，供多个 `--exe` 与普通 / trace 模式共享，逐字段位级比较（hidden 等字段按 spec 用 NaN 类比较）。
 - 报告记录 `version`、`git_sha`、`dirty`（仅已跟踪文件）、步数、形状、比较元素数与墙钟；`model_io` 另记录抽样行号和子集贪心范围，按行读取首尾载荷。报告属生成物，不入库。退出码 0 为通过，1 为失败。参照含完整专家表的 spec 以 bytes 承载 FP4 权重，避免整数展开耗尽内存。

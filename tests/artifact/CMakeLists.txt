@@ -1,0 +1,53 @@
+# P0080 small-model artifact acceptance: real safetensors loading, automatic
+# Engram supply, complete multi-step parity, one public/internal boundary target
+# and the CLI protocol smoke. Fixtures are created by the Python driver; the
+# model_runner spec only consumes the checkpoint and workdir/engram_tables.bin.
+
+add_executable(df_model_runner_exec model_runner_exec.cpp)
+target_include_directories(df_model_runner_exec PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/artifact"
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_model_runner_exec PRIVATE
+  df_artifact df_cxx_baseline df_sanitize)
+
+add_executable(df_model_artifact_contract model_artifact_contract.cpp)
+target_include_directories(df_model_artifact_contract PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/artifact"
+  "${PROJECT_SOURCE_DIR}/src/block"
+  "${PROJECT_SOURCE_DIR}/src/attn"
+  "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(df_model_artifact_contract PRIVATE
+  df_artifact df_cxx_baseline df_sanitize)
+
+if(DF_SANITIZE)
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+    OUTPUT_VARIABLE _artifact_asan_library OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+endif()
+
+# Python drivers spawn these executables; the sanitizer wrapper makes leak
+# detection active in the child exactly as the block model tests do.
+foreach(_target IN ITEMS df_model_runner_exec df_model_artifact_contract df_model_run)
+  set(_artifact_${_target} "$<TARGET_FILE:${_target}>")
+  if(DF_SANITIZE)
+    set(_artifact_${_target} "${CMAKE_CURRENT_BINARY_DIR}/${_target}_sanitized")
+    file(GENERATE OUTPUT "${_artifact_${_target}}" CONTENT
+      "#!/bin/sh\nexport LD_PRELOAD=\"${_artifact_asan_library}\"\nexport ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86\nexport UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1\nexec \"$<TARGET_FILE:${_target}>\" \"$@\"\n"
+      FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+  endif()
+endforeach()
+
+df_add_python_test(artifact.model.contract
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_artifact.py"
+  --suite contract --exe "${_artifact_df_model_artifact_contract}")
+
+df_add_python_test(artifact.model_runner.test_shape
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_artifact.py"
+  --suite parity --exe "${_artifact_df_model_runner_exec}")
+set_tests_properties(artifact.model_runner.test_shape PROPERTIES LABELS golden)
+
+df_add_python_test(artifact.cli.smoke
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_cli.py"
+  --run "${_artifact_df_model_run}" --runner "${_artifact_df_model_runner_exec}")
