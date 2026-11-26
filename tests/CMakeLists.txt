@@ -82,6 +82,7 @@ df_add_python_test(tools.check_repo "${PROJECT_SOURCE_DIR}/tests/tools/test_chec
 df_add_python_test(tools.check_compile_flags "${PROJECT_SOURCE_DIR}/tests/tools/test_check_compile_flags.py")
 df_add_python_test(tools.ckpt_inventory "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_inventory.py")
 df_add_python_test(tools.engram_tables "${PROJECT_SOURCE_DIR}/tests/tools/test_engram_tables.py")
+df_add_python_test(tools.text_codec "${PROJECT_SOURCE_DIR}/tests/tools/test_text_codec.py")
 
 # D0061: tests measured over 60 s at 0.1.73; fast presets exclude this label.
 # Only tests registered in this directory; subtree tests label themselves.

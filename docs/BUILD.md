@@ -26,10 +26,12 @@ CMake 只接受 GCC 与 Linux x86_64，其余在 configure 时 FATAL_ERROR；该
 CMake、CTest 与 Ninja 装入运行测试的同一 conda 环境，经 conda 或 pip 安装，同一工具不混用两种来源；构建本身不联网、不自动安装，工具缺失时 configure 失败。[D] 实测环境的安装命令：
 
 ```bash
-python3 -m pip install cmake ninja
+python3 -m pip install cmake ninja tokenizers==0.22.1
 ```
 
 换用其他 conda 环境即换用其中的工具版本，须重新验证后才扩展本页支持声明。[D]
+
+P0081 文本编码工具及 `tools.text_codec` 黄金回归使用 `tokenizers==0.22.1`。CTest 使用 configure 时选定的 Python；依赖装在独立环境时传 `-DPython3_EXECUTABLE=/absolute/path/to/python`。测试自行创建小词表工件，缺依赖时报错，不跳过编码对照；引擎 C++ target 不链接 tokenizer。[代码]
 
 ## 3. 命令
 
@@ -159,6 +161,19 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 模型定向入口为 `-R '^block\.model_(io|forward)(\.|$)'`：首尾 parity / 八模式 environment、薄 ref 接线、完整模型空历史两步 parity、公共 consumer/contract 与合成 `model_io.ckpt`。模型长测标 `golden`；ASan 配置由 CMake 生成 C++ 启动包装，预载仅作用于 C++，Python/CTest 保持原环境。[代码]
 
 Engram 供行的定向入口为 `-R '^(attn\.engram_lookup\.|attn\.engram\.scalar\.|tools\.engram_tables$)'`。新路径是一组整数 parity 与公共 consumer/contract；`attn.engram_lookup.reference` 验收 Python 选行参照，`tools.engram_tables` 只用标准库检查工件与素数布局。供行、原始行/BF16 及小尺寸消费组合共用 `test_engram_lookup.py`，支持重复 `--exe` 共享参照。ASan 使用 CMake 生成的 C++ 子进程包装。[代码]
+
+P0081 文本工具的定向入口为 `-R '^tools\.text_codec$'`，依赖见 §2。`tests/tools/test_text_codec.py` 对照固定渲染字节、小词表 token ids、解码结果与 CLI 拒绝输入，不读取模型权重或官方镜像。[代码]
+
+```bash
+python3 tools/text_codec.py encode --tokenizer /path/to/tokenizer.json --text '你好' --ids-format csv
+python3 tools/text_codec.py chat --tokenizer /path/to/tokenizer.json --messages messages.json \
+  --thinking-mode thinking --reasoning-effort high
+python3 tools/text_codec.py decode --tokenizer /path/to/tokenizer.json --ids-file ids.json --keep-special-tokens
+python3 tests/tools/test_text_codec.py
+ctest --preset cpu-debug -R '^tools\.text_codec$' --output-on-failure --no-tests=error
+```
+
+`--tokenizer` 必须由调用方指定。`encode` 不自动补 BOS/EOS；`chat` 输入为消息数组或含 `messages` 的对象，支持 system/user/assistant 文本、`reasoning_content`、`wo_eos`。默认 thinking、effort high、丢弃历史推理、添加 BOS 与适用的生成前缀；`--no-drop-thinking` 保留历史推理，`--no-generation-prompt` 关闭末尾生成前缀。effort 接受 1–100 或 low/high/max，遵循官方 `encoding.py` 文本规则。JSON 编码输出可换 `--ids-format csv`；`decode` 默认保留特殊 token，`--skip-special-tokens` 按 tokenizer 工件的特殊标记跳过。文件输入用 `-` 读取标准输入，解码输出不额外添加换行；工具调用、多模态和其他未支持字段返回 CLI 错误。[代码]
 
 ### 7.6 构建期生成物
 
