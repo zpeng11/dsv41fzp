@@ -11,7 +11,8 @@
 // Matrix payloads have exact row-major packed-weight and scale lengths. Caller-owned
 // workspace capacities cover both activation-quantization boundaries and all H-element
 // BF16 bridge tensors. Out holds at least D BF16 elements and only that prefix is written.
-// No dynamic storage is allocated and descriptors are snapshotted by value.
+// Descriptors are snapshotted by value. The default serial path allocates no dynamic
+// storage; opt-in row workers may allocate OS thread resources (see docs/BUILD.md).
 //
 // Metadata, capacities, byte counts and storage separation are checked before content;
 // finite input, finite optional route weight and all matrix scales are checked before the

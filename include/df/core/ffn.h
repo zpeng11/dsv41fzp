@@ -13,7 +13,8 @@
 // capacities are preconditions checked by the df::block entries; each stage checks
 // the encodings it consumes, so a failure may change workspace prefixes only, while
 // output is written by hc_post after every earlier stage succeeds. The successful
-// numerical path allocates no storage.
+// default serial path allocates no storage; opt-in expert row workers may allocate OS
+// thread resources (see docs/BUILD.md).
 namespace df::core {
 
 struct FfnWorkspace {
