@@ -1,7 +1,7 @@
 ---
 id: P0080
 title: 真实权重最小模型运行器与首步全模型对照
-status: active
+status: completed
 created: 2026-11-25
 updated: 2026-11-26
 decisions: [D0060, D0061]
@@ -50,6 +50,6 @@ followups: []
 
 ## 收尾
 
-- 验收或停止依据：全部验收项通过；保留 active 至提交收尾，随后人工合入评审。
+- 验收或停止依据：全部验收项通过，2026-11-26 用户批准合入；实现 ff0ac45 与已验源码摘要一致，证据见 scratch/p0080-validation/final-source-manifest.json。
 - 知识处置：docs/BUILD.md §3.1、§7.7；docs/MODEL.md §4。
-- 剩余义务：无验收遗留；提交与合入待用户授权。
+- 剩余义务：无。

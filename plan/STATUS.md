@@ -12,11 +12,10 @@
 - ratio-1 层：Full / Reindex / Reuse 完整 Block；layer.20→39 解码器 session 自持状态与工作区，支持连续单 token 前向，全部 Reindex 借用同一步 Full 候选池，Reuse 消费本组选择。
 - 模型级前向：`ModelSession` 从 token id 与显式 Engram 行材料连续推进至完整 logits / 贪心 token；小尺寸完整层序两步 parity 与真实首尾抽样对照通过（[P0078](p0078-model-forward.md)）。
 - Engram 自动供行：三表离线生成；`EngramLookup` 连续选行并读取两层原始材料，失败保留历史与结果。小尺寸消费组合与真实两层五 token 行/BF16 对照通过（[P0079](p0079-engram-lookup.md)）。
-- 工作树运行器：`ModelArtifact` 加载固定 checkpoint，`df_model_run` 自动供行并贪心回喂；小尺寸三步 parity 与真实全主干首步完整 logits 对照通过（[P0080](p0080-model-runner.md)）。CUDA 路径、目标机验证与性能基线尚未开始。
+- 模型运行器：`ModelArtifact` 加载固定 checkpoint，`df_model_run` 自动供行并贪心回喂；小尺寸三步 parity 与真实全主干首步完整 logits 对照通过（[P0080](p0080-model-runner.md)）。CUDA 路径、目标机验证与性能基线尚未开始。
 
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
-| [P0080 — 真实权重最小模型运行器](p0080-model-runner.md) | active | 验收通过，证据与领域页已同步；待提交收尾及人工合入评审 |
