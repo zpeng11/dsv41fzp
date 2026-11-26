@@ -1,7 +1,7 @@
 ---
 id: P0082
 title: CPU FP4 专家矩阵投影的可切换行级并行
-status: active
+status: completed
 created: 2026-11-26
 updated: 2026-11-26
 decisions: [D0060, D0061]
@@ -55,8 +55,10 @@ followups: []
 - Release 全量：220/221，2361.98 s；旧测试桥协议不匹配的 `quant.expert.parallel` 刷新后复验通过，2.81 s。日志 `scratch/p0082-validation/{ctest-release-all,rerun-final}.log`。
 - 真实单步：`ratio1_full_block` 128432 次比较通过，2549.4 s；共享参照供串行/8-worker × ordinary/trace，执行器逐次校验线程创建计数；最终串行 0、并行 126。报告与 manifest：`scratch/p0082-validation/real/`。
 
+- 2026-11-26 · f221ccf · expert 与直接下游定向 CTest · 13/13 通过，41.85 s；scratch/p0082-validation/preclose-directed.log。
+
 ## 收尾
 
 - 验收或停止依据：实现、黄金回归、组级 sanitizer 与开关两侧测量完成；全量初轮失败项均已定向复验通过。
 - 知识处置：docs/FFN.md §6 行并行事实；docs/BUILD.md §3/§7.3 开关、测量及 sanitizer 复现；公共头与 docs/BLOCK.md 同步资源语义。
-- 剩余义务：实现与收尾提交、最终合入基线门禁及人工合入关口；当前保留 active。
+- 剩余义务：无能力验收遗留；2026-11-26 用户批准合入，最终组合基线定向门禁在合并提交前执行。
