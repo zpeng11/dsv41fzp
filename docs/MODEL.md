@@ -256,7 +256,7 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 | 双层前向 layer.0→1 | `two_layer_forward` | `two_layer_forward` | `two_layer_forward`（layer.0→1，p=65 单步） | 未绑定视觉 bias |
 | 完整解码器 layer.20→39 | `decoder_group`、`reindex_block` | `DecoderGroupSession`（内部 Full/Reindex/Reuse Block） | `decoder_forward`（layer.20→25，默认 1 步）；`ratio1_reuse_block` 保留四层对照 | 二十层小尺寸连续 parity；真实六层，固定模型形状，无跨层回滚 |
 | 完整编码器 layer.0→19 | `encoder_group` | `EncoderGroupSession`（内部 ratio-2 Full/Reuse Block、Engram 与 SWA Block） | `encoder_forward`（layer.14→15，默认 3 步） | 真实权重仅 pair；全 20 层见 `encoder_group` 空 5 与 127 预填 3 步 |
-| 模型首尾与完整单 token 前向 | `model_io`、`model_forward` | `ModelSession` | `model_io`（embedding 代表行、最终折叠/norm、128 个分散 head 行） | 完整链小尺寸两步；Engram 行显式给定，真实对照为人工 residual/pre 与词表子集，贪心仅在该子集内比较 |
+| 模型加载与完整前向 | `model_io`、`model_forward`、`engram_lookup` | `ModelArtifact`、`ModelSession`、`df_model_run` | `model_runner`（真实 token 3、自动供行、全主干首步完整 logits / 贪心）；`model_io` 保留首尾抽样 | 小尺寸三步完整 parity；真实后两步为贪心回喂运行与 argmax 检查 |
 | ratio-2 Compressor | `compressor` | `compressor_step` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 双路压缩 KV | `compressed_kv` | `compressed_kv` | `ratio2_full_reuse`（layer.2→3，5 步） | — |
 | ratio-2 Full Indexer | `full_indexer` | `full_indexer` | `ratio2_full_reuse`（layer.2→3，5 步） | 不足 top-k 时全选，截断只有合成证据 |
@@ -278,16 +278,16 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 - **环境与平台**：结论限 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上的 CPU scalar。C++ 入口在八模式 MXCSR 下保持调用方完整 MXCSR（代表模式，非全部输入交叉）；Python 参照只保证结果不依赖舍入与 FTZ/DAZ，不承诺完整 MXCSR。未验证 SIMD/CUDA、官方 GPU 逐位等价与性能。
 - **小尺寸 parity**：C++ 对 `ref/` 的逐位对照在缩小维度（典型 D/R/O=32、L/I=64 或 96、FFN 中间维 32 与九专家）、代表位置与代表历史长度上进行；完整模型形状的公共入口只以零或共享权重做消费 smoke，不是完整权重 parity。SWA 满窗、top-k 512、2048 块与候选池上限等边界由合成或虚拟历史覆盖。
-- **真实权重样本**：输入为人工有限 BF16 残差与显式非默认 pre，不是模型真实激活；除 layer.0→1、layer.20→23、layer.20→25 与 layer.14→15 连续入口外，各层输入彼此独立，不是跨层连续 hidden。历史至多 5 步，ratio-1 候选池为单块且全选，均未跨上述截断边界；所测样本未出现自然 Inf/NaN 极值。完整专家表绑定不等于全部专家求值。
+- **真实权重样本**：`model_runner` 从真实 token 3 的空状态产生全主干真实激活，首步完整 logits 对照通过；随后两步验证连续贪心运行。其余层组 spec 使用人工有限 BF16 残差与显式 pre，连续层链见覆盖矩阵。历史至多 5 步，ratio-1 候选池为单块且全选，均未跨上述截断边界；所测样本未出现自然 Inf/NaN 极值。完整专家表绑定不等于全部专家求值。
 - **失败与检出**：非有限中间值、晚失败与认证预算耗尽多为注入，只证失败保护，不证明自然全链可达；错误接线变体可能只改变接缝或状态载荷，残差差异可被 BF16 舍入吸收。调用方提供的历史、共享材料与状态不做来源认证。
 
 量化路径与端到端：W4A16 decode 默认规划不变。K-E1 实现 parity 与相对官方 FP8 dynamic 路径的质量偏差分别验收；后者须从共同的量化前激活覆盖动态量化链并记录环境，不能以路径差异本身代替质量测量。K-E2 整数改写须相对官方路径独立验证。双 arch 顶层锁按冻结 prompt 集独立验收 sm80/sm120 端到端贪心逐 token 一致，不由局部参照保证。§2.9 三项 **[R]** 特性无参考实现，只能靠质量门禁三件套（困惑度 / needle / 贪心 parity）与官方 API 输出对照验证。Engram 三表（token_map/multipliers/primes）与官方逐位一致是 §2.6 不变量的硬要求。
 
 尚未覆盖：
 
-- **完整模型验证**：真实 token 激活的全权重端到端对照、随机采样与官方实现端到端一致；完整 CPU 数值链的小尺寸覆盖见上表。
+- **完整模型验证**：真实多步 logits 数值对照、随机采样与官方实现端到端一致；CPU 全主干真实首步及小尺寸多步覆盖见上表。
 - **状态与 prefill**：会话持久化/恢复、batch、编码器-only prefill 与 SWA Bounded Replay；模型 session 自持完整层序的连续单 token 状态。
-- **其他路径**：DSpark、视觉塔与 `bias_vl` 的真实路径、全模型生产 artifact 加载器与 checkpoint 转换。
+- **其他路径**：DSpark、视觉塔与 `bias_vl` 的真实路径、离线 pack 转换。
 - **加速与目标机**：SIMD/CUDA kernel、K-E1/K-E2、官方 GPU 设备仲裁，以及 [HARDWARE](HARDWARE.md) 目标机上的运行与性能。
 
 ## 5. 采样建议（官方）

@@ -15,6 +15,7 @@ if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(core)
   add_subdirectory(attn)
   add_subdirectory(block)
+  add_subdirectory(artifact)
 endif()
 
 if(DF_TEST_SCOPE STREQUAL "quant")
