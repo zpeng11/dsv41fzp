@@ -126,6 +126,7 @@ reconstruct: y = RBF16(R32(decode_E2M1(a) * S))
 
 - **C++ 入口**：`df::quant`，库 `df_quant`；头文件为 `codec.h`、`dequant.h`、`compute.h`（两种点积）、`act_quant.h`、`fp4_act_quant.h`、`linear.h`、`fp8_linear.h`。调用方提供连续存储与输出缓冲，库不分配；非法参数抛 `std::invalid_argument`，元数据计数溢出抛 `std::overflow_error`，失败时输出不变。
 - **数值路径**：全部以定宽整数位运算构造，不执行宿主浮点运算，不读写调用方浮点环境。在 [BUILD §1](BUILD.md#1-支持环境) ENV-A 上，所有入口在 [BUILD §7](BUILD.md#7-测试清单) 的八模式 MXCSR（含状态位预置）下与 `ref/` 逐位一致且完整 MXCSR 不变；上溢用例 `-448 × 2^127` 在向上舍入下仍为 `-inf`，次正规乘积与 E8M0 `0x00` scale 不被 FTZ/DAZ 冲刷。
+- **FP4 乘积查表**：`DF_EXPERT_PRODUCT_LOOKUP=1` 在共用点积核心用 E4M3FN 与 E2M1 幅值码索引只读表，乘积符号（含零）单独恢复。表由生产 scalar 的格式解码与乘法生成；逐项 R32 加法、两次有序 scale 乘法与跨块累加不变。默认 scalar、普通/bound/trace 分发与运行入口见 [BUILD §3.4](BUILD.md#34-cpu-fp4-专家乘积查表)。[代码]（P0084）
 - **独立期望**：参照测试以标准库 `Fraction` 位域定义、精确算术与相邻格点 RNE 构造期望，不调用被测 helper；C++ 测试以 `ref/` 为上一级。
 - **格式契约版本**：`format_contract_version()` 返回 `src/quant/contract.h` 常量，与引擎 `VERSION` 独立；位模式、零符号、打包次序或失败契约变化时递增。当前值：
 

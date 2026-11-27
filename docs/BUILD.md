@@ -98,6 +98,21 @@ python3 tools/text_generate.py \
 
 P0083 ENV-A 实测（`0.1.82+dirty`）：固定两 prompt + 两回喂，串行/3-worker 外层墙钟 1889.56/1281.23 s，峰值 RSS 约 40.41 GiB，两侧完整 logits 相同。顺序单次、未驱逐缓存；分项、环境、复现与适用范围见 [基线记录](../bench/results/2026-11-27-p0083-text-generation-baseline/README.md)。本轮未改动组全回归 Debug/Release 分别 6245.78/4210.74 s，artifact 黄金测试分别 749.05/333.15 s，模型组与 artifact 组 ASan 分别 1791.79/1279.31 s；构建与测量分开计时。[实测]
 
+### 3.4 CPU FP4 专家乘积查表
+
+`DF_EXPERT_PRODUCT_LOOKUP=1` 启用 FP4 专家分组点积的乘积查表；未设置或其他值保留生产 scalar 路径。普通、construction-bound、线性层与 trace 共用该分发，可与 §3.2 行并行组合；进程执行期间环境变量须保持稳定。[代码]（P0084）
+
+```bash
+DF_EXPERT_PRODUCT_LOOKUP=1 DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
+  ctest --preset cpu-release -R 'quant\.(compute|linear|expert)|core\.(moe|full_moe|ffn)' --output-on-failure
+```
+
+查表首次调用初始化进程共享只读表，初始化和后续计算均使用整数位运算。逐项加法、两个 scale 的乘法顺序和跨块累加仍由生产 scalar 算术完成。[代码]
+
+开关两侧微基准与复现入口：[2026-11-27 P0084](../bench/results/2026-11-27-p0084-product-lookup/README.md)（ENV-A、0.1.82+dirty），包含普通/bound、固定 1/2/4 worker 的稳态与进程首次调用测量。[实测]
+
+`bench/p0083_text_baseline.py --comparison product-lookup --workers 3` 复用 §3.3 文本入口，固定行并行，只切换查表；默认 `--comparison row` 则固定查表关闭。共享 `/tmp/dsv41fzp-benchmark.lock` 的 `flock` 用于独占测量窗口。[代码] P0084 ENV-A、0.1.83 实测四步短文本：scalar/lookup 墙钟 1269.555/1147.313 s，完整 logits 相同；顺序单次、未驱逐页缓存，分项、环境与复现见 [端到端记录](../bench/results/2026-11-27-p0084-text-lookup/README.md)。[实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]

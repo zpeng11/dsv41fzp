@@ -2,7 +2,10 @@
 
 #include "detail.h"
 
+#include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <stdexcept>
 #include <type_traits>
@@ -73,11 +76,33 @@ void check_contents(std::span<const std::uint8_t> a_codes, std::span<const std::
   }
 }
 
-// The single computation core behind the public entries (trace == nullptr) and the
-// private trace connection; recording never feeds back into the arithmetic.
-std::uint32_t grouped_dot(std::span<const std::uint8_t> a_codes, std::span<const std::uint8_t> w_packed,
+// Magnitude products are exact binary32 values; signs, including signed zero,
+// are restored at lookup. The table uses the production scalar multiplication.
+const std::array<std::uint32_t, 128 * 8>& expert_products() noexcept {
+  static const auto products = [] {
+    std::array<std::uint32_t, 128 * 8> result{};
+    for (std::size_t a = 0; a < 127; ++a) {
+      for (std::size_t w = 0; w < 8; ++w) {
+        result[a * 8 + w] = detail::multiply_finite(
+            detail::e4m3fn_bits(static_cast<std::uint8_t>(a)),
+            detail::e2m1_bits(static_cast<std::uint8_t>(w)));
+      }
+    }
+    return result;
+  }();
+  return products;
+}
+
+// Both paths keep the scalar additions and ordered scale multiplications;
+// recording never feeds back into the arithmetic.
+template <bool Lookup>
+std::uint32_t grouped_dot_impl(std::span<const std::uint8_t> a_codes, std::span<const std::uint8_t> w_packed,
                           std::span<const std::uint8_t> scale_a, std::span<const std::uint8_t> scale_b,
                           const detail::DotTrace* trace) noexcept {
+  const std::uint32_t* products = nullptr;
+  if constexpr (Lookup) {
+    products = expert_products().data();
+  }
   std::uint32_t acc = 0;
   for (std::size_t j = 0; j < a_codes.size() / kGroup; ++j) {
     std::uint32_t dot = 0;
@@ -85,8 +110,15 @@ std::uint32_t grouped_dot(std::span<const std::uint8_t> a_codes, std::span<const
       const std::size_t index = kGroup * j + r;
       const std::uint8_t byte = w_packed[index / 2];
       const std::uint8_t nibble = index % 2 == 0 ? byte & 0xFu : byte >> 4;
-      const std::uint32_t product =
-          detail::multiply_finite(detail::e4m3fn_bits(a_codes[index]), detail::e2m1_bits(nibble));
+      std::uint32_t product;
+      if constexpr (Lookup) {
+        const std::uint8_t code = a_codes[index];
+        const std::uint32_t sign = static_cast<std::uint32_t>((code >> 7) ^ (nibble >> 3)) << 31;
+        product = products[(code & 0x7Fu) * 8 + (nibble & 7u)] | sign;
+      } else {
+        product = detail::multiply_finite(detail::e4m3fn_bits(a_codes[index]),
+                                          detail::e2m1_bits(nibble));
+      }
       dot = detail::add_fp32(dot, product);
       if (trace != nullptr) {
         trace->products[index] = product;
@@ -104,6 +136,16 @@ std::uint32_t grouped_dot(std::span<const std::uint8_t> a_codes, std::span<const
     }
   }
   return acc;
+}
+
+std::uint32_t grouped_dot(std::span<const std::uint8_t> a_codes, std::span<const std::uint8_t> w_packed,
+                          std::span<const std::uint8_t> scale_a, std::span<const std::uint8_t> scale_b,
+                          const detail::DotTrace* trace) noexcept {
+  const char* enabled = std::getenv("DF_EXPERT_PRODUCT_LOOKUP");
+  if (enabled != nullptr && std::strcmp(enabled, "1") == 0) {
+    return grouped_dot_impl<true>(a_codes, w_packed, scale_a, scale_b, trace);
+  }
+  return grouped_dot_impl<false>(a_codes, w_packed, scale_a, scale_b, trace);
 }
 
 template <class Out>

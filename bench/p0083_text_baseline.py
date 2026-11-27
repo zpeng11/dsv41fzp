@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P0083 fixed-text CPU baseline; run both row-dispatch modes without an oracle."""
+"""P0083/P0084 fixed-text CPU comparison of row dispatch or product lookup."""
 
 import argparse
 import hashlib
@@ -51,6 +51,8 @@ def main():
                         help="new directory for raw results and manifest")
     parser.add_argument("--cpus", default="0,2,4")
     parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--comparison", choices=("row", "product-lookup"), default="row",
+                        help="P0083 row dispatch or P0084 lookup at fixed row workers")
     parser.add_argument("--text", default="Hello world")
     parser.add_argument("--capacity", type=int, default=4)
     parser.add_argument("--generate", type=int, default=3)
@@ -83,8 +85,17 @@ def main():
     for key, value in expected.items():
         if not re.search(rf"^#define {key} {re.escape(value)}$", build_version, re.M):
             parser.error(f"build/runtime metadata mismatch: {key}")
+    lookup_comparison = args.comparison == "product-lookup"
+    modes = ("scalar", "lookup") if lookup_comparison else ("serial", "parallel")
+    mode_environment = {
+        mode: {"DF_EXPERT_ROW_PARALLEL": "1" if lookup_comparison or mode == "parallel" else "0",
+               "DF_EXPERT_ROW_WORKERS": str(args.workers),
+               "DF_EXPERT_PRODUCT_LOOKUP": "1" if mode == "lookup" else "0"}
+        for mode in modes
+    }
     manifest = {
-        "plan": "P0083", "version": version + ("+dirty" if status else ""),
+        "plan": "P0084" if lookup_comparison else "P0083",
+        "comparison": args.comparison, "version": version + ("+dirty" if status else ""),
         "git_sha": sha, "build_dir": str(args.build_dir),
         "build_version": build_version,
         "dirty": bool(status), "git_status": status,
@@ -101,21 +112,20 @@ def main():
         "compiler_path": cache_values["CMAKE_CXX_COMPILER"],
         "compiler": capture([cache_values["CMAKE_CXX_COMPILER"], "--version"]),
         "cmake": capture(["cmake", "--version"]),
-        "row_environment": {"serial": {"DF_EXPERT_ROW_PARALLEL": "0"},
-                            "parallel": {"DF_EXPERT_ROW_PARALLEL": "1"},
-                            "DF_EXPERT_ROW_WORKERS": str(args.workers)},
+        "mode_environment": mode_environment,
         "sources_sha256": {name: digest(ROOT / name) for name in (
             "tools/text_generate.py", "tools/text_codec.py",
-            "src/program/model_runner.cpp", "src/quant/expert.cpp")},
+            "src/program/model_runner.cpp", "src/quant/expert.cpp", "src/quant/compute.cpp",
+            "bench/p0083_text_baseline.py")},
         "text": args.text, "capacity": args.capacity, "generate": args.generate,
         "cache_policy": "Fresh process per mode; shared filesystem/page cache uncontrolled; "
-                        "no cache eviction or warmup. Serial precedes parallel.",
+                        f"no cache eviction or warmup. {modes[0]} precedes {modes[1]}.",
         "oracle": "No reference computation in timed runs.",
         "before": environment(), "runs": [],
     }
     write_json(args.output / "input.json", manifest)
     outputs = []
-    for mode in ("serial", "parallel"):
+    for mode in modes:
         command = ["taskset", "-c", args.cpus, sys.executable,
                    str(ROOT / "tools/text_generate.py"),
                    "--runner", str(args.runner), "--checkpoint", str(args.checkpoint),
@@ -125,8 +135,7 @@ def main():
                    "--metrics", str(args.output / f"{mode}.metrics.json"),
                    "--logits", str(args.output / f"{mode}.logits.bin")]
         env = os.environ.copy()
-        env["DF_EXPERT_ROW_PARALLEL"] = "1" if mode == "parallel" else "0"
-        env["DF_EXPERT_ROW_WORKERS"] = str(args.workers)
+        env.update(mode_environment[mode])
         before = environment()
         start = time.perf_counter()
         with (args.output / f"{mode}.json").open("x") as stdout, \
@@ -153,7 +162,7 @@ def main():
     manifest["after"] = environment()
     write_json(args.output / "manifest.json", manifest)
     if not manifest["matching_tokens"] or not manifest["matching_logits"]:
-        print("row-dispatch modes produced different outputs", file=sys.stderr)
+        print(f"{args.comparison} modes produced different outputs", file=sys.stderr)
         return 1
     return 0
 
