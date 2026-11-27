@@ -28,7 +28,8 @@ inline constexpr std::size_t kExperts = 8;
 inline constexpr std::size_t kC = 24;
 inline constexpr std::size_t kJ = 256;
 inline constexpr std::size_t kVocabulary = 32;
-inline constexpr std::size_t kSteps = 3;
+// P0083 schedule: two prompt tokens plus two greedy feedback steps.
+inline constexpr std::size_t kSteps = 4;
 
 inline block::detail::ModelShape test_shape() {
   return {

@@ -7,6 +7,9 @@ Engram lookup needs no slicing; only rows reachable through the three token
 classes are written. The selection artifact keeps the official
 multipliers and primes, making its header and row sums model exact.
 
+P0083 adds a character tokenizer whose pieces spell ``PROMPT_TEXT`` so the text
+entry can drive the same fixture without a real vocabulary.
+
 The fixture is created here, in tests/artifact; tools only consume the
 checkpoint directory and ``workdir/engram_tables.bin``.
 """
@@ -34,7 +37,11 @@ from tools.ckpt_specs import model_runner  # noqa: E402
 
 TEST_SHAPE = (32, 32, 2, 64, 2, 32, 2, 64, 32, 8, 24, 256, 32)
 DECODER_SHAPE = TEST_SHAPE[:10]
-PROMPT_TOKENS = (3,)
+# P0083: two prompt tokens, then two greedy feedback steps. Selection depends
+# only on compressed ids (the served classes below), so frozen rows cover every
+# four-step history.
+PROMPT_TOKENS = (3, 2)
+PROMPT_TEXT = "AB"
 GENERATE = 2
 STEPS = len(PROMPT_TOKENS) + GENERATE
 ENGRAM_LAYERS = (1, 14)
@@ -196,6 +203,28 @@ def prepare(workdir, shape=TEST_SHAPE, steps=8):
             "layout": tensor_layout}
 
 
+def write_tokenizer(path):
+    """Character-level tokenizer mapping PROMPT_TEXT to PROMPT_TOKENS.
+
+    Ids 0..31 all carry a piece, so every greedy token produced by the test
+    shape decodes; the text entry only needs encode/decode over that vocabulary.
+    ``token_text`` spells the same pieces independently of the tokenizer.
+    """
+    import tokenizers
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers
+
+    if tokenizers.__version__ != "0.22.1":
+        raise RuntimeError("the artifact text consumer requires tokenizers==0.22.1")
+    pieces = {token: piece for piece, token in zip(PROMPT_TEXT, PROMPT_TOKENS)}
+    vocab = {pieces.get(index, f"T{index}"): index
+             for index in range(VOCABULARY)}
+    tokenizer = Tokenizer(models.BPE(vocab=vocab, merges=[]))
+    tokenizer.pre_tokenizer = pre_tokenizers.Split("", behavior="isolated")
+    tokenizer.decoder = decoders.Fuse()
+    tokenizer.save(str(path))
+    return Path(path)
+
+
 def probe_bytes(checkpoint, tensor_layout, name="embed.weight", length=16):
     tensor = ckpt_lib.bind(checkpoint, tensor_layout)[name]
     handle = os.open(tensor.path, os.O_RDONLY)
@@ -218,9 +247,16 @@ def copy_index(source, destination, mutate):
     return destination
 
 
+def token_text(ids):
+    """Expected decode from the fixture pieces, independent of the tokenizer."""
+    pieces = {token: piece for piece, token in zip(PROMPT_TEXT, PROMPT_TOKENS)}
+    return "".join(pieces.get(index, f"T{index}") for index in ids)
+
+
 __all__ = (
     "C", "TOKEN_CLASSES", "DECODER_SHAPE", "ENGRAM_LAYERS", "ENGRAM_ROWS",
-    "GENERATE", "J", "PROMPT_TOKENS", "SCALE", "STEPS", "TEST_SHAPE",
-    "VOCABULARY", "copy_index", "layout", "prepare", "probe_bytes",
-    "write_checkpoint", "write_tables",
+    "GENERATE", "J", "PROMPT_TEXT", "PROMPT_TOKENS", "SCALE", "STEPS",
+    "TEST_SHAPE", "VOCABULARY", "copy_index", "layout", "prepare",
+    "probe_bytes", "token_text", "write_checkpoint", "write_tables",
+    "write_tokenizer",
 )

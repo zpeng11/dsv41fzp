@@ -252,7 +252,9 @@ def load_spec(name):
 def check(spec, checkpoint, exes, steps=None, test_shape=False, workdir=None):
     """绑定、运行 spec 并返回报告字典；对照失败抛 CheckFailure。"""
     shape = spec.TEST_SHAPE if test_shape else spec.MODEL_SHAPE
-    steps = spec.DEFAULT_STEPS if steps is None else steps
+    if steps is None:
+        steps = (getattr(spec, "TEST_DEFAULT_STEPS", spec.DEFAULT_STEPS)
+                 if test_shape else spec.DEFAULT_STEPS)
     source = manifest()
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix=f"ckpt-{spec.NAME}-") as scratch:

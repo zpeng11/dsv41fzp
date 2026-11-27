@@ -1,4 +1,4 @@
-"""P0080 真实 checkpoint 的单 token 全模型运行器逐位对照。
+"""P0080 真实 checkpoint 的全模型运行器逐位对照；P0083 扩展到多 prompt token。
 
 执行器协议 `p0080-model-runner-v1`（每次运行一条命令，stderr 必须为空）：
 
@@ -7,12 +7,13 @@
 
 stdout 每步一行 JSON `{"position", "token_id", "greedy_token"}`；`--logits` 文件按步
 顺序写入每步完整词表的 uint32 小端 logits（steps * vocabulary 个）。`--generate` 是额外
-回喂贪心 token 的步数，总步数 = token 数 + generate。
+回喂贪心 token 的步数，总步数 = prompt token 数 + generate。
 
-Python 侧只算一次首步参照：从空状态经嵌入、20 层编码器组、20 层解码器组与完整 head。
-后续步是执行器自身的贪心回喂，只校验位置、token 链与每步 logits 的 argmax 一致性；
-其数值状态由小尺寸多步 parity 验收。层参数按需物化，组 metadata 检查会暂存整组参数；wo_a
-按 ref/dequant 的 32 行分带解码为 BF16，head 按行块调用 `ref.model_io.head` 覆盖全词表。
+Python 侧真实形状只算一次首步参照：从空状态经嵌入、20 层编码器组、20 层解码器组与完整
+head。后续步是执行器自身的贪心回喂，只校验位置、token 链与每步 logits 的 argmax 一致性；
+其数值状态由小尺寸多步 parity 验收。小尺寸先按序消费两个 prompt token，再回喂两步，逐步
+完整 logits 全部对照。层参数按需物化，组 metadata 检查会暂存整组参数；wo_a 按
+ref/dequant 的 32 行分带解码为 BF16，head 按行块调用 `ref.model_io.head` 覆盖全词表。
 
 首步参照工件 `model-runner-first-step.{json,bin}` 写入 workdir：manifest 记录
 version / git_sha / dirty、形状、token、checkpoint 分片指纹、Engram 三表 sha256 与
@@ -56,6 +57,12 @@ ARTIFACT = "engram_tables.bin"
 REPORT_STEM = "model-runner-first-step"
 LOGITS_STEM = "model-runner-logits"
 PROMPT_TOKEN = 3
+# P0083 small-shape coverage: two prompt tokens plus two greedy feedback steps.
+# Rows selected over four steps stay reachable for every compressed id.
+TEST_PROMPT_TOKENS = (3, 2)
+TEST_GENERATE = 2
+TEST_STEPS = len(TEST_PROMPT_TOKENS) + TEST_GENERATE
+TEST_DEFAULT_STEPS = TEST_STEPS
 CAPACITY = 16
 HEAD_BLOCK_ROWS = 2048
 ENGRAM_LAYERS = (1, 14)
@@ -369,7 +376,22 @@ def _token(shape):
     return PROMPT_TOKEN
 
 
-def _tables_path(ctx, progress):
+def _prompt_tokens(ctx, steps):
+    """真实形状固定单 token 首步；小尺寸先消费多 token，再留足回喂步数。"""
+    if not ctx.test_shape:
+        return (_token(ctx.shape),)
+    tokens = TEST_PROMPT_TOKENS
+    vocabulary = ctx.shape[12]
+    if any(not 0 <= token < vocabulary for token in tokens):
+        raise lib.CheckFailure("token", "prompt token outside the vocabulary")
+    if steps != len(tokens) + TEST_GENERATE:
+        raise lib.CheckFailure(
+            "argument", f"the small shape runs {len(tokens)} prompt tokens "
+                        f"and {TEST_GENERATE} feedback steps")
+    return tokens
+
+
+def _tables_path(ctx, prompt, progress):
     """真实三表与固定 tokenizer/config 的生成结果相等；小尺寸使用夹具三表。"""
     path = ctx.workdir / ARTIFACT
     tokenizer, config = ROOT / TOKENIZER, ROOT / CONFIG
@@ -387,8 +409,8 @@ def _tables_path(ctx, progress):
         raise lib.CheckFailure("artifact", "pad token differs from the model fact")
     if not ctx.test_shape and len(tables.token_map) != 129_280:
         raise lib.CheckFailure("artifact", "token map does not cover the vocabulary")
-    if not 0 <= PROMPT_TOKEN < len(tables.token_map):
-        raise lib.CheckFailure("artifact", "token map misses the prompt token")
+    if any(not 0 <= token < len(tables.token_map) for token in prompt):
+        raise lib.CheckFailure("artifact", "token map misses a prompt token")
     if not ctx.test_shape:
         with tempfile.TemporaryDirectory(prefix="model-runner-tables-") as work:
             expected = Path(work) / ARTIFACT
@@ -530,16 +552,17 @@ def first_step(ctx, token, tables_path, progress=None):
     return step
 
 
-def _reference_steps(ctx, tables, token, steps, progress):
-    """小尺寸多步参照：每步用自己的贪心 token 与供行历史连续推进。"""
+def _reference_steps(ctx, tables, prompt, steps, progress):
+    """小尺寸多步参照：先按序消费 prompt，再逐步回喂自己的贪心 token。"""
     state, encoder_params, decoder_params = _prepare(ctx, progress)
     lookup = ref_lookup.LookupState(tables)
     result = []
-    for _ in range(steps):
+    for index in range(steps):
+        token = (prompt[index] if index < len(prompt)
+                 else result[-1].greedy_token)
         step, state = _advance(ctx, encoder_params, decoder_params, state,
                                lookup.step(token), token, progress)
         result.append(step)
-        token = step.greedy_token
     return result
 
 
@@ -565,9 +588,10 @@ def _parse_steps(text, prompt, steps, vocabulary):
         greedy.append(record["greedy_token"])
     if positions != list(range(1, steps + 1)):
         raise lib.CheckFailure("mismatch", "step positions")
-    if tokens[0] != prompt:
-        raise lib.CheckFailure("mismatch", f"step 0 token {tokens[0]} != {prompt}")
-    for step in range(1, steps):
+    if tuple(tokens[:len(prompt)]) != tuple(prompt):
+        raise lib.CheckFailure(
+            "mismatch", f"prompt tokens {tokens[:len(prompt)]} != {list(prompt)}")
+    for step in range(len(prompt), steps):
         if tokens[step] != greedy[step - 1]:
             raise lib.CheckFailure(
                 "mismatch", f"step {step} token does not feed back the "
@@ -613,15 +637,18 @@ def check(ctx):
     steps = int(ctx.steps)
     if not 1 <= steps <= CAPACITY:
         raise lib.CheckFailure("argument", f"steps must be within 1..{CAPACITY}")
-    token = _token(shape)
+    prompt = _prompt_tokens(ctx, steps)
+    if len(prompt) > steps:
+        raise lib.CheckFailure("argument", "prompt exceeds the step count")
     progress = lambda message, **_kwargs: print(  # noqa: E731
         f"[model_runner] {message}", file=sys.stderr, flush=True)
-    tables_path, tables = _tables_path(ctx, progress)
+    tables_path, tables = _tables_path(ctx, prompt, progress)
     if ctx.test_shape:
-        expected = _reference_steps(ctx, tables, token, steps, progress)
+        expected = _reference_steps(ctx, tables, prompt, steps, progress)
     else:
-        expected = [first_step(ctx, token, tables_path, progress)]
-    generate = steps - 1
+        expected = [first_step(ctx, prompt[0], tables_path, progress)]
+    generate = steps - len(prompt)
+    tokens_arg = ",".join(str(token) for token in prompt)
     total = 0
     for index, exe in enumerate(ctx.exes):
         logits_path = ctx.workdir / f"{LOGITS_STEM}-{index}.bin"
@@ -629,12 +656,12 @@ def check(ctx):
         text = lib.execute(exe, [
             "--checkpoint", str(ctx.checkpoint),
             "--engram-tables", str(tables_path),
-            "--tokens", str(token), "--capacity", str(CAPACITY),
+            "--tokens", tokens_arg, "--capacity", str(CAPACITY),
             "--generate", str(generate), "--logits", str(logits_path)])
         (ctx.workdir / f"{LOGITS_STEM}-{index}.stdout").write_text(text)
-        total += _compare_runner(ctx, text, logits_path, expected, token, steps)
+        total += _compare_runner(ctx, text, logits_path, expected, prompt, steps)
     ctx.coverage = {
-        "tokens": [token], "generate": generate, "steps": steps,
+        "tokens": list(prompt), "generate": generate, "steps": steps,
         "reference_steps": len(expected),
         "vocabulary": shape[12], "capacity": CAPACITY,
         "head_block_rows": HEAD_BLOCK_ROWS,

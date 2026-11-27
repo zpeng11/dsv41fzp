@@ -20,3 +20,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0083 — 真实短文本生成与 CPU 基线](p0083-text-generation-baseline.md) | active | 六项验收通过，基线证据就绪；待提交及合入审阅 |

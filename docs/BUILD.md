@@ -77,6 +77,27 @@ DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 开关两侧测量与复现命令：[2026-11-26 P0082](../bench/results/2026-11-26-p0082-cpu-row-parallel/README.md)（ENV-A、0.1.79+dirty）。同进程交错测量包含普通/bound 两入口、四种形状与 2/4/8 worker；结论仅适用于记录的后台负载。[实测]
 
+### 3.3 文本连续生成与 CPU 测量
+
+`tools/text_generate.py` 复用 §7.5 文本 codec，将原始文本或聊天消息接到 `df_model_run`。文本入口的 `--generate N` 表示 **N 个输出 token**（至少 1）；它将底层回喂次数设为 `N-1`，容量至少为 `prompt token 数 + N - 1`。最后一个 prompt 位置的预测是首个输出，之前的预测仅保留在 `steps`。固定步数运行，不因 EOS 提前停止。[代码]（P0083）
+
+```bash
+python3 tools/text_generate.py \
+  --runner build/cpu-release/src/program/df_model_run \
+  --checkpoint <snapshot> --engram-tables <engram_tables.bin> \
+  --tokenizer third_party/reference/tokenizer.json \
+  --text 'Hello world' --capacity 4 --generate 3 \
+  --metrics <new-metrics.json> --logits <new-logits.bin>
+```
+
+`--text`、`--text-file`、`--messages` 三选一；文件参数接受 `-` 读取 stdin，聊天选项沿用 codec。stdout 单个 JSON 包含原始输入、`prompt_token_ids`、`generated_token_ids`、`generated_text`、所有步骤及底层命令；解码跳过特殊 token，原始 ID 始终保留。子进程失败或步骤协议不完整时非零退出。[代码]
+
+`df_model_run --metrics FILE` 独占创建 JSON 文件，以 steady clock 分开记录 artifact/lookup/session 初始化、prompt 消费、后续回喂及逐步 Engram 供行/模型计算/输出时间；`peak_rss_kib` 为 Linux 进程峰值 RSS。首个输出的计算包含在 prompt 时间中，generation 时间仅含后续回喂；加载期只读映射的缺页成本可能落在计算期。[代码]
+
+`bench/p0083_text_baseline.py` 在相同 CPU 亲和下依次执行串行和指定 worker 的行并行，记录 checkpoint 索引、tokenizer、Engram 表、执行器与源码指纹，以及 version/git_sha/dirty、硬件、前后后台进程与负载；完整 logits 和文本输出两侧须相同。`--output` 必须为新目录。每侧新进程、不驱逐文件页缓存，须独占重负载时段，不能把先后运行解释为同等冷缓存；计时不运行 oracle。`--build-dir` 指定本树 Release 构建，计时前刷新版本并构建运行器；`wall_seconds` 包含 Python 编解码与进程启停，metrics 的 `total_seconds` 为加载及各步骤计时区段之和。[代码]
+
+P0083 ENV-A 实测（`0.1.82+dirty`）：固定两 prompt + 两回喂，串行/3-worker 外层墙钟 1889.56/1281.23 s，峰值 RSS 约 40.41 GiB，两侧完整 logits 相同。顺序单次、未驱逐缓存；分项、环境、复现与适用范围见 [基线记录](../bench/results/2026-11-27-p0083-text-generation-baseline/README.md)。本轮未改动组全回归 Debug/Release 分别 6245.78/4210.74 s，artifact 黄金测试分别 749.05/333.15 s，模型组与 artifact 组 ASan 分别 1791.79/1279.31 s；构建与测量分开计时。[实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -240,7 +261,7 @@ python3 tools/ckpt_check.py <spec> --checkpoint <snapshot> --exe <ckpt exec> [--
 
 `engram_lookup` 的 `--workdir` 先放入 §7.6 生成的 `engram_tables.bin`；spec 从 index 绑定两层码/scale 张量，只读取固定短序列的选中行，报告记录行载荷字节数和三表工件 hash。数值消费组合复用小尺寸 parity。[代码]
 
-`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照全部三步。[代码]
+`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。源码指纹覆盖 `ref/` 与 `tools/` 的 Python 文件，任一变化均使旧工件失效并重算；文本基线不调用该参照入口。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照两个 prompt token 与两次回喂的全部四步；同夹具经文本入口比较输入/输出 token、解码文本及完整 logits。[代码]（P0083）
 
 - spec 先按 index 与 shard 头部绑定张量（名称、dtype、shape 须与布局一致），只读所需区间，不修改 checkpoint；wo_a 由执行器转换为 BF16 后以 `ref/dequant` 分带复算。同一输入只计算一次参照，供多个 `--exe` 与普通 / trace 模式共享，逐字段位级比较（hidden 等字段按 spec 用 NaN 类比较）。
 - 报告记录 `version`、`git_sha`、`dirty`（仅已跟踪文件）、步数、形状、比较元素数与墙钟；`model_io` 另记录抽样行号和子集贪心范围，按行读取首尾载荷。报告属生成物，不入库。退出码 0 为通过，1 为失败。参照含完整专家表的 spec 以 bytes 承载 FP4 权重，避免整数展开耗尽内存。

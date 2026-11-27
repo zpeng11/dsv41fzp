@@ -1,6 +1,5 @@
-# P0080 small-model artifact acceptance: real safetensors loading, automatic
-# Engram supply, complete multi-step parity, one public/internal boundary target
-# and the CLI protocol smoke. Fixtures are created by the Python driver; the
+# P0080 small-model artifact acceptance; P0083 adds the text-entry consumer over
+# the same fixture and parity run. Fixtures are created by the Python driver; the
 # model_runner spec only consumes the checkpoint and workdir/engram_tables.bin.
 
 add_executable(df_model_runner_exec model_runner_exec.cpp)
@@ -45,7 +44,8 @@ df_add_python_test(artifact.model.contract
 
 df_add_python_test(artifact.model_runner.test_shape
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_artifact.py"
-  --suite parity --exe "${_artifact_df_model_runner_exec}")
+  --suite parity --exe "${_artifact_df_model_runner_exec}"
+  --text-entry "${PROJECT_SOURCE_DIR}/tools/text_generate.py")
 set_tests_properties(artifact.model_runner.test_shape PROPERTIES LABELS golden)
 
 df_add_python_test(artifact.cli.smoke
