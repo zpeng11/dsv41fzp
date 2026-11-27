@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""P0080 CLI protocol smoke for the production runner and its test-shape twin.
+"""P0080/P0083 CLI protocol smoke for the runner and its test-shape twin.
 
 Only argument handling is checked: help succeeds and every invalid command line
-fails with a nonempty stderr. No checkpoint is created here; valid execution is
-covered by the artifact parity test.
+fails with a nonempty stderr. The production runner's --metrics flag is checked
+for duplicate/missing values and for refusing an existing output path. No
+checkpoint is created here; valid execution is covered by small-shape parity,
+and the real-weight baseline exercises the metrics write.
 
     python3 tests/artifact/test_model_cli.py \
         --run build/.../df_model_run --runner build/.../df_model_runner_exec
@@ -12,6 +14,7 @@ covered by the artifact parity test.
 import argparse
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -32,6 +35,15 @@ INVALID = (
     ("duplicate --tokens", ["--checkpoint", "c", "--engram-tables", "e",
                             "--tokens", "0", "--tokens", "1",
                             "--capacity", "1", "--generate", "0"]),
+)
+
+# --metrics is a production-runner flag; these cases pass a stub checkpoint so
+# argument handling fails before any model access.
+BASE_RUN = ["--checkpoint", "c", "--engram-tables", "e", "--tokens", "0",
+            "--capacity", "1", "--generate", "0"]
+INVALID_METRICS = (
+    ("duplicate --metrics", ["--metrics", "a", "--metrics", "b"]),
+    ("missing value for --metrics", ["--metrics"]),
 )
 
 
@@ -56,6 +68,26 @@ class CliSmoke(unittest.TestCase):
                                             capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotEqual(result.stderr.strip(), "")
+
+    def test_metrics_arguments(self):
+        executable = self.executables["run"]
+        for name, arguments in INVALID_METRICS:
+            with self.subTest(case=name):
+                result = subprocess.run([str(executable), *BASE_RUN, *arguments],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+        # A pre-existing metrics path is not overwritten, and the open failure
+        # precedes any checkpoint access (the stub paths are never read).
+        with tempfile.TemporaryDirectory(prefix="cli-metrics-") as scratch:
+            existing = Path(scratch) / "metrics.json"
+            existing.write_text("keep")
+            result = subprocess.run([str(executable), *BASE_RUN,
+                                     "--metrics", str(existing)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("metrics", result.stderr)
+            self.assertEqual(existing.read_text(), "keep")
 
 
 def main():

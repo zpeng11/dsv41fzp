@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("text_codec", ROOT / "tools/text_codec.py")
 codec = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(codec)
+sys.path.insert(0, str(ROOT))
+from tools import text_generate as generation
 
 BOS = "<｜begin▁of▁sentence｜>"
 EOS = "<｜end▁of▁sentence｜>"
@@ -180,6 +182,40 @@ class TextCodecTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, "[0,3,7,8,9,4,6]\n"))
         result = self.cli("chat", "--messages", "-", "--thinking-mode", "chat", "--no-generation-prompt", "--no-bos", stdin=json.dumps(payload))
         self.assertEqual((result.returncode, result.stdout), (0, "[3,7,8,9]\n"))
+
+    def test_generation_step_protocol(self):
+        steps = [{"position": 1, "token_id": 7, "greedy_token": 10},
+                 {"position": 2, "token_id": 8, "greedy_token": 9},
+                 {"position": 3, "token_id": 9, "greedy_token": 7}]
+        text = "\n".join(json.dumps(step) for step in steps)
+        parsed = generation.parse_steps(text, [7, 8], 2)
+        self.assertEqual([step["greedy_token"] for step in parsed[1:]], [9, 7])
+        self.assertEqual(generation.parse_steps("\n".join(text.splitlines()[:2]), [7, 8], 1), steps[:2])
+        invalid = ["", text + "\n{}", text.replace('"position": 2', '"position": true'),
+                   text.replace('"token_id": 9', '"token_id": 10'),
+                   text.replace('"greedy_token": 7', '"greedy_token": 129280'),
+                   text.replace('"position": 1', '"position": 0'), "not-json\n{}\n{}"]
+        for response in invalid:
+            with self.subTest(response=response):
+                with self.assertRaises(generation.codec.CodecError):
+                    generation.parse_steps(response, [7, 8], 2)
+
+    def test_generation_cli_input_boundary(self):
+        base = [sys.executable, str(ROOT / "tools/text_generate.py"),
+                "--tokenizer", str(self.path), "--runner", "/does-not-exist",
+                "--checkpoint", "unused", "--engram-tables", "unused",
+                "--capacity", "4", "--generate", "2"]
+        for args, expected in [(["--text", ""], "prompt must encode"),
+                               (["--text", "abc", "--capacity", "2"], "capacity"),
+                               (["--text", "a", "--generate", "0"], "at least 1"),
+                               (["--messages", "-"], "unsupported-role"),
+                               (["--text", "a"], "FileNotFoundError")]:
+            result = subprocess.run(base + args, input='[{"role":"invalid","content":"a"}]',
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
 
     def test_cli_rejects_unsupported_inputs(self):
         cases = [
