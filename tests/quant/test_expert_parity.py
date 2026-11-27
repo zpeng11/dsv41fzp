@@ -4,6 +4,9 @@
 P0082 adds the `parallel` suite: row-parallel dispatch is compared bit for bit with the
 already validated serial executor output of the same entry and inputs, across worker
 counts, uneven row splits, traced and construction-bound calls.
+
+P0084 runs the same cases with the expert product-lookup switch on and compares every
+output bit with the validated scalar process, including initialization under workers.
 """
 
 import argparse
@@ -22,7 +25,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ref import expert as impl
-from test_codec_parity import Case, HarnessError, fill_value, parse_response, run_executor
+from test_codec_parity import (Case, HarnessError, controlled_environment, fill_value,
+                               parse_response, run_executor)
 from test_dequant_parity import ENVIRONMENTS, MXCSR_STATUS, mxcsr_probe
 
 EXE = None
@@ -54,9 +58,9 @@ def flatten_trace(trace):
             *trace.hidden_codes, *trace.hidden_scales, *trace.output_bf16]
 
 
-def execute(exe, cases, args=()):
+def execute(exe, cases, args=(), env=None):
     """Run complete expert cases and return strict parsed responses."""
-    return run_executor(exe, cases, args)
+    return run_executor(exe, cases, args, env)
 
 
 class ExpertCase(Case):
@@ -369,7 +373,8 @@ REPORT_FIELDS = ('attempts', 'created', 'failed', 'started', 'finished',
 def row_environment(workers=None, extra=None):
     """Process environment for the serial default or the requested worker count."""
     env = dict(os.environ)
-    for name in ('DF_EXPERT_ROW_PARALLEL', 'DF_EXPERT_ROW_WORKERS'):
+    for name in ('DF_EXPERT_ROW_PARALLEL', 'DF_EXPERT_ROW_WORKERS',
+                 'DF_EXPERT_PRODUCT_LOOKUP'):
         env.pop(name, None)
     if workers is not None:
         env['DF_EXPERT_ROW_PARALLEL'] = '1'
@@ -456,23 +461,31 @@ def first_difference(reference, response):
 
 
 class EnvironmentProbed(unittest.TestCase):
+    def run_side(self, cases, environment, status, lookup):
+        probe = mxcsr_probe()
+        first, *middle, last = execute(
+            EXE, [probe, *cases, probe],
+            [f'--mxcsr={environment}', f'--status={status}', *EXE_ARGS],
+            controlled_environment(DF_EXPERT_PRODUCT_LOOKUP='1' if lookup else None))
+        expected = ENVIRONMENTS[environment] | (MXCSR_STATUS if status == 'set' else 0)
+        self.assertEqual(first[1][0], expected)
+        self.assertEqual(last[1][0], expected)
+        return middle
+
     def run_matrix(self, builder):
         cases = selected(list(builder()))
         self.assertTrue(cases, 'empty selection is not acceptance')
         start = time.perf_counter()
-        for environment, csr in ENVIRONMENTS.items():
+        for environment in ENVIRONMENTS:
             for status in ('clear', 'set'):
-                probe = mxcsr_probe()
-                first, *middle, last = execute(
-                    EXE, [probe, *cases, probe],
-                    [f'--mxcsr={environment}', f'--status={status}', *EXE_ARGS])
-                expected = csr | (MXCSR_STATUS if status == 'set' else 0)
-                self.assertEqual(first[1][0], expected)
-                self.assertEqual(last[1][0], expected)
-                self.assertEqual([message for case, response in zip(cases, middle)
+                scalar = self.run_side(cases, environment, status, False)
+                self.assertEqual([message for case, response in zip(cases, scalar)
                                   if (message := check_expert(case, response))], [])
-        print(f'P0022 {builder.__name__}: {len(cases)} cases x 16 MXCSR states; '
-              f'{time.perf_counter() - start:.2f}s', file=sys.stderr)
+                # Fresh process: first lookup call also initializes the table.
+                optimized = self.run_side(cases, environment, status, True)
+                self.assertEqual(optimized, scalar)
+        print(f'P0022 {builder.__name__}: {len(cases)} cases x 16 MXCSR states x 2 switch '
+              f'sides; {time.perf_counter() - start:.2f}s', file=sys.stderr)
 
 
 class Parity(EnvironmentProbed):
@@ -542,6 +555,23 @@ class Parallel(unittest.TestCase):
         print(f'P0082 workers 1/2/3/5: {windows} case windows in '
               f'{time.perf_counter() - start:.2f}s', file=sys.stderr)
 
+    def test_product_lookup_with_workers(self):
+        cases = [case for case in parallel_cases()
+                 if case.name == 'row.64x96.ordinary'
+                 or case.name.startswith(('row.64x96.traced', 'row.32x32.ordinary'))]
+        self.assertEqual(len(cases), 3)
+        start = time.perf_counter()
+        windows = 0
+        for entry, args in (('public', ()), ('bound', ('--row-entry=bound',))):
+            usable = [case for case in cases if entry == 'public' or not case.traced]
+            reference = self.reference(usable, args)
+            expected = {case.name: expected_creates(case.rows, 3) for case in usable}
+            self.check_windows(usable, reference, args,
+                               row_environment(3, {'DF_EXPERT_PRODUCT_LOOKUP': '1'}), expected)
+            windows += len(usable)
+        print(f'P0084 lookup workers=3 both entries: {windows} case windows in '
+              f'{time.perf_counter() - start:.2f}s', file=sys.stderr)
+
     def test_workers_above_rows(self):
         case = next(case for case in parallel_cases() if case.rows == (32, 32, 32))
         expected = {case.name: expected_creates(case.rows, 256)}
@@ -562,25 +592,29 @@ class Parallel(unittest.TestCase):
                     reference = self.reference([case], [*args, *extra])
                     window = [mxcsr_probe(), probe_reset(), case, probe_report(case.name),
                               mxcsr_probe()]
-                    responses = run_window(window, [*args, *extra], row_environment(3))
-                    self.assertEqual(responses[0][1][0], control | flags, environment)
-                    self.assertEqual(responses[4][1][0], control | flags, environment)
-                    self.assertIsNone(first_difference(reference[case.name], responses[2]),
-                                      f'{environment}.{status}{extra}')
-                    report = dict(zip(REPORT_FIELDS, responses[3][1]))
-                    self.assertEqual(report['created'], 6)
-                    self.assertEqual(report['started'], 6)
-                    self.assertEqual(report['finished'], 6)
-                    self.assertEqual(report['joins'], 6)
-                    self.assertEqual(report['join_failures'], 0)
-                    self.assertEqual(report['create_env_mismatch'], 0)
-                    self.assertEqual(report['create_status_mismatch'], 0)
-                    self.assertEqual(report['end_env_mismatch'], 0)
-                    self.assertEqual(report['status_flags_changed'], 0)
-                    states += 1
-        print(f'P0082 environments: {states} entry runs over 16 MXCSR states, '
-              f'worker MXCSR fully inherited; {time.perf_counter() - start:.2f}s',
-              file=sys.stderr)
+                    for lookup in (None, '1'):
+                        env = row_environment(3)
+                        if lookup:
+                            env['DF_EXPERT_PRODUCT_LOOKUP'] = lookup
+                        responses = run_window(window, [*args, *extra], env)
+                        self.assertEqual(responses[0][1][0], control | flags, environment)
+                        self.assertEqual(responses[4][1][0], control | flags, environment)
+                        self.assertIsNone(first_difference(reference[case.name], responses[2]),
+                                          f'{environment}.{status}{extra}.lookup={lookup}')
+                        report = dict(zip(REPORT_FIELDS, responses[3][1]))
+                        self.assertEqual(report['created'], 6)
+                        self.assertEqual(report['started'], 6)
+                        self.assertEqual(report['finished'], 6)
+                        self.assertEqual(report['joins'], 6)
+                        self.assertEqual(report['join_failures'], 0)
+                        self.assertEqual(report['create_env_mismatch'], 0)
+                        self.assertEqual(report['create_status_mismatch'], 0)
+                        self.assertEqual(report['end_env_mismatch'], 0)
+                        self.assertEqual(report['status_flags_changed'], 0)
+                        states += 1
+        print(f'P0082/P0084 environments: {states} entry runs over 16 MXCSR states x 2 '
+              f'switch sides, first lookup use under workers; '
+              f'{time.perf_counter() - start:.2f}s', file=sys.stderr)
 
     def test_invalid_switch_falls_back_serial(self):
         case = next(case for case in parallel_cases() if case.name == 'row.64x96.ordinary')

@@ -9,6 +9,7 @@ patterns; NaN compares by class only. Any executor fault fails the run.
 """
 
 import argparse
+import os
 import random
 import re
 import subprocess
@@ -65,11 +66,22 @@ def is_nan(bits, kind):
     return False
 
 
-def run_executor(exe, cases, args=()):
+def controlled_environment(**overrides):
+    """Process environment with named variables unset (None) or replaced."""
+    env = dict(os.environ)
+    for name, value in overrides.items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
+    return env
+
+
+def run_executor(exe, cases, args=(), env=None):
     stdin = "".join(case.line() + "\n" for case in cases)
     try:
         proc = subprocess.run([str(exe), *args], input=stdin, capture_output=True,
-                              text=True, timeout=900)
+                              text=True, timeout=900, env=env)
     except OSError as exc:
         raise HarnessError(f"cannot launch executor {exe}: {exc}") from exc
     if proc.returncode != 0:

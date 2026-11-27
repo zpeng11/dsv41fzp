@@ -5,6 +5,8 @@ shape=N is the row count; three sections are BF16 input, packed row-major W,
 and row-major scale_b. K is the input length. Optional workspace responses append
 all a_codes and scale_a capacity after all output capacity, as uint32 words.
 Expected vectors compose the unchanged activation and grouped-dot references.
+The product-lookup switch is compared against the validated scalar process bit
+for bit in every MXCSR state, with a fresh process per state.
 """
 
 import argparse
@@ -25,8 +27,8 @@ from ref import formats as f
 from ref.act_quant import act_quant
 from ref.compute import trace_expert_grouped_dot
 from test_act_quant_parity import directed_vectors
-from test_codec_parity import (BF16, FP32, Case, HarnessError, check, is_nan,
-                               parse_response, run_executor)
+from test_codec_parity import (BF16, FP32, Case, HarnessError, check, controlled_environment,
+                               is_nan, parse_response, run_executor)
 from test_dequant_parity import ENVIRONMENTS, MXCSR_STATUS, RawCase, mxcsr_probe
 
 EXE = None
@@ -266,22 +268,33 @@ def selected(builder):
 
 
 class EnvironmentProbed(unittest.TestCase):
+    def run_side(self, cases, env, status, lookup):
+        probe = mxcsr_probe()
+        first, *middle, last = run_executor(
+            EXE, [probe, *cases, probe],
+            [f'--mxcsr={env}', f'--status={status}', *EXE_ARGS],
+            env=controlled_environment(DF_EXPERT_PRODUCT_LOOKUP='1' if lookup else None))
+        expected = ENVIRONMENTS[env] | (MXCSR_STATUS if status == 'set' else 0)
+        for response in (first, last):
+            self.assertEqual(response[1][0], expected)
+        return middle
+
     def run_matrix(self, builder):
         cases = selected(builder)
         self.assertTrue(cases, 'empty selection is not acceptance')
         start = time.perf_counter()
-        for env, csr in ENVIRONMENTS.items():
+        for env in ENVIRONMENTS:
             for status in ('clear', 'set'):
                 with self.subTest(env=env, status=status):
-                    probe = mxcsr_probe()
-                    first, *middle, last = run_executor(
-                        EXE, [probe, *cases, probe],
-                        [f'--mxcsr={env}', f'--status={status}', *EXE_ARGS])
-                    for response in (first, last):
-                        self.assertEqual(response[1][0], csr | (MXCSR_STATUS if status == 'set' else 0))
-                    self.assertEqual([m for c, r in zip(cases, middle) if (m := check_linear(c, r))], [])
-        print(f'P0019 {builder.__name__}: {len(cases)} cases x 16 MXCSR states; '
-              f'{time.perf_counter() - start:.2f}s', file=sys.stderr)
+                    scalar = self.run_side(cases, env, status, False)
+                    self.assertEqual([m for c, r in zip(cases, scalar)
+                                      if (m := check_linear(c, r))], [])
+                    # The lookup process is fresh, so its first call also covers
+                    # one-time table initialization inside the MXCSR window.
+                    optimized = self.run_side(cases, env, status, True)
+                    self.assertEqual(optimized, scalar)
+        print(f'P0019 {builder.__name__}: {len(cases)} cases x 16 MXCSR states x 2 switch '
+              f'sides; {time.perf_counter() - start:.2f}s', file=sys.stderr)
 
 
 class Parity(EnvironmentProbed):

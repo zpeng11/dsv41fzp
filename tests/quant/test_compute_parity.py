@@ -21,6 +21,9 @@ Compute request protocol, one per line; the response grammar is the P0010 one:
 - add_fp32 cap=<n> : <left bits> ... ; <right bits> ... runs the production adder.
 - Every environment runs twice, with the MXCSR status flags initially clear and set,
   so a call that raises or clears any flag breaks the full-MXCSR window.
+- The product-lookup switch is exercised on both sides: the scalar run keeps the ref/
+  oracle check, and a fresh optimized process must answer bit-identically, including
+  the one-time table initialization under every MXCSR state.
 - Rejections follow D0009: std::invalid_argument for K zero or not divisible by 32,
   weight/scale length mismatch, empty output, NaN activation or scale codes and any
   input overlapping the output; lengths and overlap are validated before any input
@@ -44,7 +47,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ref import formats as f
 from ref.compute import _add_fp32, expert_grouped_dot, trace_expert_grouped_dot
 
-from test_codec_parity import BF16, FP32, Case, HarnessError, check, failures, parse_response, run_executor
+from test_codec_parity import (BF16, FP32, Case, HarnessError, check, controlled_environment,
+                               failures, parse_response, run_executor)
 from test_dequant_parity import ENVIRONMENTS, MXCSR_STATUS, RawCase, mxcsr_probe
 
 
@@ -145,6 +149,7 @@ def trace_of(cases):
 
 def exhaustive_cases():
     """Every finite E4M3FN x E2M1 pair once, under unit scales and under scale sweeps."""
+    assert len(A_CODES) == 254
     a = [code for code in A_CODES for _ in range(16)]
     nibbles = list(range(16)) * len(A_CODES)
     assert len(a) == 4064 and len(a) % 32 == 0
@@ -463,20 +468,21 @@ class EnvironmentProbed(unittest.TestCase):
 
     label = "suite"
 
-    def run_probed(self, cases, env, status):
+    def run_probed(self, cases, env, status, lookup):
         probe = mxcsr_probe()
         start = time.perf_counter()
-        first, *middle, last = run_executor(EXE, [probe, *cases, probe],
-                                            [f"--mxcsr={env}", f"--status={status}", *EXE_ARGS])
+        first, *middle, last = run_executor(
+            EXE, [probe, *cases, probe],
+            [f"--mxcsr={env}", f"--status={status}", *EXE_ARGS],
+            env=controlled_environment(DF_EXPERT_PRODUCT_LOOKUP="1" if lookup else None))
         flags = MXCSR_STATUS if status == "set" else 0
         for response in (first, last):
             csr = response[1][0]
             self.assertEqual(csr, ENVIRONMENTS[env] | flags,
                              f"MXCSR {csr:#x} does not reflect {env} with status {status}")
-        bad = [msg for case, resp in zip(cases, middle) if (msg := check(case, resp))]
-        self.assertEqual(bad, [])
-        print(f"{self.label}[{env},{status}]: {len(cases)} requests in "
+        print(f"{self.label}[{env},{status},lookup={lookup}]: {len(cases)} requests in "
               f"{time.perf_counter() - start:.2f}s", file=sys.stderr)
+        return middle
 
     def run_all(self, build):
         start = time.perf_counter()
@@ -486,7 +492,13 @@ class EnvironmentProbed(unittest.TestCase):
         for env in ENVIRONMENTS:
             for status in STATUS_STATES:
                 with self.subTest(env=env, status=status):
-                    self.run_probed(cases, env, status)
+                    scalar = self.run_probed(cases, env, status, False)
+                    bad = [msg for case, resp in zip(cases, scalar) if (msg := check(case, resp))]
+                    self.assertEqual(bad, [])
+                    # A fresh process initializes the product table on its first call,
+                    # inside the same full-MXCSR window.
+                    optimized = self.run_probed(cases, env, status, True)
+                    self.assertEqual(optimized, scalar)
 
 
 class Parity(EnvironmentProbed):

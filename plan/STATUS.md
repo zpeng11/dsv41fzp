@@ -22,3 +22,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0084 — CPU FP4 专家热点优化](p0084-cpu-hotspot-optimization.md) | active | 查表实现、全量回归、真实单步与微基准通过；待 P0083 集成后的端到端对照 |
