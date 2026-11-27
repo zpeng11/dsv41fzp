@@ -1,7 +1,7 @@
 ---
 id: P0084
 title: CPU FP4 专家热点优化与端到端收益测量
-status: active
+status: completed
 created: 2026-11-27
 updated: 2026-11-27
 decisions: [D0061]
@@ -14,12 +14,12 @@ followups: []
 
 ## 验收
 
-- [ ] 从 `src/quant/compute.cpp`、`linear.cpp`、`expert.cpp` 共用调用链实现 FP4 专家投影优化，普通与 construction-bound 入口均接入；保留生产 scalar 参照与默认关闭的运行时开关，复用既有行并行。
-- [ ] 保持 docs/QUANT.md §5 的逐步舍入、scale 顺序、特殊值及现有浮点环境契约。实现技术由测量与等价性决定，优化数值直接对照生产 scalar。
-- [ ] 扩展现有 expert/linear 数值 parity 与必要 environment 用例，覆盖开关两侧、普通/bound 入口和直接下游生产组合；复用既有对外边界检查。
-- [ ] 黄金回归为上述小尺寸 parity、直接下游组合及 `ratio1_full_block` 真实单步。一次上级参照供 scalar/优化两侧比较，执行器须实际触发优化；bound 调用差异由小尺寸组合覆盖。若形成独立数值路径，按影响面确认验收调整。
-- [ ] 固定输入测代表形状微基准，并复用 P0083 短文本入口完成端到端开关对照；比较时固定行并行 worker 等其余配置。输出逐位一致，收益或退化如实记录，优化针对的代表形状须有可复现收益，不预设倍数。
-- [ ] `bench/results/<日期-p0084主题>/` 记录方法、硬件、亲和、冷热条件、负载与 version/git_sha/dirty；按下表收尾，更新 docs/QUANT.md 或 docs/FFN.md 实现事实、docs/BUILD.md 开关入口及 plan/STATUS.md。
+- [x] 从 `src/quant/compute.cpp`、`linear.cpp`、`expert.cpp` 共用调用链实现 FP4 专家投影优化，普通与 construction-bound 入口均接入；保留生产 scalar 参照与默认关闭的运行时开关，复用既有行并行。
+- [x] 保持 docs/QUANT.md §5 的逐步舍入、scale 顺序、特殊值及现有浮点环境契约。实现技术由测量与等价性决定，优化数值直接对照生产 scalar。
+- [x] 扩展现有 expert/linear 数值 parity 与必要 environment 用例，覆盖开关两侧、普通/bound 入口和直接下游生产组合；复用既有对外边界检查。
+- [x] 黄金回归为上述小尺寸 parity、直接下游组合及 `ratio1_full_block` 真实单步。一次上级参照供 scalar/优化两侧比较，执行器须实际触发优化；bound 调用差异由小尺寸组合覆盖。若形成独立数值路径，按影响面确认验收调整。
+- [x] 固定输入测代表形状微基准，并复用 P0083 短文本入口完成端到端开关对照；比较时固定行并行 worker 等其余配置。输出逐位一致，收益或退化如实记录，优化针对的代表形状须有可复现收益，不预设倍数。
+- [x] `bench/results/<日期-p0084主题>/` 记录方法、硬件、亲和、冷热条件、负载与 version/git_sha/dirty；按下表收尾，更新 docs/QUANT.md 或 docs/FFN.md 实现事实、docs/BUILD.md 开关入口及 plan/STATUS.md。
 
 ### 门禁与代价预算
 
@@ -52,8 +52,11 @@ followups: []
 - 2026-11-27 · Debug/Release 全量 CTest · 各分段 1–35、36–225，各 225 项通过；`tools.text_codec` 补入既有 `tokenizers==0.22.1` 环境后两配置重测通过。日志：`scratch/p0084-validation/{debug,release}-{full,full-remaining,text-codec}.log`。
 - 2026-11-27 · 微基准 · [测量](../bench/results/2026-11-27-p0084-product-lookup/README.md)：模型代表形状固定 worker 下 lookup/scalar 稳态耗时比 0.580–0.589，48 对进程内与 96 次跨进程检查通过。复现：`bench/run_p0084_product_lookup_bench.sh`。
 
+- 2026-11-27 · `5683e72` 同步 P0083 · Release 定向 24/24、Debug artifact/text 4/4、artifact ASan 3/3；`scratch/p0084-integration/` 保存日志与开关环境。其余全量、量化/下游 sanitizer 与真实单步依赖未变，沿用前轮证据。
+- 2026-11-27 · `8a7d778` · [端到端测量](../bench/results/2026-11-27-p0084-text-lookup/README.md) · 固定 3-worker、四步完整 logits/token/text 相同，scalar/lookup 墙钟 1269.555/1147.313 s。
+
 ## 收尾
 
-- 验收或停止依据：2026-11-27 用户授权认领工作树并推进实现，启动关口通过；实现与验收进行中。
-- 知识处置：docs/QUANT.md 或 docs/FFN.md 的优化实现事实，docs/BUILD.md 的开关与复现入口。
-- 剩余义务：P0083 合入后同步 main，完成短文本端到端开关对照及受影响验证；实现/收尾提交与合入关口。
+- 验收或停止依据：全部验收通过；2026-11-27 用户批准 P0084 合入。共用 FP4 路径以 `ratio1_full_block` 真实单步覆盖，普通/bound 差异由小尺寸组合覆盖。
+- 知识处置：docs/QUANT.md §9 的实现事实，docs/BUILD.md §3.4 的开关、测量与复现入口。
+- 剩余义务：无。

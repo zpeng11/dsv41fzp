@@ -111,6 +111,8 @@ DF_EXPERT_PRODUCT_LOOKUP=1 DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 开关两侧微基准与复现入口：[2026-11-27 P0084](../bench/results/2026-11-27-p0084-product-lookup/README.md)（ENV-A、0.1.82+dirty），包含普通/bound、固定 1/2/4 worker 的稳态与进程首次调用测量。[实测]
 
+`bench/p0083_text_baseline.py --comparison product-lookup --workers 3` 复用 §3.3 文本入口，固定行并行，只切换查表；默认 `--comparison row` 则固定查表关闭。共享 `/tmp/dsv41fzp-benchmark.lock` 的 `flock` 用于独占测量窗口。[代码] P0084 ENV-A、0.1.83 实测四步短文本：scalar/lookup 墙钟 1269.555/1147.313 s，完整 logits 相同；顺序单次、未驱逐页缓存，分项、环境与复现见 [端到端记录](../bench/results/2026-11-27-p0084-text-lookup/README.md)。[实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
