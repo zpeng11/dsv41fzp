@@ -1,7 +1,7 @@
 ---
 id: P0083
 title: 真实短文本连续生成与 CPU 端到端基线
-status: active
+status: completed
 created: 2026-11-27
 updated: 2026-11-27
 decisions: [D0061]
@@ -51,8 +51,10 @@ followups: []
 
 - 2026-11-27 · `0335485+dirty` · `bench/p0083_text_baseline.py` · 两侧真实文本闭环成功，四步 logits / 输出 token / 解码文本相同；串行/3-worker 墙钟 1889.56/1281.23 s。方法、输入与环境见 [基线记录](../bench/results/2026-11-27-p0083-text-generation-baseline/README.md)，原始 manifest 在 `scratch/p0083-baseline-01/`。
 
+- 2026-11-27 · `25ce32b` · Release 定向 `tools.text_codec|artifact.cli.smoke|artifact.model.contract` · 3/3；`check_repo.py --range 0335485..25ce32b --strict` · E=0 W=0。
+
 ## 收尾
 
-- 验收或停止依据：六项验收通过，active，待实现与收尾提交及合入审阅。数值路径未改变，黄金回归采用现有上一级完整小尺寸四步 parity；真实文本运行提供功能与测量证据。
+- 验收或停止依据：六项验收通过。数值路径未改变，黄金回归采用现有上一级完整小尺寸四步 parity；真实文本运行提供功能与测量证据。实现提交 `25ce32b`，用户已批准提交与合入。
 - 知识处置：docs/BUILD.md §3.3、§7.7；bench/results/2026-11-27-p0083-text-generation-baseline/README.md。
-- 剩余义务：交付证据供 P0084 复用；提交及合入关口。
+- 剩余义务：无。P0084 的查表优化端到端验收复用本项入口与固定输入。
