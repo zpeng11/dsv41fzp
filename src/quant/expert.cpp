@@ -4,16 +4,11 @@
 #include "df/quant/compute.h"
 #include "df/quant/swiglu.h"
 #include "detail.h"
+#include "row_parallel.h"
 
-#include <algorithm>
 #include <array>
 #include <cassert>
-#include <charconv>
-#include <cstdlib>
-#include <cstring>
-#include <exception>
 #include <limits>
-#include <pthread.h>
 #include <stdexcept>
 
 namespace df::quant {
@@ -133,98 +128,11 @@ detail::ExpertCounts bound_counts(std::span<const std::uint16_t> input, ExpertMa
           w3.n * (w3.k / kGroup)};
 }
 
-constexpr std::size_t kMaxRowWorkers = 256;
-
-std::size_t row_workers(std::size_t rows) noexcept {
-  const char* enabled = std::getenv("DF_EXPERT_ROW_PARALLEL");
-  if (enabled == nullptr || std::strcmp(enabled, "1") != 0) {
-    return 1;
-  }
-  std::size_t workers = 2;
-  if (const char* value = std::getenv("DF_EXPERT_ROW_WORKERS")) {
-    const char* end = value + std::strlen(value);
-    const auto parsed = std::from_chars(value, end, workers);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || workers == 0 ||
-        workers > kMaxRowWorkers) {
-      return 1;
-    }
-  }
-  return std::min(rows, workers);
-}
-
-// Disjoint contiguous row ranges share the caller's read-only projection inputs.
-// Unstarted ranges run on the caller when the OS cannot create another worker.
-template <class Row>
-[[gnu::noinline]] void parallel_rows(std::size_t rows, std::size_t workers, const Row& row) {
-  struct Slice {
-    const Row* row{};
-    std::size_t begin{};
-    std::size_t end{};
-    std::exception_ptr failure;
-  };
-  const auto run = +[](void* opaque) -> void* {
-    auto& slice = *static_cast<Slice*>(opaque);
-    try {
-      for (std::size_t i = slice.begin; i < slice.end; ++i) {
-        (*slice.row)(i);
-      }
-    } catch (...) {
-      slice.failure = std::current_exception();
-    }
-    return nullptr;
-  };
-  std::array<Slice, kMaxRowWorkers> slices{};
-  std::array<pthread_t, kMaxRowWorkers - 1> threads{};
-  std::size_t begin = 0;
-  for (std::size_t i = 0; i < workers; ++i) {
-    const std::size_t count = rows / workers + (i < rows % workers ? 1 : 0);
-    slices[i] = {&row, begin, begin + count, {}};
-    begin += count;
-  }
-  std::size_t started = 0;
-  pthread_attr_t attributes;
-  if (pthread_attr_init(&attributes) == 0) {
-    for (; started + 1 < workers; ++started) {
-      if (pthread_create(&threads[started], &attributes, run, &slices[started]) != 0) {
-        break;
-      }
-    }
-    const int result = pthread_attr_destroy(&attributes);
-    assert(result == 0);
-    (void)result;
-  }
-  for (std::size_t i = started; i < workers; ++i) {
-    run(&slices[i]);
-  }
-  for (std::size_t i = 0; i < started; ++i) {
-    const int result = pthread_join(threads[i], nullptr);
-    assert(result == 0);
-    (void)result;
-  }
-  for (std::size_t i = 0; i < workers; ++i) {
-    if (slices[i].failure) {
-      std::rethrow_exception(slices[i].failure);
-    }
-  }
-}
-
-template <class Row>
-void project_rows(std::size_t rows, const Row& row) {
-  const std::size_t workers = row_workers(rows);
-  if (workers > 1) {
-    parallel_rows(rows, workers, row);
-  } else {
-    for (std::size_t i = 0; i < rows; ++i) {
-      row(i);
-    }
-  }
-}
-
 void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
             ExpertMatrix matrix, std::span<std::uint16_t> out) {
   const std::size_t weight_stride = matrix.k / 2;
   const std::size_t scale_stride = matrix.k / kGroup;
-  project_rows(matrix.n, [&](std::size_t row) {
+  detail::project_rows(matrix.n, "DF_EXPERT_ROW_PARALLEL", [&](std::size_t row) {
     expert_grouped_dot(codes, matrix.w_packed.subspan(row * weight_stride, weight_stride), scales,
                        matrix.scale_b.subspan(row * scale_stride, scale_stride),
                        out.subspan(row, 1));
@@ -237,7 +145,7 @@ void linear_core(std::span<const std::uint8_t> codes, std::span<const std::uint8
                  ExpertMatrix matrix, std::span<std::uint16_t> out) noexcept {
   const std::size_t weight_stride = matrix.k / 2;
   const std::size_t scale_stride = matrix.k / kGroup;
-  project_rows(matrix.n, [&](std::size_t row) {
+  detail::project_rows(matrix.n, "DF_EXPERT_ROW_PARALLEL", [&](std::size_t row) {
     const std::uint32_t bits = detail::expert_grouped_dot_core(
         codes, matrix.w_packed.subspan(row * weight_stride, weight_stride), scales,
         matrix.scale_b.subspan(row * scale_stride, scale_stride));

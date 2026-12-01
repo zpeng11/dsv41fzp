@@ -67,6 +67,8 @@ out = fp8_linear(middle, wo_b)         # [D,Mo]，对完整 Mo 维一次 act_qua
 - wo_a 转换：checkpoint 的 `attn.wo_a` 存为 E4M3FN `[Mo,Kg]` 及 E8M0 `[Mo/B,Kg/B]`（B 为 FP8 二维块边长），运行前按二维块做 FP8→FP32 乘 scale 后落 BF16（[QUANT §4](QUANT.md#4-给定-scale-的反量化) `dequantize_fp8_weights` 的 BF16 输出，官方 `convert.py:157–173`），保持行序，重解释为 `[G,O,Kg]`；结果须全部有限，同一份转换载荷可复用，不写回 checkpoint。[代码][CPU]
 - 权重：`attn.wo_b` 为 E4M3FN `[D,Mo]` 及 E8M0 `[D/B,Mo/B]`。
 
+CPU 的 FP8 投影与 BF16 分组收缩共用默认关闭的输出行并行开关 `DF_PROJECTION_ROW_PARALLEL`（[BUILD §3.5](BUILD.md#35-cpu-层级归因与热点对照)，P0085）。独立行可同时求值；每行列递增的乘法/累加与分组输入布局不变，BF16 收缩全部行成功后才提交输出。[CPU]
+
 ## 3. RoPE
 
 两套配置（base / YaRN）的参数及按层选择条件见 [MODEL §2.4.1](MODEL.md#241-rope-位置配置)。令 `m=d/2`，位置域为整数 `0 <= p < C`；官方运行期 `max_seq_len` 不是模型参数。

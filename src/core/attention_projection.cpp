@@ -1,5 +1,6 @@
 #include "df/core/attention_projection.h"
 
+#include "../profile.h"
 #include "attention_projection_detail.h"
 #include "../quant/fp8_linear_detail.h"
 #include "mhc_detail.h"
@@ -87,11 +88,14 @@ void evaluate(std::span<const std::uint16_t> input, AttentionProjectionParams pa
       rms_norm(stage_input, weight, stage_work, stage_out);
     }
   };
-  fp8_stage(input, params.wq_a, linear_work(work.q_a_linear, shape.d), q_a);
-  norm_stage(q_a, params.q_norm_weight, norm_work(work.q_norm, shape.r), qr);
-  fp8_stage(qr, params.wq_b, linear_work(work.q_b_linear, shape.r), q);
-  fp8_stage(input, params.wkv, linear_work(work.kv_linear, shape.d), v);
-  norm_stage(v, params.kv_norm_weight, norm_work(work.kv_norm, shape.head_dim), kv);
+  {
+    profile::Scope scope(profile::Component::attention_projection);
+    fp8_stage(input, params.wq_a, linear_work(work.q_a_linear, shape.d), q_a);
+    norm_stage(q_a, params.q_norm_weight, norm_work(work.q_norm, shape.r), qr);
+    fp8_stage(qr, params.wq_b, linear_work(work.q_b_linear, shape.r), q);
+    fp8_stage(input, params.wkv, linear_work(work.kv_linear, shape.d), v);
+    norm_stage(v, params.kv_norm_weight, norm_work(work.kv_norm, shape.head_dim), kv);
+  }
 
   std::copy(q.begin(), q.end(), q_out.begin());
   std::copy(kv.begin(), kv.end(), kv_out.begin());

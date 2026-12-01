@@ -3,6 +3,8 @@
 #include "model_forward_detail.h"
 #include "model_io.h"
 
+#include "../profile.h"
+
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -85,9 +87,12 @@ struct ModelSession::Impl {
     }
     try {
       decoded = decoder->step(encoded.residual_bf16, encoded.next_pre_bits);
-      const std::uint32_t greedy = detail::run_model_finish(
-          decoded.residual_bf16, decoded.next_pre_bits, io, io_shape,
-          workspace(), logits);
+      const std::uint32_t greedy = [&] {
+        profile::Layer guard(-1);
+        return detail::run_model_finish(
+            decoded.residual_bf16, decoded.next_pre_bits, io, io_shape,
+            workspace(), logits);
+      }();
       ++position;
       return {logits, greedy};
     } catch (...) {

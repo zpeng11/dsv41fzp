@@ -3,6 +3,7 @@
 #include "attention_output_projection_detail.h"
 #include "bf16_grouped_linear_detail.h"
 #include "../quant/fp8_linear_detail.h"
+#include "../profile.h"
 
 #include <algorithm>
 #include <cassert>
@@ -25,6 +26,7 @@ void evaluate(std::span<const std::uint16_t> input,
               AttentionOutputProjectionWorkspace work,
               std::span<std::uint16_t> out, const Trace* trace, Shape shape,
               bool parameters_bound) {
+  df::profile::Scope profiling(df::profile::Component::attention_projection);
   const std::size_t middle = shape.g * shape.n;
   assert(params.wo_a.g == shape.g && params.wo_a.n == shape.n &&
          params.wo_a.k == shape.k && params.wo_b.n == shape.d && params.wo_b.k == middle);

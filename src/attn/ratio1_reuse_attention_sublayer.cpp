@@ -1,5 +1,6 @@
 #include "ratio1_reuse_attention_sublayer.h"
 
+#include "../profile.h"
 #include "compressed_attention_core.h"
 #include "ratio1_reuse_attention_sublayer_detail.h"
 
@@ -66,7 +67,10 @@ std::array<std::uint32_t, df::core::kMhcCopies> run(
        work.norm.weighted_bits.first(shape.d)}, normalized);
   detail::require_finite_bf16(normalized,
                               "ratio1 reuse sublayer normalized must be finite");
-  runtime(normalized);
+  {
+    profile::Scope scope(profile::Component::attention_body);
+    runtime(normalized);
+  }
   const auto hidden = work.attention.hidden_bf16.first(shape.d);
   detail::require_finite_bf16(hidden, "ratio1 reuse sublayer hidden must be finite");
   df::core::hc_post(hidden, residual, mixes.post_bits, mixes.comb_bits,

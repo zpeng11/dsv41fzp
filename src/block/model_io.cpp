@@ -3,6 +3,7 @@
 #include "df/core/mhc.h"
 
 #include "../core/mhc_detail.h"
+#include "../profile.h"
 #include "../quant/detail.h"
 
 #include <algorithm>
@@ -126,6 +127,7 @@ void run_model_head(std::span<const std::uint16_t> normalized_bf16,
   assert(logits_bits.size() >= rows);
   require_finite_bf16(normalized_bf16,
                       "model head normalised input must be finite BF16");
+  profile::Scope scope(profile::Component::head);
   for (std::size_t row = 0; row < rows; ++row) {
     const auto row_weight = head_bf16.subspan(row * d, d);
     std::uint32_t accumulator = 0;

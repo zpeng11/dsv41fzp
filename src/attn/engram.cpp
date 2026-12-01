@@ -4,6 +4,7 @@
 #include "../core/mhc_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
+#include "../profile.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
 #include "df/quant/act_quant.h"
@@ -268,6 +269,7 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
               EngramWorkspace work, std::span<std::uint16_t> out,
               const detail::EngramTrace* trace, detail::EngramShape shape,
               unsigned max_precision) {
+  profile::Scope scope(profile::Component::engram);
   const Counts size = sizes(shape);
   assert(shape.d != 0 && shape.c != 0 && shape.j != 0 && shape.d % kGroup == 0 &&
          shape.j % kGroup == 0 && shape.d <= kStatisticLimit);

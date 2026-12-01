@@ -6,6 +6,7 @@
 #include "ratio1_reuse_block_detail.h"
 #include "reindex_block.h"
 #include "../attn/compressed_attention_core.h"
+#include "../profile.h"
 
 #include <algorithm>
 #include <array>
@@ -313,10 +314,13 @@ struct DecoderGroupSession::Impl {
         "decoder group pre must be finite");
 
     try {
-      const auto first = detail::run_ratio1_block_step(
-          residual, incoming_pre, position, full.state(), weights.full,
-          full_work(), full_out(), nullptr, shape, intermediate, expert_count,
-          max_precision);
+      const auto first = [&] {
+        profile::Layer guard(20);
+        return detail::run_ratio1_block_step(
+            residual, incoming_pre, position, full.state(), weights.full,
+            full_work(), full_out(), nullptr, shape, intermediate, expert_count,
+            max_precision);
+      }();
       next_pre[0] = first.next_pre_bits;
       layer_selected[0] = first.selection.selected;
       layer_pools[0] = first.selection.pool.blocks;
@@ -327,6 +331,7 @@ struct DecoderGroupSession::Impl {
       const auto shared = full.shared_history(rows);
       const auto dual = full.reindex_shared_history(rows);
       for (std::size_t layer = 1; layer < layer_count; ++layer) {
+        profile::Layer guard(20 + static_cast<int>(layer));
         if (is_reindex(layer)) {
           selection = run_reindex(layer, dual, first.selection.pool);
         } else {

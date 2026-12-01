@@ -6,6 +6,7 @@
 #include "../attn/reuse_compressed_attention_detail.h"
 #include "../core/ffn_detail.h"
 #include "../core/mhc_detail.h"
+#include "../profile.h"
 #include "../quant/fp8_linear_detail.h"
 #include "ratio2_block_detail.h"
 
@@ -194,7 +195,10 @@ std::array<std::uint32_t, kCopies> run_sublayer(
       normalized);
   df::attn::detail::require_finite_bf16(
       normalized, "ratio2 block requires finite normalized BF16");
-  const std::span<const std::uint16_t> hidden = attention(normalized);
+  const std::span<const std::uint16_t> hidden = [&] {
+    profile::Scope scope(profile::Component::attention_body);
+    return attention(normalized);
+  }();
   df::attn::detail::require_finite_bf16(
       hidden, "ratio2 block requires finite attention hidden BF16");
   df::core::hc_post(

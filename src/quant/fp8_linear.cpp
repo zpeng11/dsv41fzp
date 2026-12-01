@@ -2,6 +2,7 @@
 
 #include "df/quant/act_quant.h"
 #include "fp8_linear_detail.h"
+#include "row_parallel.h"
 
 #include <algorithm>
 #include <array>
@@ -203,12 +204,12 @@ void evaluate(std::span<const std::uint16_t> input, Fp8Matrix matrix, Fp8LinearW
   act_quant(input, input_codes, input_scales);
 
   const std::size_t scale_stride = counts.groups;
-  for (std::size_t row = 0; row < counts.n; ++row) {
+  detail::project_rows(counts.n, "DF_PROJECTION_ROW_PARALLEL", [&](std::size_t row) {
     const std::uint32_t bits = detail::fp8_grouped_dot_core(
         input_codes, matrix.w_codes.subspan(row * counts.k, counts.k), input_scales,
         matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride));
     out[row] = detail::bf16_rne(bits);
-  }
+  });
   if (trace != nullptr) {
     std::copy(input_codes.begin(), input_codes.end(), trace->input_codes.begin());
     std::copy(input_scales.begin(), input_scales.end(), trace->input_scales.begin());

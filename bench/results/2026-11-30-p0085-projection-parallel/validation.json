@@ -1,0 +1,46 @@
+{
+  "plan": "P0085",
+  "version": "0.1.84+dirty",
+  "git_sha": "53a0e08876f09978e6dec7314ae248d5b5c06516",
+  "dirty": true,
+  "environment": "ENV-A; GCC 15.2.0; Linux x86_64; independent P0085 build directories",
+  "golden": {
+    "test": "artifact.model_runner.test_shape",
+    "configuration": "cpu-release",
+    "passed": true,
+    "seconds": 392.70,
+    "coverage": "shared reference; four steps; profiling off/on and projection-parallel on; complete logits, steps, tokens and text",
+    "log": "scratch/p0085-validation/projection-four-step-release.log"
+  },
+  "real_short": {
+    "spec": "ratio1_full_block",
+    "steps": 1,
+    "passed": true,
+    "comparisons": 128432,
+    "seconds": 2527.9,
+    "reference": "one shared reference for off/on, ordinary and trace",
+    "executors": ["scratch/p0085-validation/projection-off", "scratch/p0085-validation/projection-on"],
+    "report": "scratch/p0085-validation/real-short.json",
+    "fixed_environment": {"DF_EXPERT_PRODUCT_LOOKUP": "1", "DF_EXPERT_ROW_PARALLEL": "1", "DF_EXPERT_ROW_WORKERS": "3", "DF_MODEL_PROFILE": "0"},
+    "switch": "DF_PROJECTION_ROW_PARALLEL=0/1"
+  },
+  "full_regression": {
+    "debug": {"total": 225, "initial_passed": 224, "initial_failed": ["block.encoder_group.contract"], "seconds": 3612.54, "log": "scratch/p0085-validation/full-debug.log"},
+    "release": {"total": 225, "initial_passed": 224, "initial_failed": ["block.encoder_group.contract"], "seconds": 3047.81, "log": "scratch/p0085-validation/full-release.log"},
+    "failure": "Expert thread-probe test inherited DF_PROJECTION_ROW_PARALLEL=1; the test now clears and restores that independent switch around the expert-only probe.",
+    "fixed_test_reruns": {
+      "debug": {"passed": true, "seconds": 331.55, "log": "scratch/p0085-validation/encoder-contract-cpu-debug-rerun.log"},
+      "release": {"passed": true, "seconds": 37.61, "log": "scratch/p0085-validation/encoder-contract-cpu-release-rerun.log"},
+      "asan_core": {"passed": true, "seconds": 732.54, "log": "scratch/p0085-validation/encoder-contract-cpu-asan-core-rerun.log"}
+    }
+  },
+  "sanitizers": {
+    "quant_group": {"passed": 11, "total": 11, "seconds": 15.06, "log": "scratch/p0085-validation/asan-quant-group.log"},
+    "core_artifact_group": {"passed": 19, "total": 19, "seconds": 2274.07, "log": "scratch/p0085-validation/asan-core-group.log"}
+  },
+  "directed": {
+    "release": {"passed": 17, "total": 17, "seconds": 31.60, "log": "scratch/p0085-validation/projection-release-directed.log"},
+    "shared_reference_off_on": {"passed": 4, "total": 4, "seconds": 12.68, "log": "scratch/p0085-validation/projection-on-off-final.log"},
+    "bf16_eight_modes": {"passed": 2, "total": 2, "seconds": 0.53, "log": "scratch/p0085-validation/bf16-eight-mode-final.log"}
+  }
+}

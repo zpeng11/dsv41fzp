@@ -7,6 +7,7 @@
 // including rejection and failure paths. No production fault switch is added.
 
 #include "model_io.h"
+#include "../../src/profile.h"
 
 #include <charconv>
 #include <cstddef>
@@ -239,15 +240,22 @@ std::string dispatch(const Request& request) {
   die("unknown op");
 }
 
+// P0085 captures production stages inside the MXCSR check window.
 std::string handle(const Request& request) {
+  df::profile::Capture capture;
   std::string fields;
   try {
+    df::profile::Activation profiling(&capture);
     fields = dispatch(request);
   } catch (const std::exception& error) {
     return std::string(kVersion) + " err " + kind(error) +
            " mxcsr_changed=0";
   } catch (...) {
     return std::string(kVersion) + " err exception mxcsr_changed=0";
+  }
+  if (request.op != "embed" &&
+      capture.entry(-1, df::profile::Component::head).calls == 0) {
+    die("model head profiling was not captured");
   }
   return std::string(kVersion) + " ok " + request.op +
          " mxcsr_changed=0 ; " + fields;

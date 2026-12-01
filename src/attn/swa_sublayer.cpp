@@ -4,6 +4,7 @@
 #include "../core/attention_projection_detail.h"
 #include "../core/bf16_grouped_linear_detail.h"
 #include "../core/mhc_detail.h"
+#include "../profile.h"
 #include "../quant/fp8_linear_detail.h"
 #include "swa_attention_detail.h"
 #include "swa_sublayer_detail.h"
@@ -322,9 +323,12 @@ std::array<std::uint32_t, df::core::kMhcCopies> evaluate(
   } else {
     df::core::rms_norm(collapsed, params.norm_weight, work.norm, normalized);
   }
-  detail::evaluate_swa_attention(normalized, position, history, params.attention,
-                                 work.attention, hidden, current_kv_out, nullptr, shape,
-                                 max_precision, parameters_bound);
+  {
+    profile::Scope scope(profile::Component::attention_body);
+    detail::evaluate_swa_attention(normalized, position, history, params.attention,
+                                   work.attention, hidden, current_kv_out, nullptr, shape,
+                                   max_precision, parameters_bound);
+  }
   df::core::hc_post(hidden, residual, mixes.post_bits, mixes.comb_bits, work.post, out);
 
   if (trace != nullptr) {

@@ -267,6 +267,7 @@ unsigned csr(std::string_view name) {
   if (name == "ftz") return value | 0x8000u;
   if (name == "daz") return value | 0x0040u;
   if (name == "ftz_daz") return value | 0x8040u;
+  if (name == "overflow_unmasked") return value & ~0x0400u;
   die("unknown MXCSR mode");
 }
 

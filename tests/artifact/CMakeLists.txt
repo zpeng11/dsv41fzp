@@ -7,7 +7,8 @@ target_include_directories(df_model_runner_exec PRIVATE
   "${PROJECT_SOURCE_DIR}/src/artifact"
   "${PROJECT_SOURCE_DIR}/src/block"
   "${PROJECT_SOURCE_DIR}/src/attn"
-  "${PROJECT_SOURCE_DIR}/src/core")
+  "${PROJECT_SOURCE_DIR}/src/core"
+  "${PROJECT_SOURCE_DIR}/src/program")
 target_link_libraries(df_model_runner_exec PRIVATE
   df_artifact df_cxx_baseline df_sanitize)
 
