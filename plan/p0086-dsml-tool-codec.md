@@ -1,7 +1,7 @@
 ---
 id: P0086
 title: 纯文本 DSML 工具调用编解码闭环
-status: active
+status: completed
 created: 2026-11-30
 updated: 2026-12-01
 decisions: [D0061]
@@ -37,9 +37,10 @@ followups: []
 - ENV-A、`0.1.84+dirty`、base `53a0e08`：真实 `text_generate.py --messages` 经无损合成词表消费 DSML 并调用小尺寸 `ModelArtifact`，生成一步通过；本地证据 `scratch/p0086-dsml-consumer.6gmY31/manifest.json`。
 - Debug/Release 各覆盖 225/225：其余全量 224 项加最终 codec CTest 1 项，含 `artifact.model_runner.test_shape`；`cpu-asan-core` 的 `^artifact\.` 3/3 通过。日志、源码摘要与版本清单：`scratch/p0086-validation.38g33O/manifest.json`。
 - `check_repo --range 53a0e08..HEAD --strict`：E=0/W=0。
+- P0085 合入后的 `77aa01b`、ENV-A、`0.1.85`、clean：Debug/Release 的 codec＋artifact＋构建基线各 10/10，artifact ASan 3/3，DSML 经共享运行器生成一步通过；源码与原全量证据摘要一致。集成日志与清单：`scratch/p0086-integration.6kCkuw/manifest.json`。
 
 ## 收尾
 
 - 验收或停止依据：四项验收验证通过；修改仅涉及文本编解码，数值影响面为零，按 D0061 不触发真实权重门禁。
 - 知识处置：docs/BUILD.md §7.5 已更新输入、解析与 CLI 契约，docs/MODEL.md §6 已登记自持 DSML 实现与官方参照。
-- 剩余义务：实现提交后在最新 main 完成集成门禁，收尾提交同步 completed 与 STATUS；按已批准合入关口协调 STATUS/VERSION。
+- 剩余义务：无。
