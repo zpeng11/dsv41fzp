@@ -1,7 +1,7 @@
 ---
 id: P0085
 title: CPU 真实文本剩余主热点优化与端到端收益
-status: active
+status: completed
 created: 2026-11-30
 updated: 2026-12-01
 decisions: [D0061]
@@ -48,8 +48,10 @@ followups: []
 
 - 2026-11-30 · 工作树 · Debug/Release 全量各 225 项执行；首次各 224/225，encoder 合同隔离后两配置重跑通过。ASan/UBSan quant 11/11、core/artifact 19/19、encoder 合同 1/1；同目录 `validation.json`。
 
+- 2026-12-01 · `0bb5a0a` · 投影/直接下游/首尾/CLI/构建定向 · Release 22/22（31.70 s），`check_repo --range 53a0e08..0bb5a0a --strict` E=0/W=0；`scratch/p0085-validation/implementation-commit-directed.log`。
+
 ## 收尾
 
-- 验收或停止依据：数值、真实短步与端到端收益验收通过；待实现/收尾提交及人工合入关口。
+- 验收或停止依据：数值、真实短步、端到端收益与回归验收通过；2026-12-01 用户批准合入。
 - 知识处置：docs/BUILD.md §3.5/§7、docs/QUANT.md §8、docs/ATTENTION.md §2.2。
 - 剩余义务：无。
