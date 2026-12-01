@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P0081 fixed text/chat byte, token-id and CLI protocol regressions."""
+"""P0081 text/chat bytes and P0086 DSML tool-call codec regressions."""
 
 import importlib.util
 import json
@@ -24,6 +24,66 @@ USER = "<｜User｜>"
 ASSISTANT = "<｜Assistant｜>"
 EFFORT = "Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n"
 
+# Official encoding.py TOOLS_TEMPLATE and DSML invocation shape (P0086).
+TOOLS_TEMPLATE = """## Tools
+
+You have access to a set of tools to help answer the user's question. You can invoke tools by writing a "<｜DSML｜ calls>" block like the following:
+
+<｜DSML｜ calls>
+<｜DSML｜ invoke name="$TOOL_NAME">
+<｜DSML｜ parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</｜DSML｜ parameter>
+...
+</｜DSML｜ invoke>
+<｜DSML｜ invoke name="$TOOL_NAME2">
+...
+</｜DSML｜ invoke>
+</｜DSML｜ calls>
+
+String parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string="false"`.
+
+If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.
+
+Otherwise, output directly after </think> with tool calls or final response.
+
+### Available Tool Schemas
+
+{schemas}
+
+You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.
+"""
+GET_WEATHER = ('{"name": "get_weather", "description": "Get the weather for a specific location", '
+               '"parameters": {"type": "object", "properties": {"location": {"type": "string", '
+               '"description": "The city name"}, "unit": {"type": "string", "enum": ["celsius", '
+               '"fahrenheit"], "description": "Temperature unit"}}, "required": ["location"]}}')
+SEARCH = ('{"name": "search", "description": "Search the web for information", "parameters": '
+          '{"type": "object", "properties": {"query": {"type": "string", "description": '
+          '"Search query"}, "num_results": {"type": "integer", "description": "Number of results '
+          'to return"}}, "required": ["query"]}}')
+LOOKUP = ('{"name": "lookup", "description": "Look up a value", "parameters": {"type": "object", '
+          '"properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}}}')
+GET_WEATHER_TOOL = {"type": "function", "function": {
+    "name": "get_weather", "description": "Get the weather for a specific location",
+    "parameters": {"type": "object", "properties": {
+        "location": {"type": "string", "description": "The city name"},
+        "unit": {"type": "string", "enum": ["celsius", "fahrenheit"],
+                 "description": "Temperature unit"}}, "required": ["location"]}}}
+SEARCH_TOOL = {"type": "function", "function": {
+    "name": "search", "description": "Search the web for information",
+    "parameters": {"type": "object", "properties": {
+        "query": {"type": "string", "description": "Search query"},
+        "num_results": {"type": "integer", "description": "Number of results to return"}},
+        "required": ["query"]}}}
+LOOKUP_TOOL = {"type": "function", "function": {
+    "name": "lookup", "description": "Look up a value",
+    "parameters": {"type": "object", "properties": {
+        "query": {"type": "string"}, "limit": {"type": "integer"}}}}}
+LOOKUP_COMPLETION = (
+    'reasoning</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="lookup">\n'
+    '<｜DSML｜ parameter name="query" string="true">value</｜DSML｜ parameter>\n'
+    '<｜DSML｜ parameter name="limit" string="false">2</｜DSML｜ parameter>\n'
+    '</｜DSML｜ invoke>\n</｜DSML｜ calls>' + EOS
+)
+
 
 class TextCodecTests(unittest.TestCase):
     @classmethod
@@ -37,6 +97,7 @@ class TextCodecTests(unittest.TestCase):
         cls.path = Path(cls.temp.name) / "tokenizer.json"
         cls.specials = [BOS, EOS, SYSTEM, USER, ASSISTANT, "<think>", "</think>"]
         cls.alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,.!?:;-()\n你好世界é🙂"
+        cls.alphabet += "<>｜/\"'{}[]_$=|`\\#°%"
         vocab = {text: index for index, text in enumerate(cls.specials)}
         vocab.update({text: 7 + index for index, text in enumerate(cls.alphabet)})
         tokenizer = Tokenizer(models.BPE(vocab=vocab, merges=[]))
@@ -71,6 +132,12 @@ class TextCodecTests(unittest.TestCase):
             capture_output=True, text=True, encoding="utf-8", check=False,
         )
 
+    def parse_cli(self, *args, stdin=None):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools/text_codec.py"), "parse", *args],
+            input=stdin, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+
     def assert_chat(self, messages, expected, **options):
         self.assertEqual(codec.render_chat(messages, **options).encode(), expected.encode())
         self.assertEqual(codec.encode_chat(self.tokenizer, messages, **options), self.fixed_ids(expected))
@@ -93,6 +160,143 @@ class TextCodecTests(unittest.TestCase):
             "The capital of France is Paris.<｜end▁of▁sentence｜>"
         )
         self.assert_chat(messages, expected, thinking_mode="chat")
+
+    def test_p0086_official_tools_and_cli(self):
+        # Official encoding/tests/test_input_1.json and test_output_1.txt.
+        payload = {"thinking_mode": "thinking", "tools": [GET_WEATHER_TOOL, SEARCH_TOOL],
+                   "messages": [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "What's the weather like in Beijing?"},
+            {"role": "assistant", "reasoning_content":
+             "The user wants the weather in Beijing. I should call get_weather.",
+             "content": "", "tool_calls": [{"type": "function", "function": {
+                 "name": "get_weather", "arguments": '{"location": "Beijing", "unit": "celsius"}'}}]},
+            {"role": "tool", "tool_call_id": "call_0", "content":
+             '{"temperature": 22, "condition": "sunny", "humidity": 45}'},
+            {"role": "assistant", "reasoning_content":
+             "Got the weather data. Let me format a nice response.", "content":
+             "The weather in Beijing is currently sunny with a temperature of 22°C and 45% humidity."},
+        ]}
+        expected = (BOS + SYSTEM + EFFORT + "You are a helpful assistant.\n\n"
+                    + TOOLS_TEMPLATE.format(schemas=GET_WEATHER + "\n" + SEARCH)
+                    + USER + "What's the weather like in Beijing?" + ASSISTANT
+                    + '<think>The user wants the weather in Beijing. I should call get_weather.</think>\n\n'
+                    '<｜DSML｜ calls>\n<｜DSML｜ invoke name="get_weather">\n'
+                    '<｜DSML｜ parameter name="location" string="true">Beijing</｜DSML｜ parameter>\n'
+                    '<｜DSML｜ parameter name="unit" string="true">celsius</｜DSML｜ parameter>\n'
+                    '</｜DSML｜ invoke>\n</｜DSML｜ calls>' + EOS + USER
+                    + '<tool_result>{"temperature": 22, "condition": "sunny", "humidity": 45}</tool_result>'
+                    + ASSISTANT + '<think>Got the weather data. Let me format a nice response.</think>'
+                    'The weather in Beijing is currently sunny with a temperature of 22°C and 45% humidity.' + EOS)
+        before = json.dumps(payload)
+        messages, defaults = codec.messages_from_json(payload)
+        self.assert_chat(messages, expected, **defaults)
+        self.assertEqual(json.dumps(payload), before)
+        encoded = self.cli("chat", "--messages", "-", stdin=before)
+        self.assertEqual((encoded.returncode, encoded.stderr), (0, ""))
+        self.assertEqual(json.loads(encoded.stdout), self.fixed_ids(expected))
+        decoded = self.cli("decode", "--ids-file", "-", stdin=encoded.stdout)
+        self.assertEqual((decoded.returncode, decoded.stdout), (0, expected))
+
+    def test_p0086_results_and_tool_defaults(self):
+        calls = [{"id": "first", "function": {"name": "f", "arguments": {}}},
+                 {"function": {"id": "second", "name": "g", "arguments": {}}}]
+        messages = [{"role": "user", "content": "a"},
+                    {"role": "assistant", "reasoning_content": "old", "tool_calls": calls},
+                    {"role": "tool", "tool_call_id": "second", "content": "b"},
+                    {"role": "user", "content": "middle"},
+                    {"role": "tool", "tool_call_id": "first", "content": "a"}]
+        expected = (BOS + SYSTEM + EFFORT + USER + 'a' + ASSISTANT + '</think>\n\n'
+                    '<｜DSML｜ calls>\n<｜DSML｜ invoke name="f">\n\n</｜DSML｜ invoke>\n'
+                    '<｜DSML｜ invoke name="g">\n\n</｜DSML｜ invoke>\n</｜DSML｜ calls>' + EOS
+                    + USER + '<tool_result>a</tool_result>\n\nmiddle\n\n<tool_result>b</tool_result>'
+                    + ASSISTANT + '<think>')
+        self.assert_chat(messages, expected)
+        payload = {"messages": messages, "tools": [LOOKUP_TOOL]}
+        normalized, _ = codec.messages_from_json(payload)
+        with_tools = (BOS + SYSTEM + EFFORT + "\n\n" + TOOLS_TEMPLATE.format(schemas=LOOKUP)
+                      + expected[len(BOS + SYSTEM + EFFORT):].replace('</think>\n\n', '<think>old</think>\n\n'))
+        self.assert_chat(normalized, with_tools)
+        self.assertEqual(codec.messages_from_json({"messages": messages, "tools": []})[0], messages)
+        self.assert_chat([{"role": "tool", "content": "a"}],
+                         BOS + USER + '<tool_result>a</tool_result>' + ASSISTANT + '</think>',
+                         thinking_mode="chat")
+
+    def test_p0086_completion_and_parse_cli(self):
+        # Official encoding/test_encoding.py V41_TOOL_CALL_OUTPUT.
+        expected = {"role": "assistant", "content": "", "reasoning_content": "reasoning",
+                    "tool_calls": [{"type": "function", "function": {
+                        "name": "lookup", "arguments": '{"query": "value", "limit": 2}'}}]}
+        for mode in ("thinking", "chat"):
+            text = LOOKUP_COMPLETION if mode == "thinking" else LOOKUP_COMPLETION.split('</think>', 1)[1]
+            result = dict(expected, reasoning_content="reasoning" if mode == "thinking" else "")
+            self.assertEqual(codec.parse_completion(text, thinking_mode=mode), result)
+            self.assertEqual(codec.parse_completion(text[:-len(EOS)], thinking_mode=mode), result)
+            parsed = self.parse_cli("--thinking-mode", mode, "--text-file", "-", stdin=text)
+            self.assertEqual((parsed.returncode, parsed.stderr), (0, ""))
+            self.assertEqual(json.loads(parsed.stdout), result)
+        official = LOOKUP_COMPLETION.replace('reasoning</think>', '  reason  </think>summary')
+        combined = dict(expected, content="summary", reasoning_content="  reason  ")
+        self.assertEqual(codec.parse_completion(official), combined)
+        parsed = self.parse_cli("--text-file", "-", stdin=official)
+        self.assertEqual((parsed.returncode, parsed.stderr), (0, ""))
+        self.assertEqual(json.loads(parsed.stdout), combined)
+        plain = self.parse_cli("--text", "reasoning</think>answer" + EOS)
+        self.assertEqual(json.loads(plain.stdout), dict(expected, content="answer", tool_calls=[]))
+        self.assertEqual(codec.parse_completion(EOS, thinking_mode="chat"),
+                         dict(expected, content="", reasoning_content="", tool_calls=[]))
+        for namespace in (None, "search", "files"):
+            call = {"type": "function", "function": {"name": "lookup", "arguments": '{"query":"value","limit":2}'}}
+            if namespace:
+                call["namespace"] = namespace
+            text = LOOKUP_COMPLETION.replace('name="lookup"', f'name="{namespace}::lookup"') if namespace else LOOKUP_COMPLETION
+            self.assert_chat([{"role": "assistant", "reasoning_content": "reasoning", "tool_calls": [call]}],
+                             SYSTEM + EFFORT + text, add_bos=False)
+            parsed = codec.parse_completion(text)
+            self.assertEqual(parsed["tool_calls"][0]["function"], expected["tool_calls"][0]["function"])
+            self.assertEqual(parsed["tool_calls"][0].get("namespace"), namespace)
+
+    def test_p0086_parameter_semantics(self):
+        for value in ({}, {"s": '你好\n"x"', "n": None, "a": [True, 2], "o": {"x": False}},
+                      '{"x":2}', json.dumps('{"x":2}'), 'raw', '[1,2]'):
+            call = {"function": {"name": "lookup", "arguments": value}}
+            text = codec.render_chat([{"role": "assistant", "tool_calls": [call]}],
+                                     thinking_mode="chat", add_bos=False)
+            parsed = json.loads(codec.parse_completion(text, thinking_mode="chat")["tool_calls"][0]["function"]["arguments"])
+            expected = value if isinstance(value, dict) else ({"arguments": value} if value in ('raw', '[1,2]') else {"x": 2})
+            self.assertEqual(parsed, expected)
+        tool = {"type": "function", "namespace": {"name": "search", "description": "Search tools."},
+                "function": LOOKUP_TOOL["function"]}
+        schema = LOOKUP.replace('"name": "lookup"', '"name": "search::lookup"').replace(
+            '"description": "Look up a value"', '"description": "Search tools.\\nLook up a value"')
+        self.assert_chat([{"role": "system", "tools": [tool]}],
+                         BOS + SYSTEM + "\n\n" + TOOLS_TEMPLATE.format(schemas=schema), thinking_mode="chat")
+
+    def test_p0086_cli_boundaries(self):
+        invalid = [LOOKUP_COMPLETION + 'tail', LOOKUP_COMPLETION.replace('</think>', ''),
+                   LOOKUP_COMPLETION.replace('name="limit"', 'name="query"'),
+                   LOOKUP_COMPLETION.replace('string="false">2', 'string="false">undefined'),
+                   LOOKUP_COMPLETION.replace('</｜DSML｜ parameter>\n', '</｜DSML｜ parameter>', 1),
+                   LOOKUP_COMPLETION.replace('</｜DSML｜ parameter>\n', '</｜DSML｜ parameter>junk\n', 1),
+                   LOOKUP_COMPLETION.replace('string="false">2', 'string="false">' + '[' * 11000 + '0' + ']' * 11000),
+                   LOOKUP_COMPLETION.replace('</｜DSML｜ calls>', ''),
+                   LOOKUP_COMPLETION.replace('name="lookup"', 'name="a::b::c"'),
+                   'reasoning</think>missing EOS']
+        for text in invalid:
+            with self.subTest(text=text[:80]):
+                parsed = self.parse_cli("--text-file", "-", stdin=text)
+                self.assertEqual((parsed.returncode, parsed.stdout), (2, ""))
+                self.assertIn("invalid-completion", parsed.stderr)
+                self.assertNotIn("Traceback", parsed.stderr)
+        for payload in ({"messages": [], "tools": {}},
+                        {"messages": [{"role": "system", "tools": []}], "tools": [LOOKUP_TOOL]},
+                        [{"role": "assistant", "tool_calls": [{"function": {"name": "f"}}]}],
+                        [{"role": "assistant", "tool_calls": [{"function": {"name": 'bad"name', "arguments": {}}}]}],
+                        [{"role": "tool", "tool_call_id": 1, "content": "a"}]):
+            result = self.cli("chat", "--messages", "-", stdin=json.dumps(payload))
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            self.assertIn("invalid-tools", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
 
     def test_text_and_decode(self):
         for text in ("", "你好世界", "é🙂\nHello", BOS + "你好" + EOS):
@@ -219,7 +423,7 @@ class TextCodecTests(unittest.TestCase):
 
     def test_cli_rejects_unsupported_inputs(self):
         cases = [
-            ([{"role": "tool", "content": "a"}], "unsupported-tools"),
+            ([{"role": "tool_result", "content": "a"}], "unsupported-tools"),
             ([{"role": "user", "content": "a", "tool_calls": []}], "unsupported-tools"),
             ([{"role": "user", "content": [{"type": "text", "text": "a"}]}], "unsupported-multimodal"),
             ([{"role": "user", "content": "<image>a</image>"}], "unsupported-multimodal"),

@@ -224,18 +224,23 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 
 Engram 供行的定向入口为 `-R '^(attn\.engram_lookup\.|attn\.engram\.scalar\.|tools\.engram_tables$)'`。新路径是一组整数 parity 与公共 consumer/contract；`attn.engram_lookup.reference` 验收 Python 选行参照，`tools.engram_tables` 只用标准库检查工件与素数布局。供行、原始行/BF16 及小尺寸消费组合共用 `test_engram_lookup.py`，支持重复 `--exe` 共享参照。ASan 使用 CMake 生成的 C++ 子进程包装。[代码]
 
-P0081 文本工具的定向入口为 `-R '^tools\.text_codec$'`，依赖见 §2。`tests/tools/test_text_codec.py` 对照固定渲染字节、小词表 token ids、解码结果与 CLI 拒绝输入，不读取模型权重或官方镜像。[代码]
+P0081/P0086 文本工具的定向入口为 `-R '^tools\.text_codec$'`，依赖见 §2。`tests/tools/test_text_codec.py` 对照官方冻结例的文本/DSML 字节、小词表 token ids、completion 参数语义与 CLI 消费及拒绝输入，不读取模型权重或官方镜像。[代码]
 
 ```bash
 python3 tools/text_codec.py encode --tokenizer /path/to/tokenizer.json --text '你好' --ids-format csv
 python3 tools/text_codec.py chat --tokenizer /path/to/tokenizer.json --messages messages.json \
   --thinking-mode thinking --reasoning-effort high
 python3 tools/text_codec.py decode --tokenizer /path/to/tokenizer.json --ids-file ids.json --keep-special-tokens
+python3 tools/text_codec.py parse --text-file completion.txt --thinking-mode thinking
 python3 tests/tools/test_text_codec.py
 ctest --preset cpu-debug -R '^tools\.text_codec$' --output-on-failure --no-tests=error
 ```
 
-`--tokenizer` 必须由调用方指定。`encode` 不自动补 BOS/EOS；`chat` 输入为消息数组或含 `messages` 的对象，支持 system/user/assistant 文本、`reasoning_content`、`wo_eos`。默认 thinking、effort high、丢弃历史推理、添加 BOS 与适用的生成前缀；`--no-drop-thinking` 保留历史推理，`--no-generation-prompt` 关闭末尾生成前缀。effort 接受 1–100 或 low/high/max，遵循官方 `encoding.py` 文本规则。JSON 编码输出可换 `--ids-format csv`；`decode` 默认保留特殊 token，`--skip-special-tokens` 按 tokenizer 工件的特殊标记跳过。文件输入用 `-` 读取标准输入，解码输出不额外添加换行；工具调用、多模态和其他未支持字段返回 CLI 错误。[代码]
+编码/解码的 `--tokenizer` 由调用方指定。`encode` 不自动补 BOS/EOS；`chat` 输入为消息数组或含 `messages` 的对象，支持 system/user/assistant 文本、`reasoning_content`、`wo_eos`、system 的 `tools`、assistant 的 `tool_calls` 与 `role: tool` 文本结果。顶层 `tools` 归入首个 system，无首个 system 时插入空 system；两处同时定义报错。工具定义/调用使用 OpenAI `function` 对象，参数接受对象、JSON 字符串及双重编码，其他 JSON 值按官方规则封装为 `arguments` 参数；支持 `namespace` 与 `namespace::name`。连续工具结果合并为 user 回合，按调用 ID 排序并保留混合文本位置；现有 `text_generate.py --messages` 可直接消费。[代码]
+
+默认 thinking、effort high、丢弃历史推理、添加 BOS 与适用的生成前缀；存在非空工具定义时保留全部历史推理。`--no-drop-thinking` 保留历史推理，`--no-generation-prompt` 关闭末尾生成前缀。effort 接受 1–100 或 low/high/max，遵循官方 `encoding.py` 文本规则。JSON 编码输出可换 `--ids-format csv`；`decode` 默认保留特殊 token，`--skip-special-tokens` 按 tokenizer 工件的特殊标记跳过。文件输入用 `-` 读取标准输入，解码输出不额外添加换行。[代码]
+
+`parse` 无需 tokenizer，输入为生成前缀之后的完整 completion：thinking 模式须含 `</think>`，正文须以 EOS 结束，完整 DSML 调用块可省 EOS；解析前解码须保留特殊 token。输出 JSON 含 `role`、`content`、`reasoning_content` 与 OpenAI `tool_calls`，函数参数为 JSON 字符串，namespace 单列。不生成调用 ID。无参数调用可解析；残缺标签、重复参数、非法非字符串 JSON、尾随内容与错误输入以 CLI 退出码 2 拒绝。多模态与其他未支持消息字段保持拒绝。[代码]
 
 ### 7.6 构建期生成物
 

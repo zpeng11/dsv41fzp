@@ -298,3 +298,5 @@ temperature 1.0，top_p 0.95 或 1.0，max_tokens ≥ 256K。[卡] chat_template
 
 repo 自带最小推理栈 `inference/`（torch≥2.10、tilelang==0.1.8；无 HF transformers 建模文件）；其中 `engram.py` 为 Engram 编码/哈希官方实现（§2.6）。`encoding/` 为**聊天编码**官方实现（chat 模板、DSML 工具调用、思维链与 reasoning effort、图像占位；含 5 组输入/期望输出测试）。来源、commit 与维护规则见 `third_party/reference/PROVENANCE.md`（只读镜像，分析结论写入 docs/ 不写回）。
 
+P0086 的 `tools/text_codec.py` 自持纯文本 DSML 编解码，以 `encoding/encoding.py` 和冻结例为格式参照：工具 schema 写入 system，调用使用带前导空格的 ` calls` / ` invoke` / ` parameter` 标签，tool 结果合并进 user；工具定义存在时保留历史推理。完整 completion 解析输出正文、推理与 OpenAI 函数调用。固定对照见 `tests/tools/test_text_codec.py`，调用与输入边界见 [BUILD §7.5](BUILD.md#75-按领域)。[代码]
+
