@@ -22,3 +22,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0086 — DSML 工具调用编解码](p0086-dsml-tool-codec.md) | active | Debug/Release 各 225 项、artifact ASan 3 项通过；合入已批准，待最新 main 集成与收尾 |

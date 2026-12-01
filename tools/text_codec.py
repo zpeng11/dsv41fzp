@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""P0081 text/chat codec using tokenizers==0.22.1 and caller-supplied artifacts.
+"""P0081/P0086 text and DSML codec with caller-supplied tokenizer artifacts.
 
-Chat rendering follows the official encoding.py text rules without importing
-reference code. Only system/user/assistant text messages are supported.
+Chat rendering and completion parsing follow the official encoding text rules
+without importing reference code.
 """
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Iterable
@@ -28,10 +29,39 @@ REASONING_EFFORT_TEMPLATE = (
 )
 REASONING_EFFORT_MAP = {"low": 50, "high": 75, "max": 100}
 
-SUPPORTED_ROLES = ("system", "user", "assistant")
+DSML_CALLS = "<｜DSML｜ calls>"
+DSML_CALLS_END = "</｜DSML｜ calls>"
+DSML_INVOKE_END = "</｜DSML｜ invoke>"
+DSML_PARAMETER_END = "</｜DSML｜ parameter>"
+TOOLS_TEMPLATE = '''## Tools
+
+You have access to a set of tools to help answer the user's question. You can invoke tools by writing a "<｜DSML｜ calls>" block like the following:
+
+<｜DSML｜ calls>
+<｜DSML｜ invoke name="$TOOL_NAME">
+<｜DSML｜ parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</｜DSML｜ parameter>
+...
+</｜DSML｜ invoke>
+<｜DSML｜ invoke name="$TOOL_NAME2">
+...
+</｜DSML｜ invoke>
+</｜DSML｜ calls>
+
+String parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string="false"`.
+
+If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.
+
+Otherwise, output directly after </think> with tool calls or final response.
+
+### Available Tool Schemas
+
+{tool_schemas}
+
+You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.
+'''
+
+SUPPORTED_ROLES = ("system", "user", "assistant", "tool")
 UNSUPPORTED_MESSAGE_KEYS = (
-    ("tools", "unsupported-tools"),
-    ("tool_calls", "unsupported-tools"),
     ("content_blocks", "unsupported-multimodal"),
     ("image", "unsupported-multimodal"),
     ("image_url", "unsupported-multimodal"),
@@ -148,13 +178,13 @@ def messages_from_json(data: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]
             "invalid-messages", "messages JSON must be a list or an object with 'messages'"
         )
 
-    if "tools" in data or "tool_calls" in data:
-        raise CodecError("unsupported-tools", "top-level tool fields are not supported")
+    if "tool_calls" in data:
+        raise CodecError("unsupported-tools", "tool_calls belongs to assistant messages")
     if "content_blocks" in data or "images" in data or "image" in data:
         raise CodecError(
             "unsupported-multimodal", "top-level multimodal fields are not supported"
         )
-    unknown = set(data) - {"messages", "thinking_mode", "reasoning_effort"}
+    unknown = set(data) - {"messages", "thinking_mode", "reasoning_effort", "tools"}
     if unknown:
         raise CodecError(
             "unsupported-field", f"unsupported top-level keys: {sorted(unknown)}"
@@ -163,6 +193,17 @@ def messages_from_json(data: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]
     messages = data.get("messages")
     if not isinstance(messages, list):
         raise CodecError("invalid-messages", "object input requires a 'messages' list")
+    if "tools" in data:
+        if not isinstance(data["tools"], list):
+            raise CodecError("invalid-tools", "tools must be a list")
+        if data["tools"]:
+            messages = list(messages)
+            if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system":
+                if "tools" in messages[0]:
+                    raise CodecError("invalid-tools", "tools specified both at top level and in system")
+                messages[0] = dict(messages[0], tools=data["tools"])
+            else:
+                messages.insert(0, {"role": "system", "content": "", "tools": data["tools"]})
     defaults = {
         key: data[key] for key in ("thinking_mode", "reasoning_effort") if key in data
     }
@@ -182,8 +223,108 @@ def _message_text(message: dict[str, Any], key: str, label: str) -> str:
     return value
 
 
+def _json_text(value: Any, code: str = "invalid-tools") -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise CodecError(code, f"expected JSON data: {error}") from error
+
+
+def _attribute(value: Any, label: str, code: str = "invalid-tools") -> str:
+    if not isinstance(value, str) or any(c in value for c in '\"<>\r\n'):
+        raise CodecError(code, f"{label} must be a DSML attribute string")
+    return value
+
+
+def _tool_name(name: Any, namespace: Any = None, *, code: str = "invalid-tools") -> str:
+    name = _attribute(name, "tool name", code)
+    if isinstance(namespace, dict):
+        namespace = namespace.get("name")
+        if namespace is None:
+            raise CodecError(code, "namespace requires a name")
+    if namespace is not None:
+        namespace = _attribute(namespace, "namespace", code)
+        if not namespace or "::" in namespace:
+            raise CodecError(code, "invalid namespace")
+    prefix, separator, bare = name.partition("::")
+    if separator:
+        if not prefix or namespace not in (None, prefix):
+            raise CodecError(code, "conflicting tool namespaces")
+        namespace, name = prefix, bare
+    if not name or "::" in name:
+        raise CodecError(code, "invalid tool name")
+    return name if namespace is None else f"{namespace}::{name}"
+
+
+def _normalize_tools(value: Any, *, calls: bool = False) -> list[dict[str, Any]]:
+    """Validate function tools at the caller boundary and prepare DSML fields."""
+    if not isinstance(value, list):
+        raise CodecError("invalid-tools", "tools/tool_calls must be a list")
+    result = []
+    for tool in value:
+        if (not isinstance(tool, dict) or tool.get("type", "function") != "function"
+                or not isinstance(tool.get("function"), dict)):
+            raise CodecError("invalid-tools", "expected a function tool object")
+        function = dict(tool["function"])
+        namespace = tool.get("namespace")
+        if namespace is None:
+            namespace = function.get("namespace")
+        function["name"] = _tool_name(function.get("name"), namespace)
+        function.pop("namespace", None)
+        if calls:
+            if "arguments" not in function:
+                raise CodecError("invalid-tools", "tool call requires arguments")
+            original = arguments = function["arguments"]
+            for _ in range(2):
+                if not isinstance(arguments, str):
+                    break
+                try:
+                    arguments = json.loads(arguments)
+                except RecursionError as error:
+                    raise CodecError("invalid-tools", "tool arguments exceed JSON nesting depth") from error
+                except ValueError:
+                    break
+            if not isinstance(arguments, dict):
+                arguments = {"arguments": original}
+            for key in arguments:
+                _attribute(key, "parameter name")
+            call_id = tool.get("id") or function.get("id", "")
+            if not isinstance(call_id, str):
+                raise CodecError("invalid-tools", "tool call id must be a string")
+            function = {"name": function["name"], "arguments": arguments, "id": call_id}
+        elif isinstance(namespace, dict) and namespace.get("description"):
+            description = namespace["description"]
+            if not isinstance(description, str) or not isinstance(function.get("description") or "", str):
+                raise CodecError("invalid-tools", "tool descriptions must be strings")
+            function["description"] = description + "\n" + (function.get("description") or "")
+        _json_text(function)
+        result.append(function)
+    return result
+
+
+def _render_tool_calls(calls: list[dict[str, Any]]) -> str:
+    """Render validated calls, preserving parameter order and literal string values."""
+    if not calls:
+        return ""
+    invokes = []
+    for call in calls:
+        parameters = []
+        for key, value in call["arguments"].items():
+            string = isinstance(value, str)
+            text = value if string else _json_text(value)
+            parameters.append(
+                f'<｜DSML｜ parameter name="{key}" string="{str(string).lower()}">'
+                + text + DSML_PARAMETER_END
+            )
+        invokes.append(
+            f'<｜DSML｜ invoke name="{call["name"]}">\n'
+            + "\n".join(parameters) + "\n" + DSML_INVOKE_END
+        )
+    return "\n\n" + DSML_CALLS + "\n" + "\n".join(invokes) + "\n" + DSML_CALLS_END
+
+
 def _normalize_messages(messages: Any) -> list[dict[str, Any]]:
-    """Validate text messages and merge consecutive user turns."""
+    """Validate text/tool messages, merge user turns and order tool result slots."""
     if not isinstance(messages, list):
         raise CodecError("invalid-messages", "messages must be a JSON list")
 
@@ -200,10 +341,10 @@ def _normalize_messages(messages: Any) -> list[dict[str, Any]]:
         role = message.get("role")
         if not isinstance(role, str):
             raise CodecError("invalid-messages", f"{label}.role must be a string")
-        if role in ("tool", "tool_result"):
-            raise CodecError(
-                "unsupported-tools", f"{label}.role={role!r} is not supported"
-            )
+        if role == "tool_result":
+            raise CodecError("unsupported-tools", f"{label}: use role 'tool' for results")
+        if ("tools" in message and role != "system") or ("tool_calls" in message and role != "assistant"):
+            raise CodecError("unsupported-tools", f"{label}: tools require system, calls require assistant")
         if role not in SUPPORTED_ROLES:
             raise CodecError(
                 "unsupported-role", f"{label}.role={role!r} is not supported"
@@ -211,7 +352,11 @@ def _normalize_messages(messages: Any) -> list[dict[str, Any]]:
 
         allowed = {"role", "content"}
         if role == "assistant":
-            allowed.update(("reasoning_content", "wo_eos"))
+            allowed.update(("reasoning_content", "wo_eos", "tool_calls"))
+        elif role == "system":
+            allowed.add("tools")
+        elif role == "tool":
+            allowed.add("tool_call_id")
         unknown = set(message) - allowed
         if unknown:
             raise CodecError("unsupported-field", f"{label}: unsupported keys {sorted(unknown)}")
@@ -235,20 +380,38 @@ def _normalize_messages(messages: Any) -> list[dict[str, Any]]:
                     "content": content,
                     "reasoning_content": reasoning or "",
                     "wo_eos": wo_eos,
+                    "tool_calls": _normalize_tools(message.get("tool_calls", []), calls=True),
                 }
             )
+        elif role == "system":
+            normalized.append({"role": role, "content": content,
+                               "tools": _normalize_tools(message.get("tools", []))})
+        elif role == "tool":
+            call_id = message.get("tool_call_id", "")
+            if not isinstance(call_id, str):
+                raise CodecError("invalid-tools", f"{label}.tool_call_id must be a string")
+            normalized.append({"role": "user", "blocks": [
+                {"content": "<tool_result>" + content + "</tool_result>", "id": call_id}]})
         else:
-            normalized.append({"role": role, "content": content})
+            normalized.append({"role": role, "blocks": [{"content": content}]})
 
     merged: list[dict[str, Any]] = []
     for message in normalized:
         if message["role"] == "user" and merged and merged[-1]["role"] == "user":
-            merged[-1] = {
-                "role": "user",
-                "content": merged[-1]["content"] + "\n\n" + message["content"],
-            }
+            merged[-1]["blocks"].extend(message["blocks"])
         else:
             merged.append(message)
+    order = {}
+    for message in merged:
+        if message["role"] == "assistant" and message["tool_calls"]:
+            order = {call["id"]: index for index, call in enumerate(message["tool_calls"]) if call["id"]}
+        elif message["role"] == "user":
+            blocks = message.pop("blocks")
+            results = iter(sorted((block for block in blocks if "id" in block),
+                                  key=lambda block: order.get(block["id"], 0)))
+            message["content"] = "\n\n".join(
+                (next(results) if "id" in block else block)["content"] for block in blocks
+            )
     return merged
 
 
@@ -286,7 +449,7 @@ def render_chat(
     add_generation_prompt: bool = True,
     add_bos: bool = True,
 ) -> str:
-    """Render text-only chat messages with the official V4.1 text rules."""
+    """Render text and tool chat messages with the official V4.1 text rules."""
     if thinking_mode not in ("chat", "thinking"):
         raise CodecError(
             "invalid-thinking-mode",
@@ -294,6 +457,8 @@ def render_chat(
         )
     budget = _reasoning_budget(reasoning_effort)
     normalized = _normalize_messages(messages)
+    if any(message.get("tools") for message in normalized):
+        drop_thinking = False
     thinking = thinking_mode == "thinking"
     last_user = _last_user_index(normalized)
 
@@ -311,6 +476,9 @@ def render_chat(
             if index > 0:
                 parts.append(SYSTEM_TOKEN)
             parts.append(message["content"])
+            if message["tools"]:
+                parts.append("\n\n" + TOOLS_TEMPLATE.format(
+                    tool_schemas="\n".join(_json_text(tool) for tool in message["tools"])))
         elif role == "user":
             parts.append(USER_TOKEN)
             parts.append(message["content"])
@@ -319,6 +487,7 @@ def render_chat(
                 parts.append(message["reasoning_content"])
                 parts.append(THINKING_END_TOKEN)
             parts.append(message["content"])
+            parts.append(_render_tool_calls(message["tool_calls"]))
             if not message["wo_eos"]:
                 parts.append(EOS_TOKEN)
 
@@ -341,6 +510,93 @@ def encode_chat(tokenizer, messages: Any, **render_kwargs: Any) -> list[int]:
     return encode_text(tokenizer, render_chat(messages, **render_kwargs))
 
 
+def _parse_tool_calls(text: str) -> list[dict[str, Any]]:
+    """Parse a complete calls block, retaining non-string JSON parameter spelling."""
+    if not text.startswith(DSML_CALLS + "\n") or not text.endswith(DSML_CALLS_END):
+        raise CodecError("invalid-completion", "expected a complete DSML calls block")
+    index = len(DSML_CALLS) + 1
+    end = len(text) - len(DSML_CALLS_END)
+    calls = []
+    while index < end:
+        invoke = re.match(r'<｜DSML｜ invoke name="([^"]*)">\n', text[index:])
+        if invoke is None:
+            raise CodecError("invalid-completion", "invalid DSML invoke header")
+        name = _tool_name(invoke[1], code="invalid-completion")
+        index += invoke.end()
+        arguments = {}
+        if text.startswith("\n" + DSML_INVOKE_END, index):
+            index += 1
+        while text.startswith("<｜DSML｜ parameter", index):
+            parameter = re.match(
+                r'<｜DSML｜ parameter name="([^"]*)" string="(true|false)">', text[index:],
+            )
+            if parameter is None:
+                raise CodecError("invalid-completion", "invalid DSML parameter")
+            key = _attribute(parameter[1], "parameter name", "invalid-completion")
+            if key in arguments:
+                raise CodecError("invalid-completion", f"duplicate parameter {key!r}")
+            index += parameter.end()
+            parameter_end = text.find(DSML_PARAMETER_END, index)
+            if parameter_end < 0:
+                raise CodecError("invalid-completion", "missing DSML parameter ending")
+            value = text[index:parameter_end]
+            index = parameter_end + len(DSML_PARAMETER_END)
+            if not text.startswith("\n", index):
+                raise CodecError("invalid-completion", "expected newline after DSML parameter")
+            index += 1
+            if parameter[2] == "true":
+                value = _json_text(value, "invalid-completion")
+            else:
+                try:
+                    _json_text(json.loads(value), "invalid-completion")
+                except (ValueError, RecursionError) as error:
+                    raise CodecError("invalid-completion", "non-string parameter must contain JSON within nesting limits") from error
+            arguments[key] = value
+        if not text.startswith(DSML_INVOKE_END + "\n", index):
+            raise CodecError("invalid-completion", "missing DSML invoke ending")
+        index += len(DSML_INVOKE_END) + 1
+        namespace, separator, bare = name.partition("::")
+        call = {"type": "function", "function": {
+            "name": bare if separator else name,
+            "arguments": "{" + ", ".join(_json_text(key) + ": " + value
+                                         for key, value in arguments.items()) + "}",
+        }}
+        if separator:
+            call["namespace"] = namespace
+        calls.append(call)
+    if index != end:
+        raise CodecError("invalid-completion", "unexpected text after tool calls")
+    return calls
+
+
+def parse_completion(text: str, *, thinking_mode: str = "thinking") -> dict[str, Any]:
+    """Parse generated assistant text after the prompt prefix into an OpenAI message."""
+    if not isinstance(text, str):
+        raise CodecError("invalid-completion", "completion must be a string")
+    if thinking_mode not in ("chat", "thinking"):
+        raise CodecError("invalid-thinking-mode", "expected 'chat' or 'thinking'")
+    reasoning = ""
+    if thinking_mode == "thinking":
+        reasoning, separator, text = text.partition(THINKING_END_TOKEN)
+        if not separator:
+            raise CodecError("invalid-completion", "missing </think>")
+    content, separator, calls_text = text.partition("\n\n" + DSML_CALLS)
+    calls = []
+    if separator:
+        if calls_text.endswith(EOS_TOKEN):
+            calls_text = calls_text[:-len(EOS_TOKEN)]
+        calls = _parse_tool_calls(DSML_CALLS + calls_text)
+    else:
+        if not content.endswith(EOS_TOKEN):
+            raise CodecError("invalid-completion", "missing EOS token")
+        content = content[:-len(EOS_TOKEN)]
+    for token in (BOS_TOKEN, EOS_TOKEN, THINKING_START_TOKEN, THINKING_END_TOKEN, "｜DSML｜"):
+        if token in content or token in reasoning:
+            raise CodecError("invalid-completion", f"unexpected special token {token!r} in content")
+    return {"role": "assistant", "content": content, "reasoning_content": reasoning,
+            "tool_calls": calls}
+
+
 def _read_argument(literal: str | None, path: str | None) -> str:
     if literal is not None:
         return literal
@@ -357,7 +613,7 @@ def _read_argument(literal: str | None, path: str | None) -> str:
 def _load_messages(path: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     try:
         data = json.loads(_read_argument(None, path))
-    except (json.JSONDecodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise CodecError("invalid-messages", f"invalid JSON: {error}") from error
     return messages_from_json(data)
 
@@ -385,7 +641,7 @@ def _build_parser() -> argparse.ArgumentParser:
     encode.add_argument("--ids-format", choices=("json", "csv"), default="json")
 
     chat = subparsers.add_parser(
-        "chat", aliases=["encode-chat"], help="encode text chat messages"
+        "chat", aliases=["encode-chat"], help="encode text/tool chat messages"
     )
     chat.add_argument("--tokenizer", required=True)
     chat.add_argument("--messages", required=True, help="JSON list/object, or - for stdin")
@@ -420,12 +676,23 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     decode.set_defaults(skip_special_tokens=False)
 
+    parse = subparsers.add_parser("parse", help="parse a complete assistant completion")
+    source = parse.add_mutually_exclusive_group(required=True)
+    source.add_argument("--text", help="completion after the assistant/thinking prompt prefix")
+    source.add_argument("--text-file", help="UTF-8 completion file, or - for stdin")
+    parse.add_argument("--thinking-mode", choices=("chat", "thinking"), default="thinking")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "parse":
+            message = parse_completion(_read_argument(args.text, args.text_file),
+                                       thinking_mode=args.thinking_mode)
+            sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+            return 0
         tokenizer = load_tokenizer(args.tokenizer)
 
         if args.command in ("encode", "encode-text"):
