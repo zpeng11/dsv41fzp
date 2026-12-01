@@ -12,6 +12,7 @@ Entry points:
 
 import argparse
 import dataclasses
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,10 @@ from test_fp8_compute import is_nan_bf16_bits  # noqa: E402
 EXE = None
 FILL8 = 0xA5
 FILL16 = 0xA5A5
+ROW_SERIAL = {"DF_PROJECTION_ROW_PARALLEL": "0", "DF_EXPERT_ROW_PARALLEL": "0",
+              "DF_EXPERT_ROW_WORKERS": "3"}
+ROW_PARALLEL = {"DF_PROJECTION_ROW_PARALLEL": "1", "DF_EXPERT_ROW_PARALLEL": "0",
+                "DF_EXPERT_ROW_WORKERS": "3"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -101,11 +106,13 @@ def parse(case, line):
     return fields
 
 
-def execute(cases, extra=()):
+def execute(cases, extra=(), env=None):
+    environment = None if env is None else {**os.environ, **env}
     try:
         process = subprocess.run([str(EXE), *extra],
                                  input="".join(case.line() + "\n" for case in cases),
-                                 text=True, capture_output=True, timeout=900)
+                                 text=True, capture_output=True, timeout=900,
+                                 env=environment)
     except OSError as error:
         raise AssertionError(f"cannot launch executor: {error}") from error
     if process.returncode or process.stderr:
@@ -170,6 +177,18 @@ def inputs(k):
                  for index in range(k))
 
 
+def check_row_parallel(cases):
+    serial = execute(cases, env=ROW_SERIAL)
+    for case, response in zip(cases, serial):
+        check(case, response)
+    parallel = execute(cases, env=ROW_PARALLEL)
+    if parallel != serial:
+        raise AssertionError(
+            "row-parallel responses differ from serial: " +
+            ", ".join(case.name for case, left, right
+                      in zip(cases, serial, parallel) if left != right))
+
+
 def descriptors():
     return (
         ("small", accepted.fixture(32, 32)[1]),
@@ -200,14 +219,22 @@ def parity_cases():
 
 class ParityTests(unittest.TestCase):
     def test_ordinary_matches_accepted_expectation(self):
-        cases = [case for case in parity_cases() if not case.trace]
-        for case, response in zip(cases, execute(cases)):
-            check(case, response)
+        check_row_parallel([case for case in parity_cases() if not case.trace])
 
     def test_trace_matches_accepted_expectation(self):
-        cases = [case for case in parity_cases() if case.trace]
-        for case, response in zip(cases, execute(cases)):
-            check(case, response)
+        check_row_parallel([case for case in parity_cases() if case.trace])
+
+    def test_row_worker_counts_preserve_serial_output(self):
+        case = parity_cases()[0]
+        serial = execute([case], env=ROW_SERIAL)[0]
+        check(case, serial)
+        for workers in ("1", "2", "64", "invalid"):
+            with self.subTest(workers=workers):
+                parallel = execute([case], env={
+                    "DF_PROJECTION_ROW_PARALLEL": "1",
+                    "DF_EXPERT_ROW_PARALLEL": "0",
+                    "DF_EXPERT_ROW_WORKERS": workers})[0]
+                self.assertEqual(parallel, serial)
 
 
 class HarnessTests(unittest.TestCase):

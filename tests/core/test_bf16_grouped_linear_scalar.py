@@ -12,6 +12,7 @@ Entry points:
 
 import argparse
 import dataclasses
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,10 @@ EXE = None
 MARKER = "P0039_BF16_GROUPED_SCALAR_CASES"
 FILL16 = 0xA5A5
 FILL32 = 0xA5A5A5A5
+ROW_SERIAL = {"DF_PROJECTION_ROW_PARALLEL": "0", "DF_EXPERT_ROW_PARALLEL": "0",
+              "DF_EXPERT_ROW_WORKERS": "3"}
+ROW_PARALLEL = {"DF_PROJECTION_ROW_PARALLEL": "1", "DF_EXPERT_ROW_PARALLEL": "0",
+                "DF_EXPERT_ROW_WORKERS": "3"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -122,8 +127,9 @@ def parse(case, line):
     return fields
 
 
-def execute(cases, extra=(), exe=None):
+def execute(cases, extra=(), exe=None, env=None):
     binary = Path(exe) if exe is not None else EXE
+    environment = None if env is None else {**os.environ, **env}
     try:
         process = subprocess.run(
             [str(binary), *extra],
@@ -131,6 +137,7 @@ def execute(cases, extra=(), exe=None):
             text=True,
             capture_output=True,
             timeout=900,
+            env=environment,
         )
     except OSError as error:
         raise AssertionError(f"cannot launch executor: {error}") from error
@@ -220,7 +227,11 @@ def rejections():
         "runtime-product-overflow", (0x4000,),
         matrix(1, 1, 1, ((0x7F7F,),)),
     )
-    return [request for case in (invalid_input, runtime)
+    runtime_rows = Case(
+        "runtime-product-overflow-rows", (0x4000,),
+        matrix(1, 3, 1, ((0x3F80,), (0x7F7F,), (0x3F80,))),
+    )
+    return [request for case in (invalid_input, runtime, runtime_rows)
             for request in (case, dataclasses.replace(case, trace=True))]
 
 
@@ -240,9 +251,26 @@ class ParityTests(unittest.TestCase):
                                     work_cap=sample.output_count + 3,
                                     trace_cap=sample.output_count + 2),
             ))
-        for case, response in zip(requests, execute(requests)):
+        serial = execute(requests, env=ROW_SERIAL)
+        for case, response in zip(requests, serial):
             with self.subTest(case=case.name):
                 check(case, response)
+        for case, response, baseline in zip(requests, execute(requests, env=ROW_PARALLEL),
+                                            serial):
+            with self.subTest(case=case.name, row_parallel=True):
+                self.assertEqual(response, baseline)
+
+    def test_row_worker_counts_preserve_serial_output(self):
+        case = cases()[0]
+        serial = execute([case], env=ROW_SERIAL)[0]
+        check(case, serial)
+        for workers in ("1", "2", "8", "invalid"):
+            with self.subTest(workers=workers):
+                parallel = execute([case], env={
+                    "DF_PROJECTION_ROW_PARALLEL": "1",
+                    "DF_EXPERT_ROW_PARALLEL": "0",
+                    "DF_EXPERT_ROW_WORKERS": workers})[0]
+                self.assertEqual(parallel, serial)
 
     def test_accumulator_distinguishes_fma_and_output_landing_distinguishes_truncation(self):
         _, _, tie, underflow, _ = cases()
@@ -281,9 +309,12 @@ class ParityTests(unittest.TestCase):
                 self.assertEqual(response["formal"], "0")
                 if case.name == "nonfinite-input":
                     self.assertEqual(response["changed"], "0")
+                elif case.name == "runtime-product-overflow-rows":
+                    self.assertEqual(response["changed"], "1")
 
 
-MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz",
+               "overflow_unmasked")
 MXCSR_STATUSES = ("0", "3f")
 
 
@@ -293,10 +324,11 @@ class EnvironmentTests(unittest.TestCase):
         for sample in cases():
             requests.extend((sample, dataclasses.replace(sample, trace=True)))
         requests.extend(rejections())
-        baseline = execute(requests)
+        baseline = execute(requests, env=ROW_SERIAL)
         for case, response in zip(requests, baseline):
             with self.subTest(case=case.name, trace=case.trace):
-                if case.name in ("nonfinite-input", "runtime-product-overflow"):
+                if case.name in ("nonfinite-input", "runtime-product-overflow",
+                                 "runtime-product-overflow-rows"):
                     self.assertEqual(response.get("error"), "invalid_argument")
                 else:
                     check(case, response)
@@ -307,9 +339,10 @@ class EnvironmentTests(unittest.TestCase):
         for mode in MXCSR_MODES:
             for status in MXCSR_STATUSES:
                 with self.subTest(mode=mode, status=status):
-                    self.assertEqual(
-                        execute(requests, (f"--mxcsr={mode}", f"--status={status}")),
-                        baseline)
+                    flags = (f"--mxcsr={mode}", f"--status={status}")
+                    self.assertEqual(execute(requests, flags, env=ROW_SERIAL), baseline)
+                    self.assertEqual(execute(requests, flags, env=ROW_PARALLEL),
+                                     baseline)
 
 
 SUITES = {"parity": (ParityTests,), "environment": (EnvironmentTests,)}

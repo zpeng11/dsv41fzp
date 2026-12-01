@@ -1,5 +1,6 @@
 #include "ratio1_attention_sublayer.h"
 
+#include "../profile.h"
 #include "compressed_attention_core.h"
 #include "ratio1_attention_sublayer_detail.h"
 
@@ -66,7 +67,10 @@ std::array<std::uint32_t, df::core::kMhcCopies> run(
       normalized);
   detail::require_finite_bf16(
       normalized, "ratio1 sublayer requires finite normalized BF16");
-  const std::span<const std::uint16_t> hidden = runtime(normalized);
+  const std::span<const std::uint16_t> hidden = [&] {
+    profile::Scope scope(profile::Component::attention_body);
+    return runtime(normalized);
+  }();
   detail::require_finite_bf16(
       hidden, "ratio1 sublayer requires finite attention hidden BF16");
   df::core::hc_post(

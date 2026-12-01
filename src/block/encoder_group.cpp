@@ -3,6 +3,7 @@
 #include "../attn/engram_detail.h"
 #include "../attn/swa_sublayer_detail.h"
 #include "../core/ffn_detail.h"
+#include "../profile.h"
 #include "encoder_group_detail.h"
 #include "encoder_group_storage.h"
 #include "encoder_weight_borrows.h"
@@ -399,13 +400,23 @@ struct EncoderGroupSession::Impl {
       std::array<std::uint32_t, kCopies> pre{};
       std::copy_n(input.incoming_pre.begin(), kCopies, pre.begin());
       if (layout == Layout::all) {
-        residual = run_swa(0, residual, pre);
+        {
+          profile::Layer guard(0);
+          residual = run_swa(0, residual, pre);
+        }
         pre = next_pre_[0];
-        residual = run_engram(0, residual, input.engram_layer1);
-        residual = run_swa(1, residual, pre);
+        {
+          profile::Layer guard(1);
+          residual = run_engram(0, residual, input.engram_layer1);
+        }
+        {
+          profile::Layer guard(1);
+          residual = run_swa(1, residual, pre);
+        }
         pre = next_pre_[1];
         df::attn::CompressedAttentionSelection selection{};
         for (std::size_t layer = 2; layer < kEncoderGroupLayers; ++layer) {
+          profile::Layer guard(static_cast<int>(layer));
           if (layer == 14) {
             residual = run_engram(1, residual, input.engram_layer14);
           }
@@ -418,12 +429,21 @@ struct EncoderGroupSession::Impl {
           pre = next_pre_[layer];
         }
       } else {
-        residual = run_engram(1, residual, input.engram_layer14);
+        {
+          profile::Layer guard(14);
+          residual = run_engram(1, residual, input.engram_layer14);
+        }
         df::attn::CompressedAttentionSelection selection{};
-        run_full(14, residual, pre, selection);
+        {
+          profile::Layer guard(14);
+          run_full(14, residual, pre, selection);
+        }
         residual = full[full_index(14)]->residual();
         pre = next_pre_[14];
-        residual = run_reuse(15, residual, pre, selection);
+        {
+          profile::Layer guard(15);
+          residual = run_reuse(15, residual, pre, selection);
+        }
       }
       ++position;
       return {residual, next_pre_[layout == Layout::all ? kEncoderGroupLayers - 1

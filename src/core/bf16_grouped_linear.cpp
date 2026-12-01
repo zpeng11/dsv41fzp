@@ -2,6 +2,7 @@
 
 #include "bf16_grouped_linear_detail.h"
 #include "../quant/detail.h"
+#include "../quant/row_parallel.h"
 
 #include <algorithm>
 #include <cassert>
@@ -42,30 +43,29 @@ void evaluate(std::span<const std::uint16_t> input,
   }
 
   const auto accumulators = work.accumulator_bits.first(output_count);
-  for (std::size_t group = 0; group < matrix.g; ++group) {
+  df::quant::detail::project_rows(output_count, "DF_PROJECTION_ROW_PARALLEL",
+                                   [&](std::size_t output_index) {
+    const std::size_t group = output_index / matrix.n;
     const std::size_t input_offset = group * matrix.k;
-    for (std::size_t row = 0; row < matrix.n; ++row) {
-      const std::size_t output_index = group * matrix.n + row;
-      const std::size_t weight_offset = output_index * matrix.k;
-      std::uint32_t accumulator = 0;
-      for (std::size_t column = 0; column < matrix.k; ++column) {
-        const std::uint32_t product = df::quant::detail::multiply_finite(
-            static_cast<std::uint32_t>(input[input_offset + column]) << 16,
-            static_cast<std::uint32_t>(
-                matrix.weight_bf16[weight_offset + column])
-                << 16);
-        if (!finite_fp32(product)) {
-          throw std::invalid_argument("nonfinite BF16 grouped linear product");
-        }
-        accumulator =
-            df::quant::detail::add_fp32(accumulator, product);
-        if (!finite_fp32(accumulator)) {
-          throw std::invalid_argument("nonfinite BF16 grouped linear accumulator");
-        }
+    const std::size_t weight_offset = output_index * matrix.k;
+    std::uint32_t accumulator = 0;
+    for (std::size_t column = 0; column < matrix.k; ++column) {
+      const std::uint32_t product = df::quant::detail::multiply_finite(
+          static_cast<std::uint32_t>(input[input_offset + column]) << 16,
+          static_cast<std::uint32_t>(
+              matrix.weight_bf16[weight_offset + column])
+              << 16);
+      if (!finite_fp32(product)) {
+        throw std::invalid_argument("nonfinite BF16 grouped linear product");
       }
-      accumulators[output_index] = accumulator;
+      accumulator =
+          df::quant::detail::add_fp32(accumulator, product);
+      if (!finite_fp32(accumulator)) {
+        throw std::invalid_argument("nonfinite BF16 grouped linear accumulator");
+      }
     }
-  }
+    accumulators[output_index] = accumulator;
+  });
 
   for (std::size_t index = 0; index < output_count; ++index) {
     out[index] = df::quant::detail::bf16_rne(accumulators[index]);

@@ -1,5 +1,6 @@
 #include "df/core/mhc.h"
 
+#include "../profile.h"
 #include "../quant/detail.h"
 #include "mhc_detail.h"
 #include "router_detail.h"
@@ -505,6 +506,7 @@ void rms_norm(std::span<const std::uint16_t> x, std::span<const std::uint16_t> w
 }
 
 HcMixes hc_mixes(std::span<const std::uint16_t> residual, HcParams params) {
+  profile::Scope scope(profile::Component::mhc);
   return mixes_core(residual, params, nullptr, kCertificationBits, false);
 }
 
@@ -516,12 +518,14 @@ HcMixes hc_split_sinkhorn(std::span<const std::uint32_t> mixes,
 
 void hc_pre(std::span<const std::uint16_t> residual, std::span<const std::uint32_t> pre,
             HcPreWorkspace work, std::span<std::uint16_t> out) {
+  profile::Scope scope(profile::Component::mhc);
   pre_core(residual, pre, work, out, nullptr);
 }
 
 void hc_post(std::span<const std::uint16_t> x, std::span<const std::uint16_t> residual,
              std::span<const std::uint32_t> post, std::span<const std::uint32_t> comb,
              HcPostWorkspace work, std::span<std::uint16_t> out) {
+  profile::Scope scope(profile::Component::mhc);
   post_core(x, residual, post, comb, work, out, nullptr);
 }
 
@@ -564,6 +568,7 @@ void trace_hc_post(std::span<const std::uint16_t> x, std::span<const std::uint16
 // preconditions. The ordinary and observing entries above keep the full preflight.
 HcMixes run_hc_mixes(std::span<const std::uint16_t> residual, HcParams params,
                      unsigned certification_bits) {
+  profile::Scope scope(profile::Component::mhc);
   return mixes_core(residual, params, nullptr, certification_bits, true);
 }
 

@@ -550,6 +550,11 @@ void check_failure_layer_positions(std::size_t failing_layer) {
 // Fixed weights and one-step input must stay bitwise identical to serial for
 // every worker split, including counts above the 32 output rows.
 void row_parallel_matches_serial() {
+  const char* configured_projection = std::getenv("DF_PROJECTION_ROW_PARALLEL");
+  const bool had_projection = configured_projection != nullptr;
+  const std::string saved_projection = had_projection ? configured_projection : "";
+  require(unsetenv("DF_PROJECTION_ROW_PARALLEL") == 0,
+          "cannot isolate the expert row-parallel environment");
   Fixture material;
   const block::EncoderGroupWeights weights = material.weights();
   const block::detail::EncoderPairWeights pair{
@@ -647,6 +652,10 @@ void row_parallel_matches_serial() {
   require(unsetenv("DF_EXPERT_ROW_PARALLEL") == 0 &&
               unsetenv("DF_EXPERT_ROW_WORKERS") == 0,
           "cannot restore serial row dispatch");
+  if (had_projection) {
+    require(setenv("DF_PROJECTION_ROW_PARALLEL", saved_projection.c_str(), 1) == 0,
+            "cannot restore the projection row-parallel environment");
+  }
 }
 
 // P0077 fixed pair: eight MXCSR controls and one default sticky-set probe across

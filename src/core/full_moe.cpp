@@ -1,5 +1,6 @@
 #include "df/core/full_moe.h"
 
+#include "../profile.h"
 #include "../quant/detail.h"
 #include "full_moe_detail.h"
 #include "moe_detail.h"
@@ -31,16 +32,25 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
          (trace->routed_bits.size() >= d && trace->shared_bf16.size() >= d &&
           trace->merged_bits.size() >= d));
 
-  if (parameters_bound) {
-    detail::run_routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d),
-                       image_token, bias_vl);
-    df::quant::detail::run_shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
-                                         work.shared_output.first(d));
-  } else {
-    routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d), image_token,
-           bias_vl);
-    df::quant::shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
-                             work.shared_output.first(d));
+  {
+    profile::Scope scope(profile::Component::routed_experts);
+    if (parameters_bound) {
+      detail::run_routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d),
+                         image_token, bias_vl);
+    } else {
+      routed(input, gate, bias, experts, work.routed, work.routed_bits.first(d), image_token,
+             bias_vl);
+    }
+  }
+  {
+    profile::Scope scope(profile::Component::shared_expert);
+    if (parameters_bound) {
+      df::quant::detail::run_shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
+                                           work.shared_output.first(d));
+    } else {
+      df::quant::shared_expert(input, shared_w1, shared_w2, shared_w3, work.shared,
+                               work.shared_output.first(d));
+    }
   }
   detail::merge_full_moe(work.routed_bits.first(d), work.shared_output.first(d),
                          work.merged_bits.first(d), out.first(d));

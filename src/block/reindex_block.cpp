@@ -3,6 +3,7 @@
 #include "../attn/compressed_attention_core.h"
 #include "../attn/reindex_attention_detail.h"
 #include "../core/ffn_detail.h"
+#include "../profile.h"
 #include "../quant/fp8_linear_detail.h"
 
 #include <algorithm>
@@ -174,10 +175,12 @@ ReindexBlockResult run_reindex_block_step(
   const df::attn::ReindexAttentionBuffers staged{
       work.attention.hidden_bf16, work.attention.current_kv_bf16,
       work.attention.selected};
-  const df::attn::ReindexAttentionResult attention =
-      df::attn::detail::evaluate_reindex_attention(
-          normalized, position, history, pool, params.attention.attention,
-          work.attention, staged, nullptr, shape, max_precision);
+  const df::attn::ReindexAttentionResult attention = [&] {
+    profile::Scope scope(profile::Component::attention_body);
+    return df::attn::detail::evaluate_reindex_attention(
+        normalized, position, history, pool, params.attention.attention,
+        work.attention, staged, nullptr, shape, max_precision);
+  }();
 
   df::attn::detail::require_finite_bf16(
       attention.hidden_bf16,

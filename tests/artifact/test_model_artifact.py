@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P0080 artifact acceptance; P0083 adds the text-entry consumer.
+"""P0080/P0083/P0085 artifact, text-entry and model profiling acceptance.
 
 The parity suite builds the small real-safetensors checkpoint, the structural
 Engram tables and a character tokenizer once, then delegates the multi-step
@@ -19,6 +19,8 @@ the public entry and the internal small-shape access.
 
 import argparse
 import json
+import math
+import os
 import subprocess
 import sys
 import tempfile
@@ -53,8 +55,16 @@ def parity(exe, text_entry):
     with tempfile.TemporaryDirectory(prefix="artifact-parity-") as scratch:
         work = Path(scratch)
         built = fixture.prepare(work, spec.TEST_SHAPE, steps=ROW_HISTORY)
-        report = ckpt_lib.check(spec, built["checkpoint"], [exe],
-                                test_shape=True, workdir=work)
+        previous_profile = os.environ.get("DF_MODEL_PROFILE")
+        os.environ["DF_MODEL_PROFILE"] = "1"
+        try:
+            report = ckpt_lib.check(spec, built["checkpoint"], [exe],
+                                    test_shape=True, workdir=work)
+        finally:
+            if previous_profile is None:
+                os.environ.pop("DF_MODEL_PROFILE", None)
+            else:
+                os.environ["DF_MODEL_PROFILE"] = previous_profile
         if not report["pass"]:
             raise SystemExit(f"parity report is incomplete: {report}")
         coverage = report.get("coverage", {})
@@ -79,41 +89,105 @@ def text_consumer(work, built, exe, text_entry, reference_greedy, reference_logi
     the first prompt prediction stays in ``steps`` as an intermediate.
     """
     tokenizer = fixture.write_tokenizer(work / "tokenizer.json")
-    logits_path = work / "text.logits.bin"
-    output_generate = GENERATE + 1
-    command = [sys.executable, str(text_entry), "--runner", str(exe),
-               "--checkpoint", str(built["checkpoint"]),
-               "--engram-tables", str(built["tables"]),
-               "--tokenizer", str(tokenizer), "--text", fixture.PROMPT_TEXT,
-               "--capacity", str(STEPS), "--generate", str(output_generate),
-               "--logits", str(logits_path)]
-    result = subprocess.run(command, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise SystemExit(f"text entry failed rc={result.returncode}: "
-                         f"{result.stderr.strip()}")
-    try:
-        report = json.loads(result.stdout)
-    except ValueError:
-        raise SystemExit(f"text entry stdout is not JSON: {result.stdout!r}")
     expected_output = list(reference_greedy[len(PROMPT) - 1:])
-    if report.get("prompt_token_ids") != list(PROMPT):
-        raise SystemExit(f"text prompt ids {report.get('prompt_token_ids')} "
-                         f"!= {list(PROMPT)}")
-    if report.get("generated_token_ids") != expected_output:
-        raise SystemExit(f"text generated ids {report.get('generated_token_ids')} "
-                         f"!= {expected_output}")
-    steps = report.get("steps")
-    if (not isinstance(steps, list) or len(steps) != STEPS or
-            [step.get("position") for step in steps] != list(range(1, STEPS + 1)) or
-            [step.get("greedy_token") for step in steps] != list(reference_greedy)):
-        raise SystemExit(f"text steps differ from the parity run: {steps}")
-    if logits_path.read_bytes() != reference_logits:
-        raise SystemExit("text entry logits differ from the parity run")
     expected_text = fixture.token_text(expected_output)
-    if report.get("generated_text") != expected_text:
-        raise SystemExit(f"text decode {report.get('generated_text')!r} "
-                         f"!= {expected_text!r}")
+    outputs = []
+    for profile, projection in ((False, False), (True, False), (False, True)):
+        prefix = "projection-on" if projection else ("profile-on" if profile else "profile-off")
+        logits_path = work / f"{prefix}.logits.bin"
+        metrics_path = work / f"{prefix}.metrics.json"
+        command = [sys.executable, str(text_entry), "--runner", str(exe),
+                   "--checkpoint", str(built["checkpoint"]),
+                   "--engram-tables", str(built["tables"]),
+                   "--tokenizer", str(tokenizer), "--text", fixture.PROMPT_TEXT,
+                   "--capacity", str(STEPS), "--generate", str(GENERATE + 1),
+                   "--logits", str(logits_path), "--metrics", str(metrics_path)]
+        env = dict(os.environ, DF_MODEL_PROFILE=str(int(profile)),
+                   DF_PROJECTION_ROW_PARALLEL=str(int(projection)),
+                   DF_EXPERT_ROW_WORKERS="3")
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        if result.returncode != 0:
+            raise SystemExit(f"text entry {prefix} failed rc={result.returncode}: "
+                             f"{result.stderr.strip()}")
+        try:
+            report = json.loads(result.stdout)
+        except ValueError:
+            raise SystemExit(f"text entry stdout is not JSON: {result.stdout!r}")
+        if report.get("prompt_token_ids") != list(PROMPT):
+            raise SystemExit(f"text prompt ids {report.get('prompt_token_ids')} "
+                             f"!= {list(PROMPT)}")
+        if report.get("generated_token_ids") != expected_output:
+            raise SystemExit(f"text generated ids {report.get('generated_token_ids')} "
+                             f"!= {expected_output}")
+        steps = report.get("steps")
+        if (not isinstance(steps, list) or len(steps) != STEPS or
+                [step.get("position") for step in steps] != list(range(1, STEPS + 1)) or
+                [step.get("greedy_token") for step in steps] != list(reference_greedy)):
+            raise SystemExit(f"text steps differ from the parity run: {steps}")
+        if logits_path.read_bytes() != reference_logits:
+            raise SystemExit(f"text entry {prefix} logits differ from the parity run")
+        if report.get("generated_text") != expected_text:
+            raise SystemExit(f"text decode {report.get('generated_text')!r} "
+                             f"!= {expected_text!r}")
+        outputs.append(steps)
+        check_metrics(json.loads(metrics_path.read_text()), profile)
+    if any(steps != outputs[0] for steps in outputs[1:]):
+        raise SystemExit("profiling or projection parallelism changes model steps")
     return len(expected_output)
+
+
+def check_metrics(metrics, profile):
+    """Check per-step attribution over the real small-shape model consumer."""
+    steps = metrics.get("steps", [])
+    if metrics.get("schema") != "df_model_run.metrics/1" or len(steps) != STEPS:
+        raise SystemExit("model metrics schema or step count differs")
+    layer_components = {"routed_experts", "shared_expert", "attention_projection",
+                        "attention_body", "mhc"}
+    for position, step in enumerate(steps, 1):
+        phase = "prompt" if position <= len(PROMPT) else "generation"
+        if step.get("position") != position or step.get("phase") != phase:
+            raise SystemExit("model metrics position or phase differs")
+        for key in ("lookup_seconds", "model_seconds", "output_seconds"):
+            value = step.get(key)
+            if not isinstance(value, (float, int)) or not math.isfinite(value) or value < 0:
+                raise SystemExit(f"invalid model metric {key}: {value}")
+        if not profile:
+            if "components" in step:
+                raise SystemExit("disabled profiling emits components")
+            continue
+        components = step.get("components")
+        if not isinstance(components, list) or not components:
+            raise SystemExit("enabled profiling omits components")
+        seen = set()
+        seconds = 0.0
+        for entry in components:
+            if set(entry) != {"layer", "component", "calls", "seconds"}:
+                raise SystemExit(f"invalid component fields: {entry}")
+            layer, component = entry["layer"], entry["component"]
+            if type(layer) is not int or not -1 <= layer < 40:
+                raise SystemExit(f"invalid profile layer: {layer}")
+            if not isinstance(component, str) or not component:
+                raise SystemExit(f"invalid profile component: {component}")
+            if (layer, component) in seen:
+                raise SystemExit("duplicate layer/component metric")
+            seen.add((layer, component))
+            if type(entry["calls"]) is not int or entry["calls"] <= 0:
+                raise SystemExit(f"invalid component call count: {entry}")
+            if layer >= 0 and component == "attention_projection" and entry["calls"] != 2:
+                raise SystemExit("attention profile must include input and output projection")
+            value = entry["seconds"]
+            if not isinstance(value, (float, int)) or not math.isfinite(value) or value < 0:
+                raise SystemExit(f"invalid component timing: {entry}")
+            seconds += value
+        required = {(layer, component) for layer in range(40)
+                    for component in layer_components} | {(-1, "head")}
+        if not required <= seen:
+            raise SystemExit(f"missing layer/component metrics: {sorted(required - seen)}")
+        if seconds > step["model_seconds"] + 1e-6:
+            raise SystemExit("component timings double-count model time")
+    model_seconds = sum(step["model_seconds"] for step in steps)
+    if not math.isclose(metrics["summary"]["model_seconds"], model_seconds, abs_tol=1e-6):
+        raise SystemExit("model timing summary differs from steps")
 
 
 def contract(exe):

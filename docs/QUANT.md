@@ -122,6 +122,8 @@ reconstruct: y = RBF16(R32(decode_E2M1(a) * S))
 - **FP4 专家线性层** `expert_linear`（`include/df/quant/linear.h`）：一次 `act_quant(input)`，其输出供全部输出行的 `expert_grouped_dot` 消费。权重按输出行连续存储，每行 K/2 字节与 K/32 个 scale；w1/w3 与 w2 只有 N/K 不同。输出 FP32 或 BF16 位。
 - **FP8 矩阵线性层** `fp8_linear`（`include/df/quant/fp8_linear.h`，`ref/fp8_linear.py`）：E4M3FN 权重 `[N,K]` 与 E8M0 scale `[N/32,K/32]`，N、K 为 32 的正整数倍，不支持尾块、转置或 bias。一次 `act_quant(input)`，输出行 r 读取 `w_codes[r*K:(r+1)*K]`，第 j 块用 `scale_b[(r//32)*(K//32)+j]`，按 §5 的 BF16 输出写入。只有 BF16 输出。
 
+FP8 线性层的默认关闭输出行并行由 `DF_PROJECTION_ROW_PARALLEL=1` 启用，worker 配置与复现见 [BUILD §3.5](BUILD.md#35-cpu-层级归因与热点对照)。一次 act_quant 的结果在各行间只读共享；每行分组点积、scale 顺序和最终 BF16 舍入保持不变，普通、bound、trace 共用行核。[CPU]（P0085）
+
 ## 9. 实现与环境
 
 - **C++ 入口**：`df::quant`，库 `df_quant`；头文件为 `codec.h`、`dequant.h`、`compute.h`（两种点积）、`act_quant.h`、`fp4_act_quant.h`、`linear.h`、`fp8_linear.h`。调用方提供连续存储与输出缓冲，库不分配；非法参数抛 `std::invalid_argument`，元数据计数溢出抛 `std::overflow_error`，失败时输出不变。

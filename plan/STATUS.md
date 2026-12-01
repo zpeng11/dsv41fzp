@@ -22,3 +22,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0085 — CPU 剩余主热点优化与端到端收益](p0085-cpu-hotspot-optimization.md) | active | 实现与验收通过，证据已归档；待实现/收尾提交与人工合入 |

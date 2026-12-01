@@ -113,6 +113,16 @@ DF_EXPERT_PRODUCT_LOOKUP=1 DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 `bench/p0083_text_baseline.py --comparison product-lookup --workers 3` 复用 §3.3 文本入口，固定行并行，只切换查表；默认 `--comparison row` 则固定查表关闭。共享 `/tmp/dsv41fzp-benchmark.lock` 的 `flock` 用于独占测量窗口。[代码] P0084 ENV-A、0.1.83 实测四步短文本：scalar/lookup 墙钟 1269.555/1147.313 s，完整 logits 相同；顺序单次、未驱逐页缓存，分项、环境与复现见 [端到端记录](../bench/results/2026-11-27-p0084-text-lookup/README.md)。[实测]
 
+### 3.5 CPU 层级归因与热点对照
+
+`DF_MODEL_PROFILE=1` 与 `df_model_run --metrics FILE` 同时启用逐步分项计时；其他值或未给 metrics 时不采集分项。`metrics/1` 的每步新增 `components` 数组，各项为 `layer`、`component`、`calls`、`seconds`；层号 `0..39` 对应主干层，`-1` 为模型首尾。类别覆盖 `routed_experts`、`shared_expert`、`attention_projection`、`attention_body`、`mhc`、`head` 与 `engram`。嵌套区段记录扣除子区段后的独占墙钟时间，只输出实际调用项；未归类的模型时间仍包含在 `model_seconds`。采集只累加整数 steady-clock tick，在模型调用后转换为秒；关闭分项时不读取分项时钟。[代码]（P0085）
+
+`bench/p0083_text_baseline.py --comparison profile` 执行一次四步归因；`--comparison hotspot --optimization-env <DF_新优化开关>` 执行 off/on/on/off 两对，要求完整 logits、steps、token、文本一致，并比较各侧两次 model/外层墙钟的中位耗时。两种模式均固定 LUT 开启、行并行 3 worker、`Hello world`、capacity=4、generate=3；hotspot 强制关闭分项计时。各次新进程、无预热、不驱逐共享页缓存；硬件、亲和、来源指纹、每次结果及中位数进入 manifest。P0085 两种模式由脚本内部持有 `/tmp/dsv41fzp-benchmark.lock`，调用时不再套外层 `flock`；既有 row/product-lookup 模式沿用 §3.4 的外层锁。[代码]
+
+`DF_PROJECTION_ROW_PARALLEL=1` 对 FP8 线性层和 BF16 分组收缩启用输出行并行；未设置或其他值保持串行。它与 FP4 专家开关独立，共用 §3.2 的 `DF_EXPERT_ROW_WORKERS` 解析、连续行分片、joinable worker 与创建失败回退。输入激活量化只运行一次，单行乘法、加法、scale 与 BF16 舍入顺序不变；BF16 分组收缩在全部行成功后统一提交输出。共用这些原语的注意力、Indexer、Compressor 与 Engram 均受开关控制。运行期间环境变量须保持稳定。[代码]（P0085）
+
+ENV-A、`0.1.84+dirty` 四步实测中，注意力投影占模型时间 40.30%；固定 LUT、3 worker、CPU `0,2,4` 的投影开关 AB/BA 四跑，完整 logits/steps/token/文本一致，外层墙钟中位数由 1157.813 s 降至 850.912 s（26.51%），模型计算由 1113.980 s 降至 807.810 s（27.48%）。新进程、无预热、未驱逐共享页缓存；完整方法与数字见 [P0085 记录](../bench/results/2026-11-30-p0085-projection-parallel/README.md)。[实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -276,7 +286,7 @@ python3 tools/ckpt_check.py <spec> --checkpoint <snapshot> --exe <ckpt exec> [--
 
 `engram_lookup` 的 `--workdir` 先放入 §7.6 生成的 `engram_tables.bin`；spec 从 index 绑定两层码/scale 张量，只读取固定短序列的选中行，报告记录行载荷字节数和三表工件 hash。数值消费组合复用小尺寸 parity。[代码]
 
-`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。源码指纹覆盖 `ref/` 与 `tools/` 的 Python 文件，任一变化均使旧工件失效并重算；文本基线不调用该参照入口。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照两个 prompt token 与两次回喂的全部四步；同夹具经文本入口比较输入/输出 token、解码文本及完整 logits。[代码]（P0083）
+`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。源码指纹覆盖 `ref/` 与 `tools/` 的 Python 文件，任一变化均使旧工件失效并重算；文本基线不调用该参照入口。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照两个 prompt token 与两次回喂的全部四步；同夹具经文本入口比较输入/输出 token、解码文本及完整 logits；计时关闭/开启与投影行并行开启三种消费共享同一份参照。小尺寸执行器与生产运行器共用 CLI、metrics 与步循环，逐步检查全部层的组件覆盖、输入/输出投影计数及独占时间和。[代码]（P0083/P0085）
 
 - spec 先按 index 与 shard 头部绑定张量（名称、dtype、shape 须与布局一致），只读所需区间，不修改 checkpoint；wo_a 由执行器转换为 BF16 后以 `ref/dequant` 分带复算。同一输入只计算一次参照，供多个 `--exe` 与普通 / trace 模式共享，逐字段位级比较（hidden 等字段按 spec 用 NaN 类比较）。
 - 报告记录 `version`、`git_sha`、`dirty`（仅已跟踪文件）、步数、形状、比较元素数与墙钟；`model_io` 另记录抽样行号和子集贪心范围，按行读取首尾载荷。报告属生成物，不入库。退出码 0 为通过，1 为失败。参照含完整专家表的 spec 以 bytes 承载 FP4 权重，避免整数展开耗尽内存。
