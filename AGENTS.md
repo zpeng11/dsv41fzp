@@ -35,7 +35,7 @@ dsv41fzp 是 DeepSeek-V4.1-Flash 的单机柜推理引擎：单一模型特化�
 - **工作项**：一个 P 对应一个对外可观察的能力里程碑；P 内提交按逻辑变更切分，可跨目录。最小提交形状为「实现（≥1）→ 收尾（1）→ 合并（1）」：启动关口批准后，P 可在首个实现提交登记为 active；收尾提交合并证据、状态翻转、STATUS 与 docs 指针。人工关口仍为启动与合入两道；其间按验收条件自主推进。文件 `plan/p<NNNN>-<slug>.md`，状态 `draft → active → completed | abandoned`，终态不重新激活。结构与上限见 `plan/TEMPLATE.md`。P/D 状态翻转与 `plan/STATUS.md` 在同一提交内同步。
 - **决策**：`plan/decisions/d<NNNN>-<slug>.md`，状态 `proposed → accepted | rejected | superseded`；被取代时新建 D，`replaces` / `superseded-by` 互链。
 - **历史**：终态 P/D 原样冻结，不改写、不移动、不删除，默认不读。
-- **验证**：每段快代码都有已验证的慢参照，parity 只对照验证链上一级。每个里程碑 P 定义黄金回归，组成由数值影响面决定：改变数值路径时含真实权重短步对照，否则可只跑小尺寸 parity 并在收尾记录理由；重构与删除以其通过为门禁。每提交跑定向测试，每 P 收尾跑全量 CTest 与组级 ASan，真实权重按受影响 spec 执行。每个组件只保留数值 parity 与必要的 environment；对外边界另加 consumer 与 contract；测试替身自测不计验收。
+- **验证**：每段快代码都有已验证的慢参照，parity 只对照验证链上一级。每个里程碑 P 定义黄金回归，组成由数值影响面决定：修改默认 C++ scalar、量化格式或权重绑定时对照 `ref/` 并按受影响 spec 执行真实权重短步对照；保留默认 C++ scalar 且经运行时开关切换的下游 CPU 加速路径直接对照默认 C++ scalar（关 vs 开，位精确路径验证逐位一致与 MXCSR/ASan，非位精确整数格路径另加误差界与冻结语料质量门禁），不重跑单线程 Python 真实权重或全模型参照；零数值影响路径只跑小尺寸 parity/契约并在收尾记录理由；重构与删除以其通过为门禁。每提交跑定向测试，每 P 收尾跑全量 CTest 与组级 ASan。每个组件只保留数值 parity 与必要的 environment；对外边界另加 consumer 与 contract；测试替身自测不计验收。
 - **git**：trunk-based，`main` 始终可构建。实现走短命分支 `p<NNNN>-<slug>`，`--no-ff` 合入，合并 subject 以 `Merge P<NNNN>` 开头。提交 subject `<P|D 编号> <area>: <论断句>`，area 记主变更域，不要求每个变更文件落在该目录；docs、tests、plan 随所属变更同提交。性能论断带 `Bench: bench/results/<日期-主题>`，kernel 与量化数值变更带 `Oracle: <parity 测试路径>`。`meta:` 仅限不改行为的维护提交。
 - **引擎版本**：根目录 `VERSION`（`0.<minor>.<patch>`），每次 `--no-ff` 合入 patch+1，minor 绑定里程碑 P。工作树脏时版本串加 `+dirty`。bench 与真实权重对照 manifest 必含 `version`、`git_sha`、`dirty`。
 - **构建**：`待填`。
