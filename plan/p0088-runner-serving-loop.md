@@ -4,7 +4,7 @@ title: 常驻模型运行器、确定性采样/早停与最小 OpenAI 兼容服�
 status: active
 created: 2026-12-02
 updated: 2026-12-02
-decisions: [D0061, D0064]
+decisions: [D0061, D0065]
 followups: []
 ---
 

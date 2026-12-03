@@ -12,6 +12,10 @@ target_include_directories(df_model_runner_exec PRIVATE
 target_link_libraries(df_model_runner_exec PRIVATE
   df_artifact df_cxx_baseline df_sanitize)
 
+add_executable(df_sampler_exec sampler_exec.cpp)
+target_include_directories(df_sampler_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/program")
+target_link_libraries(df_sampler_exec PRIVATE df_cxx_baseline df_sanitize)
+
 add_executable(df_model_artifact_contract model_artifact_contract.cpp)
 target_include_directories(df_model_artifact_contract PRIVATE
   "${PROJECT_SOURCE_DIR}/src/artifact"
@@ -29,7 +33,7 @@ endif()
 
 # Python drivers spawn these executables; the sanitizer wrapper makes leak
 # detection active in the child exactly as the block model tests do.
-foreach(_target IN ITEMS df_model_runner_exec df_model_artifact_contract df_model_run)
+foreach(_target IN ITEMS df_model_runner_exec df_model_artifact_contract df_model_run df_sampler_exec)
   set(_artifact_${_target} "$<TARGET_FILE:${_target}>")
   if(DF_SANITIZE)
     set(_artifact_${_target} "${CMAKE_CURRENT_BINARY_DIR}/${_target}_sanitized")
@@ -52,6 +56,11 @@ set_tests_properties(artifact.model_runner.test_shape PROPERTIES LABELS golden)
 df_add_python_test(artifact.cli.smoke
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_cli.py"
   --run "${_artifact_df_model_run}" --runner "${_artifact_df_model_runner_exec}")
+
+# P0088 synthetic sampler parity does not load model fixtures.
+df_add_python_test(artifact.sampler.parity
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_sampler.py"
+  --exe "${_artifact_df_sampler_exec}")
 
 df_use_version_info(df_model_runner_exec)
 df_add_python_test(artifact.serve_stdio.protocol

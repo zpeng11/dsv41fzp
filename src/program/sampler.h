@@ -50,11 +50,19 @@ class Sampler {
 
     const std::size_t vocab = logits_bits.size();
     candidates_.resize(vocab);
+    bool scaled_finite = true;
     for (std::size_t i = 0; i != vocab; ++i) {
       candidates_[i] = {
           static_cast<double>(std::bit_cast<float>(logits_bits[i])) /
               config_.temperature,
           static_cast<std::uint32_t>(i)};
+      scaled_finite = scaled_finite && std::isfinite(candidates_[i].logit);
+    }
+    if (!scaled_finite) {
+      for (std::size_t i = 0; i != vocab; ++i) {
+        candidates_[i].logit =
+            static_cast<double>(std::bit_cast<float>(logits_bits[i]));
+      }
     }
 
     auto higher = [](const Candidate& a, const Candidate& b) noexcept {
@@ -75,7 +83,10 @@ class Sampler {
     weights_.resize(count);
     double total = 0.0;
     for (std::size_t i = 0; i != count; ++i) {
-      const double w = std::exp(candidates_[i].logit - max_logit);
+      const double w = scaled_finite
+                           ? std::exp(candidates_[i].logit - max_logit)
+                           : std::exp((candidates_[i].logit - max_logit) /
+                                      config_.temperature);
       weights_[i] = w;
       total += w;
     }

@@ -1,11 +1,11 @@
 ---
 id: D0064
 title: 常驻模型运行器 IPC、确定性采样与最小 OpenAI 兼容服务协议
-status: accepted
+status: superseded
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 replaces: []
-superseded-by: []
+superseded-by: [D0065]
 ---
 
 ## 背景与问题

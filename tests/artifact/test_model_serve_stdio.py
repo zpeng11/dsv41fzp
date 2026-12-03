@@ -27,14 +27,20 @@ from serve.server import ServingApp, create_server  # noqa: E402
 
 def ref_sample(logits_bits: list[int], *, temperature: float, top_p: float,
                top_k: int, state: int) -> tuple[int, int]:
-    """Independent Python oracle matching src/program/sampler.h."""
-    cand = [(struct.unpack("<f", struct.pack("<I", b))[0] / temperature, i)
-            for i, b in enumerate(logits_bits)]
+    """P0088 independent Python oracle for the D0065 sampling contract."""
+    raw = [struct.unpack("<f", struct.pack("<I", b))[0] for b in logits_bits]
+    if temperature == 0.0 or top_k == 1:
+        return max(range(len(raw)), key=lambda i: (raw[i], -i)), state
+    scores = [value / temperature for value in raw]
+    scaled_finite = all(math.isfinite(score) for score in scores)
+    cand = list(enumerate(scores if scaled_finite else raw))
+    cand = [(score, i) for i, score in cand]
     cand.sort(key=lambda item: (-item[0], item[1]))
     count = len(cand) if top_k == 0 or top_k >= len(cand) else top_k
     cand = cand[:count]
     max_score = cand[0][0]
-    weights = [math.exp(score - max_score) for score, _ in cand]
+    weights = [math.exp(score - max_score if scaled_finite else
+                        (score - max_score) / temperature) for score, _ in cand]
     total = sum(weights)
     if top_p < 1.0:
         kept, prob, cut = 0.0, 0.0, 0
@@ -175,6 +181,20 @@ class ProtocolAndE2ETests(ServeStdioBase):
             self.assertEqual(ev_s[0]["output_token_id"], expected_sample)
             self.assertTrue(ev_s[0]["sampled"])
 
+            expected_tiny, _ = ref_sample(
+                self.step0_logits, temperature=1e-310, top_p=0.9, top_k=8, state=42,
+            )
+            ev_tiny = list(client.generate_stream(
+                "s-tiny", [3], 1,
+                sampling={"temperature": 1e-310, "top_p": 0.9, "top_k": 8, "seed": 42},
+                stop_token_ids=[], reset=True,
+            ))
+            self.assertEqual(ev_tiny[0]["output_token_id"], expected_tiny)
+            self.assertTrue(ev_tiny[0]["sampled"])
+            raw_logits = [struct.unpack("<f", struct.pack("<I", b))[0]
+                          for b in self.step0_logits]
+            self.assertEqual(raw_logits[ev_tiny[0]["output_token_id"]], max(raw_logits))
+
             # 4. Real serve/ HTTP + SSE end-to-end (1-token BOS prompt -> 1 step each).
             tokenizer = codec.load_tokenizer(self.chat_tok_path)
             app = ServingApp(client, tokenizer, model_name="test-model",
@@ -269,6 +289,24 @@ class CancelAndCliTests(ServeStdioBase):
         steps = [json.loads(line) for line in res.stdout.splitlines()]
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0]["sampled_token"], expected_sample)
+
+        expected_tiny, _ = ref_sample(
+            self.step0_logits, temperature=1e-310, top_p=0.9, top_k=8, state=42,
+        )
+        tiny = subprocess.run([
+            str(self.exe),
+            "--checkpoint", str(self.built["checkpoint"]),
+            "--engram-tables", str(self.built["tables"]),
+            "--tokens", "3", "--capacity", "4", "--generate", "2",
+            "--temperature", "1e-310", "--top-p", "0.9", "--top-k", "8",
+            "--seed", "42", "--stop-token-id", str(expected_tiny),
+        ], capture_output=True, text=True, check=True)
+        tiny_steps = [json.loads(line) for line in tiny.stdout.splitlines()]
+        self.assertEqual(len(tiny_steps), 1)
+        self.assertEqual(tiny_steps[0]["sampled_token"], expected_tiny)
+        raw_logits = [struct.unpack("<f", struct.pack("<I", b))[0]
+                      for b in self.step0_logits]
+        self.assertEqual(raw_logits[tiny_steps[0]["sampled_token"]], max(raw_logits))
 
         gen = subprocess.run([
             sys.executable, str(ROOT / "tools" / "text_generate.py"),
