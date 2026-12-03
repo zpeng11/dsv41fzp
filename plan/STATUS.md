@@ -2,7 +2,7 @@
 
 当前能力、在办工作与阻塞。覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。
 
-## 当前能力（引擎 0.1.86，CPU scalar，单序列单 token）
+## 当前能力（引擎 0.1.87，CPU scalar，单序列单 token）
 
 - 量化基础：FP4/FP8 格式、反量化、分组点积、动态激活量化，均有 ref 与 scalar。
 - FFN：router、FP4 routed 专家、FP8 shared 专家、完整 MoE 与 mHC/RMSNorm 残差子层，已通过真实 checkpoint 对照。FP4 专家投影支持默认关闭的输出行并行，串并逐位对照与两侧测量通过（[P0082](p0082-cpu-row-parallel.md)）。默认关闭的乘积查表保持 scalar 数值契约，真实单步、微基准及固定 worker 的短文本端到端对照通过（[P0084](p0084-cpu-hotspot-optimization.md)）。
@@ -16,6 +16,7 @@
 - 文本工具：`tools/text_codec.py` 支持原始文本/文本聊天编码及 token-id 解码（[P0081](p0081-text-codec.md)）；DSML 工具定义、调用历史、结果编码与完整 completion 解析通过官方固定字节/token、CLI 及小尺寸生成消费验证（[P0086](p0086-dsml-tool-codec.md)），调用见 [BUILD §7.5](../docs/BUILD.md#75-按领域)。
 
 - 文本连续生成：`tools/text_generate.py` 接通编码、运行器与解码；两 prompt + 两回喂完整 logits parity、真实文本闭环与 CPU 分项基线通过（[P0083](p0083-text-generation-baseline.md)），复现见 [BUILD §3.3](../docs/BUILD.md#33-文本连续生成与-cpu-测量)。
+- 开发门禁与冻结语料：落地 [D0062](decisions/d0062-cpu-accel-verification-chain.md) 下游 CPU 加速直接对照默认 scalar 契约；CTest `golden` 无损分片（225→299）与合成参照缓存通过全量及组级 ASan；冻结五类 `bench/prompts/` 语料与 `tools.bench_prompts` 校验，并定稿 trace 导出交接契约（[P0089](p0089-devflow-gate-prompts.md)）。
 
 ## 在办
 

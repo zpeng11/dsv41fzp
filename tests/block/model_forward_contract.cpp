@@ -6,6 +6,7 @@
 #include "decoder_group_contract_fixture.h"
 #include "encoder_group_contract_fixture.h"
 
+#include <string_view>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -140,12 +141,21 @@ void evaluation_failure(unsigned stage) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  const std::string_view suite = argc == 1 ? "all" :
+      argc == 2 && std::string_view(argv[1]) == "--quick" ? "construction" :
+      argc == 3 && std::string_view(argv[1]) == "--suite" ? argv[2] : "";
+  constexpr std::array<std::string_view, 3> failures = {
+      "failure_encoder", "failure_decoder", "failure_head"};
+  if (suite != "all" && suite != "construction" && suite != "continuous" &&
+      std::find(failures.begin(), failures.end(), suite) == failures.end()) {
+    std::cerr << "model_forward_contract: unknown suite or arguments\n";
+    return 2;
+  }
   try {
-    const bool quick = argc == 2 && std::string(argv[1]) == "--quick";
-    construction();
-    if (!quick) {
-      continuous_and_rejections();
-      for (unsigned stage = 0; stage < 3; ++stage) evaluation_failure(stage);
+    if (suite == "all" || suite == "construction") construction();
+    if (suite == "all" || suite == "continuous") continuous_and_rejections();
+    for (unsigned stage = 0; stage < failures.size(); ++stage) {
+      if (suite == "all" || suite == failures[stage]) evaluation_failure(stage);
     }
   } catch (const std::exception& error) {
     std::cerr << "model_forward_contract: " << error.what() << '\n';

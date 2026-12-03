@@ -1052,6 +1052,10 @@ SUITES = {
     "reference": (CombinationTests, WiringSensitivityTests, LegalDomainTests,
                   PrecheckAndSnapshotTests, RuntimeBoundaryTests,
                   PublicRoutingTests, EnvironmentTests, HarnessTests),
+    "combination": (CombinationTests, WiringSensitivityTests, LegalDomainTests),
+    "contract": (PrecheckAndSnapshotTests, RuntimeBoundaryTests,
+                 PublicRoutingTests, HarnessTests),
+    "environment": (EnvironmentTests,),
 }
 
 

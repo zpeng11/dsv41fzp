@@ -477,11 +477,19 @@ def main(argv=None):
         description="P0046 production layer.1 composition scalar acceptance")
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--suite", choices=tuple(SUITES), default="parity")
+    parser.add_argument("--case", action="append", default=[])
     arguments = parser.parse_args(argv)
     EXE = arguments.exe
     loader = unittest.TestLoader()
-    suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
-                               for case in SUITES[arguments.suite])
+    classes = SUITES[arguments.suite]
+    if arguments.case:
+        tests = {f"{case.__name__}.{name}": case(name) for case in classes
+                 for name in loader.getTestCaseNames(case)}
+        if any(name not in tests for name in arguments.case):
+            parser.error("--case must name a test in the selected suite")
+        suite = unittest.TestSuite(tests[name] for name in dict.fromkeys(arguments.case))
+    else:
+        suite = unittest.TestSuite(loader.loadTestsFromTestCase(case) for case in classes)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and result.testsRun else 1
 

@@ -12,19 +12,56 @@ endforeach()
 add_executable(df_swa_attention_exec swa_attention_exec.cpp)
 target_include_directories(df_swa_attention_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_swa_attention_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS parity environment)
-  df_add_python_test(attn.swa_attention.scalar.${_suite}
-    "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_attention_scalar.py"
-    --exe "$<TARGET_FILE:df_swa_attention_exec>" --suite ${_suite})
+set(_cases_core
+  --case ParityTests.
+  --case RejectionTests.)
+set(_cases_variants
+  --case VariantTests.)
+foreach(_shard IN ITEMS core variants)
+  set(_test attn.swa_attention.scalar.parity.${_shard})
+  df_add_python_test(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_attention_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_attention_exec>" --suite parity ${_cases_${_shard}})
+  df_golden(${_test} 170)
+endforeach()
+foreach(_modes IN ITEMS "default;up" "down;zero" "ftz;daz;ftz_daz")
+  list(GET _modes 0 _first)
+  set(_args)
+  foreach(_mode IN LISTS _modes)
+    list(APPEND _args --mxcsr-mode ${_mode})
+  endforeach()
+  set(_test attn.swa_attention.scalar.environment.${_first})
+  df_add_python_test(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_attention_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_attention_exec>" --suite environment ${_args})
+  df_golden(${_test} 35)
 endforeach()
 
 add_executable(df_swa_sublayer_exec swa_sublayer_exec.cpp)
 target_include_directories(df_swa_sublayer_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/attn")
 target_link_libraries(df_swa_sublayer_exec PRIVATE df_attn df_cxx_baseline df_sanitize)
-foreach(_suite IN ITEMS parity environment)
-  df_add_python_test(attn.swa_sublayer.scalar.${_suite}
-    "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_sublayer_scalar.py"
-    --exe "$<TARGET_FILE:df_swa_sublayer_exec>" --suite ${_suite})
+set(_cases_core
+  --case test_reduced_shape_parity_across_representative_positions
+  --case test_nondefault_pre_and_position_reach_the_composition
+  --case RejectionTests.)
+set(_cases_variants
+  --case test_wrong_wiring_completes_matches_reference_and_diverges
+  --case test_wrong_current_publishes_the_stale_history_row
+  --case test_skip_norm_feeds_the_collapsed_row_to_swa)
+foreach(_shard IN ITEMS core variants)
+  set(_test attn.swa_sublayer.scalar.parity.${_shard})
+  df_add_python_test(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_sublayer_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_sublayer_exec>" --suite parity ${_cases_${_shard}})
+  df_golden(${_test} 80)
+endforeach()
+foreach(_modes IN ITEMS "default;up" "down;zero" "ftz;daz;ftz_daz")
+  list(GET _modes 0 _first)
+  set(_args)
+  foreach(_mode IN LISTS _modes)
+    list(APPEND _args --mxcsr-mode ${_mode})
+  endforeach()
+  set(_test attn.swa_sublayer.scalar.environment.${_first})
+  df_add_python_test(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/test_swa_sublayer_scalar.py"
+    --exe "$<TARGET_FILE:df_swa_sublayer_exec>" --suite environment ${_args})
+  df_golden(${_test} 35)
 endforeach()
 
 add_executable(df_engram_exec engram_exec.cpp)
@@ -233,12 +270,3 @@ foreach(_suite IN ITEMS consumer contract)
     "${CMAKE_CURRENT_SOURCE_DIR}/test_engram_lookup.py"
     --boundary "${_lookup_engram_lookup_boundary}" --suite ${_suite})
 endforeach()
-
-# D0061: measured over 60 s at 0.1.73.
-set_tests_properties(
-  attn.swa_attention.scalar.parity
-  attn.swa_attention.scalar.environment
-  attn.swa_sublayer.scalar.parity
-  attn.swa_sublayer.scalar.environment
-  PROPERTIES LABELS golden)
-

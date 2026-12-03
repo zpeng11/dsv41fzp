@@ -2,7 +2,7 @@
 
 本页归档 C++ 构建契约、操作命令、支持环境与测试运行入口；数值规格见 [QUANT](QUANT.md)、[FFN](FFN.md)、[ATTENTION](ATTENTION.md)、[BLOCK](BLOCK.md)。
 
-**来源标记**：**[D]** D0005/D0007/D0013/D0016/D0017/D0018/D0019 决策 · **[代码]** 本仓构建文件（`CMakeLists.txt`、`CMakePresets.json`、`cmake/`、`tests/CMakeLists.txt`）· **[实测]** 下述支持环境中的实测结果。
+**来源标记**：**[D]** D0005/D0007/D0013/D0016/D0017/D0018/D0019/D0062 决策 · **[代码]** 本仓构建文件（`CMakeLists.txt`、`CMakePresets.json`、`cmake/`、`tests/CMakeLists.txt`）· **[实测]** 下述支持环境中的实测结果。
 
 ## 1. 支持环境
 
@@ -31,7 +31,7 @@ python3 -m pip install cmake ninja tokenizers==0.22.1
 
 换用其他 conda 环境即换用其中的工具版本，须重新验证后才扩展本页支持声明。[D]
 
-P0081 文本编码工具及 `tools.text_codec` 黄金回归使用 `tokenizers==0.22.1`。CTest 使用 configure 时选定的 Python；依赖装在独立环境时传 `-DPython3_EXECUTABLE=/absolute/path/to/python`。测试自行创建小词表工件，缺依赖时报错，不跳过编码对照；引擎 C++ target 不链接 tokenizer。[代码]
+P0081 文本编码工具、`tools.text_codec` 和 `tools.bench_prompts` 使用 `tokenizers==0.22.1`。CTest 使用 configure 时选定的 Python；依赖装在独立环境时传 `-DPython3_EXECUTABLE=/absolute/path/to/python`。测试自行创建小词表工件，缺依赖时报错，不跳过编码对照；引擎 C++ target 不链接 tokenizer。[代码]
 
 ## 3. 命令
 
@@ -40,10 +40,10 @@ P0081 文本编码工具及 `tools.text_codec` 黄金回归使用 `tokenizers==0
 ```bash
 cmake --preset cpu-debug
 cmake --build --preset cpu-debug
-ctest --preset cpu-debug
+ctest --preset cpu-debug -j <n>
 ```
 
-Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试用 `ctest --test-dir <repo>/build/<preset>`。[实测] `ctest --preset cpu-release-fast` 是排除长测试的便捷入口；每提交仍须运行变更组件及直接下游的定向测试，涉及 `golden` 时用不带 `-fast` 的 preset 按名称选择，或在驱动支持时用 `--case`。P 收尾与合入前跑全量。不启用 CUDA 语言，不需要 GPU、Torch/TileLang 或模型权重。[代码][实测]
+Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试用 `ctest --test-dir <repo>/build/<preset>`。[实测] `ctest --preset cpu-release-fast` 是排除长测试的便捷入口；每提交仍须运行变更组件及直接下游的定向测试，涉及 `golden` 时用不带 `-fast` 的 preset 按名称选择，或在驱动支持时用 `--case`。P 收尾与合入前跑全量；复测墙钟使用同机同 `-j` 并记录参照缓存状态。下游 CPU 加速的数值门禁按 [MODEL §4](MODEL.md#4-精确性链条) 以默认 C++ scalar 关/开直接比较，不重跑 Python 真实权重。不启用 CUDA 语言，不需要 GPU、Torch/TileLang 或模型权重。[代码][实测]
 
 越界与未定义行为检查配置把三处换为 `cpu-asan`：Debug，`DF_SANITIZE=ON`、`DF_TEST_SCOPE=quant`，只构建 quant 生产库与测试执行器，只注册 quant C++ 测试与其编译选项检查。测试 preset 设 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，任何 sanitizer 报告使对应测试失败。依赖 GCC 自带的 libasan/libubsan，实测于 §1 的 GCC 15.2.0；工具链缺这些库时构建失败，不 skip。[D][代码][实测]
 
@@ -123,6 +123,14 @@ DF_EXPERT_PRODUCT_LOOKUP=1 DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 ENV-A、`0.1.84+dirty` 四步实测中，注意力投影占模型时间 40.30%；固定 LUT、3 worker、CPU `0,2,4` 的投影开关 AB/BA 四跑，完整 logits/steps/token/文本一致，外层墙钟中位数由 1157.813 s 降至 850.912 s（26.51%），模型计算由 1113.980 s 降至 807.810 s（27.48%）。新进程、无预热、未驱逐共享页缓存；完整方法与数字见 [P0085 记录](../bench/results/2026-11-30-p0085-projection-parallel/README.md)。[实测]
 
+### 3.6 路由 / Engram trace 导出交接契约
+
+可选 `df_model_run --trace FILE [--trace-fields routing,engram]`：在请求开始前独占创建新文件，已有文件拒绝覆盖；字段默认两者，允许非空子集。省略 `--trace` 时不采集（热路径最多一次空指针判断；不分配、不加锁、不计时、不影响 MXCSR 或数值）。stdout 步协议与 `df_model_run.metrics/1` 不变。
+
+文件为 NDJSON：首行 `schema: "df_model_run.trace/1"`，含 `version`、`git_sha`、`dirty`、`layers: 40`、`topk: 6`、`engram_layers: [1,14]`、`engram_columns: 24`。后续每个成功提交步写一行，含 1-based `position`、`phase`（`prompt` 或 `generation`）、`token_id`，及选中的字段：`routing` 按层 `0..39` 包含 `{layer, experts, weights_hex}`，每层六个专家 ID 及与其同序的八位十六进制 FP32 权重位模式；`engram` 含键 `"1"` 与 `"14"`，各 24 个有符号整型行号、按 lookup 输出顺序。不输出失败步。
+
+持久化 `df_model_run.stdio/1` 以 `ready.capabilities.trace_hooks`（字符串数组，未接入时 `[]`）声明能力；`generate.extensions.trace` 接受 `{ "path": "<new-file>", "fields": ["routing", "engram"] }`，未知扩展返回 `unsupported_extension`。可选摘要位于 `done.metrics.extensions` 与 `/metrics.extensions`，省略 trace 不改变数值结果。实现交接至 P0088 的扩展缝或后续专项。
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -158,7 +166,7 @@ ENV-A、`0.1.84+dirty` 四步实测中，注意力投影占模型时间 40.30%�
 
 ## 7. 测试清单
 
-全部测试经 CTest 统一注册，任一失败使 `ctest` 非零退出。`golden` 标签标记实测超过 60 s 的长测试，`*-fast` preset 排除该标签；其余测试按名称正则选择。名称前缀（`quant` / `core` / `attn` / `block`）跟随 `tests/` 子树，不等于 docs 领域，领域与正则的对应见 §7.5。[代码]
+全部测试经 CTest 统一注册，任一失败使 `ctest` 非零退出。`golden` 标签标记慢测及其全部无损分片，`*-fast` preset 排除该标签；其余测试按名称正则选择。名称前缀（`quant` / `core` / `attn` / `block`）跟随 `tests/` 子树，不等于 docs 领域，领域与正则的对应见 §7.5。[代码]
 
 ### 7.1 配置与运行
 
@@ -175,12 +183,14 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 | `cpu-debug` / `cpu-release` | Debug / Release | `all` | 全部：构建基线、Python 参照、生产 C++、合成 checkpoint、`tools.*` |
 | `cpu-debug-fast` / `cpu-release-fast` | 同上 | `all` | 同上，排除 `golden` 标签 |
 | `cpu-asan` | Debug + ASan/UBSan | `quant` | quant 子树的生产测试与 `quant.compile_flags` |
-| `cpu-asan-core` | Debug + ASan/UBSan | `core` | core/attn/block 子树的生产测试、合成 checkpoint 测试与 `core.compile_flags` |
+| `cpu-asan-core` | Debug + ASan/UBSan | `core` | core/attn/block/artifact 子树的测试与 `core.compile_flags` |
 
-- `golden` 清单随注册分散在 `tests/` 各 `CMakeLists.txt`；新增长测试时在注册处登记。fast 不替代影响面定向门禁，变更 SWA attention 时可用 `ctest --preset cpu-release -R '^attn\.swa_attention\.scalar\.(parity|environment)$'` 选择长测试；P 收尾与合入前跑不带 `-fast` 的全量。[代码][实测]
+- `golden` 清单与 CTest `COST` 在 `tests/` 注册处登记；`-j` 优先调度高 `COST` 测试，数值是调度估计，不是测量结果。原 `golden` 按 suite、测试方法、checkpoint 场景或 MXCSR 模式分片，所有子项继承 `golden`，原有断言、模式和步数均保留。fast 不替代定向门禁；例如 `ctest --preset cpu-release -R '^attn\.swa_attention\.scalar\.(parity|environment)\.'`。P 收尾与合入前跑不带 `-fast` 的全量。[D][代码]
 - 三种配置即 Debug、Release 与 ASan+UBSan，后者按 scope 拆成两个 preset。顶层 Python 参照只注册在 `all` scope；`block` 子树的 Python 参照与合成 checkpoint 测试也注册在 `cpu-asan-core`。[代码]
 - Python 测试经 configure 时确定的解释器绝对路径运行并设 `PYTHONDONTWRITEBYTECODE=1`，不在源码树留缓存；脚本也可从任意目录以绝对路径直接运行。全部 CTest 不需要 GPU、Torch/TileLang、网络或真实权重。[代码][实测]
-- 驱动约定：`--suite <名>` 选子集，`--case <片段>` 可重复；error、skip、无匹配均非零退出。`tests/attn/test_ratio1_reuse_attention.py` 为原生 unittest（`-v`），零命中与 skip 不改变退出码，须核输出。[代码]
+- 驱动约定：`--suite <名>` 选子集，`--case <片段>` 可重复；error、skip、无匹配均非零退出。`test_ratio1_reuse_attention.py` 保留无参数的原生 unittest 入口，CTest 用 `--suite`；encoder/decoder group 和 ratio-2 block 的参照驱动用原生 unittest 的 `Class.test_method` 或类名定向。[代码]
+
+P0089 同机 `-j 24`、冷 Python 参照缓存实测（ENV-A，`0.1.86` baseline / `0.1.86+dirty` post）：Debug 全量 `2315.15→1597.74 s`、Release 全量 `2137.11→1365.10 s`；fast 分别 `486.88→488.75 s`、`106.05→104.97 s`。Debug-fast 为约 8.15 分钟，未达到设计约 2 分钟目标；P0089 硬验收为分钟级。原测量快照、当前源码差异与定向补验分开登记于 [正式证据 manifest](../bench/results/2026-12-03-p0089-gate-sharding/manifest.json)，[复现入口](../bench/results/2026-12-03-p0089-gate-sharding/reproduce.py) 默认核验日志/清单，`--commands` 输出原命令，`--recipe` 提供 baseline/当前 post 与 ASan 复跑步骤，`--local-sources` 另核验本地原证据哈希。[实测]
 
 ### 7.2 八模式 MXCSR
 
@@ -214,11 +224,11 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 
 各领域的正则互不重叠，合起来覆盖三种 scope 的全部注册测试。[代码]
 
-- **构建基线与仓库**：`-R '^(bb\.|tools\.(check_repo|check_compile_flags|ckpt_inventory)$|(quant|core)\.compile_flags$)'`。`bb.*` 只在 `tests/cpu/build_baseline/`，是构建基线测试件，不是引擎模块：`bb.smoke` 跨 TU 链接，`bb.version` 核对 §6 版本元数据，`bb.fp_env` 核对 §5 运行时前提及其反例，`bb.contract.strict` / `bb.contract.fast_control` 为收缩探针的正负对照。`tools.check_compile_flags` 对编译选项检查器执行合成命令正反回归；`tools.check_repo` 测试仓库检查器，仓库纪律仍按 AGENTS.md 工作流独立检查，不由 CTest 替代。
+- **构建基线与仓库**：`-R '^(bb\.|tools\.(check_repo|check_compile_flags|ckpt_inventory|bench_prompts|ref_cache)$|(quant|core)\.compile_flags$)'`。`bb.*` 只在 `tests/cpu/build_baseline/`，是构建基线测试件，不是引擎模块：`bb.smoke` 跨 TU 链接，`bb.version` 核对 §6 版本元数据，`bb.fp_env` 核对 §5 运行时前提及其反例，`bb.contract.strict` / `bb.contract.fast_control` 为收缩探针的正负对照。`tools.check_compile_flags` 对编译选项检查器执行合成命令正反回归；`tools.check_repo` 测试仓库检查器，仓库纪律仍按 AGENTS.md 工作流独立检查，不由 CTest 替代。
 - **QUANT**（[QUANT](QUANT.md)）：`-R '^(quant\.(formats|codec|dequant|compute|fp8_compute|fp8_dot|act_quant|fp4_act_quant|linear|fp8_linear)(\.|$)'`。参照 `tests/quant/test_{formats,compute,fp8_compute,act_quant,fp4_act_quant,fp8_linear}.py`；生产驱动 `tests/quant/test_<组件>_parity.py --exe <build>/tests/quant/df_quant_exec --suite <suite>`，FP4 激活量化与 FP8 线性层为 `test_<组件>_scalar.py` 配各自 `df_<组件>_exec`。生产测试进入 `cpu-asan`。真实权重由 §7.7 的各 spec 经 FFN 间接覆盖。
 - **FFN**（[FFN](FFN.md)）：`-R '^(quant\.(swiglu|expert|shared_expert)|core\.(router|moe|full_moe|ffn))(\.|$)'`。参照 `tests/quant/test_{expert,shared_expert}.py`、`tests/core/test_{router,moe,full_moe,ffn}.py`，`test_router_expert.py --exe <df_quant_exec>` 把合成路由接入专家执行器。生产驱动：SwiGLU / 专家 / 共享专家用 `df_quant_exec`（进入 `cpu-asan`），`test_router_parity.py` 与 `test_moe_scalar.py` 用 `df_core_exec`（`--suite combination` 另需 `--expert-exe <df_quant_exec>`），完整 MoE 与 FFN 子层用 `df_full_moe_exec`、`df_ffn_exec`（进入 `cpu-asan-core`）。`quant.swiglu.parity` 默认环境穷举全部 BF16 gate 编码。真实权重入口见 §7.7 的 `two_layer_forward`、`ratio1_full_block` 与 `ratio1_reuse_block`。
 - **ATTENTION**（[ATTENTION](ATTENTION.md)）：`-R '^(attn\.|core\.(attention|bf16_grouped|rope))' -E 'engram|sublayer'`。参照 `tests/core/test_{attention_projection,attention_output_projection,bf16_grouped_linear,rope}.py` 与 `tests/attn/test_<组件>.py`；生产驱动 `test_<组件>_scalar.py --suite all --exe <debug> --exe <release> --exe <asan> --asan-exe <asan> --asan-preload <libasan.so> [--json] [--artifacts <new dir>]`（`--suite` 常见 `parity|environment`，稀疏注意力另有 `math`，两个子层只有 `parity`；`src/core` 组件只有 `parity` 与 `environment`），生产与合成 checkpoint 测试进入 `cpu-asan-core`。真实权重由 §7.7 的 `two_layer_forward`（SWA）、`ratio2_full_reuse` 与 `ratio1_runtime_chain` 覆盖。
-- **BLOCK**（[BLOCK](BLOCK.md)）：`-R '^(block\.|core\.mhc|attn\.(engram|[a-z0-9_]*sublayer))'`。参照 `tests/core/test_mhc{,_wiring}.py`、`tests/attn/test_{engram,swa_sublayer,ratio1_attention_sublayer,ratio1_reuse_attention_sublayer}.py` 与 `tests/block/test_<组件>.py`（含 `test_decoder_group.py`）；生产驱动 `test_<组件>_scalar.py --exe <exec> --suite <suite>`（`test_mhc_scalar.py` 用 `df_mhc_exec`）。`swa_block`、`layer1_block`、`two_layer_forward` 保留各自的 `consumer`、`contract`、`environment`/`certification` 套件；`DecoderGroupSession` 覆盖固定二十层，以 `block.decoder_group.consumer` 与单套件 `block.decoder_group.contract` 登记；contract 在小形状检查输入拒绝、容量、全部专家描述表复制、127 预填三步窗口滚动、实际选择/池借用身份、Reindex 与末层失败的独立提交和会话失效；consumer 以全模型形状零载荷检查公共头、返回结果与 MXCSR。`EncoderGroupSession` 覆盖固定二十层编码器，以 `block.encoder_group.consumer` / `.contract` 登记；`block.encoder_group` 参照、该 consumer/contract 与 `block.encoder_forward.ckpt` 按 CMake 注册处标 `golden`；`block.ratio2_block` 为参照，`.failure` 定向失败原子性。真实权重见 §7.7 `encoder_forward`。旧 ratio-1 Full / Reuse Block 的公共 consumer/contract 已内收，Full Block 保留 `scalar.parity`、`scalar.contract` 与真实权重入口，Reuse Block 保留 Python 组合参照与四层组真实权重入口。以上进入 `cpu-asan-core`。生产二十层数值 parity 由 `block.decoder_forward.ckpt` 登记，共享原四层执行器；真实权重入口见 §7.7 的 `two_layer_forward`、`ratio1_full_block`、`ratio1_reuse_block` 与 `decoder_forward`（layer.20→25 六层链）。
+- **BLOCK**（[BLOCK](BLOCK.md)）：`-R '^(block\.|core\.mhc|attn\.(engram|[a-z0-9_]*sublayer))'`。参照 `tests/core/test_mhc{,_wiring}.py`、`tests/attn/test_{engram,swa_sublayer,ratio1_attention_sublayer,ratio1_reuse_attention_sublayer}.py` 与 `tests/block/test_<组件>.py`（含 `test_decoder_group.py`）；生产驱动 `test_<组件>_scalar.py --exe <exec> --suite <suite>`（`test_mhc_scalar.py` 用 `df_mhc_exec`）。`swa_block`、`layer1_block`、`two_layer_forward` 保留各自的 `consumer`、`contract`、`environment`/`certification` 套件；`DecoderGroupSession` 覆盖固定二十层，以 `block.decoder_group.consumer` 与单套件 `block.decoder_group.contract` 登记；contract 在小形状检查输入拒绝、容量、全部专家描述表复制、127 预填三步窗口滚动、实际选择/池借用身份、Reindex 与末层失败的独立提交和会话失效；consumer 以全模型形状零载荷检查公共头、返回结果与 MXCSR。`EncoderGroupSession` 覆盖固定二十层编码器，以 `block.encoder_group.consumer` / `.contract.*` 登记；`block.encoder_group.{empty,pos127}` 参照、该 consumer/contract 与 `block.encoder_forward.ckpt.{empty,seeded}` 按 CMake 注册处标 `golden`；`block.ratio2_block` 为参照，`.failure` 定向失败原子性。真实权重见 §7.7 `encoder_forward`。旧 ratio-1 Full / Reuse Block 的公共 consumer/contract 已内收，Full Block 保留 `scalar.parity`、`scalar.contract` 与真实权重入口，Reuse Block 保留 Python 组合参照与四层组真实权重入口。以上进入 `cpu-asan-core`。生产二十层数值 parity 由 `block.decoder_forward.ckpt.{empty,seeded,reindex513}` 登记，共享原四层执行器；真实权重入口见 §7.7 的 `two_layer_forward`、`ratio1_full_block`、`ratio1_reuse_block` 与 `decoder_forward`（layer.20→25 六层链）。
 
 模型定向入口为 `-R '^block\.model_(io|forward)(\.|$)'`：首尾 parity / 八模式 environment、薄 ref 接线、完整模型空历史两步 parity、公共 consumer/contract 与合成 `model_io.ckpt`。模型长测标 `golden`；ASan 配置由 CMake 生成 C++ 启动包装，预载仅作用于 C++，Python/CTest 保持原环境。[代码]
 
@@ -241,6 +251,8 @@ ctest --preset cpu-debug -R '^tools\.text_codec$' --output-on-failure --no-tests
 默认 thinking、effort high、丢弃历史推理、添加 BOS 与适用的生成前缀；存在非空工具定义时保留全部历史推理。`--no-drop-thinking` 保留历史推理，`--no-generation-prompt` 关闭末尾生成前缀。effort 接受 1–100 或 low/high/max，遵循官方 `encoding.py` 文本规则。JSON 编码输出可换 `--ids-format csv`；`decode` 默认保留特殊 token，`--skip-special-tokens` 按 tokenizer 工件的特殊标记跳过。文件输入用 `-` 读取标准输入，解码输出不额外添加换行。[代码]
 
 `parse` 无需 tokenizer，输入为生成前缀之后的完整 completion：thinking 模式须含 `</think>`，正文须以 EOS 结束，完整 DSML 调用块可省 EOS；解析前解码须保留特殊 token。输出 JSON 含 `role`、`content`、`reasoning_content` 与 OpenAI `tool_calls`，函数参数为 JSON 字符串，namespace 单列。不生成调用 ID。无参数调用可解析；残缺标签、重复参数、非法非字符串 JSON、尾随内容与错误输入以 CLI 退出码 2 拒绝。多模态与其他未支持消息字段保持拒绝。[代码]
+
+P0089 冻结语料由 [`bench/prompts/manifest.json`](../bench/prompts/manifest.json) 登记：文本（含精确 `Hello world` 字节锚）、代码、多轮聊天、DSML 工具调用、长上下文 needle。`tools.bench_prompts` 核对目录与清单双射、UTF-8、字节数、SHA-256、合成 tokenizer 编解码、thinking 历史省略与 DSML 渲染/解析；人工检查实际上下文 token 数时向驱动传 `--tokenizer <tokenizer.json>`。无模型权重依赖。[代码]
 
 ### 7.6 构建期生成物
 
@@ -291,8 +303,9 @@ python3 tools/ckpt_check.py <spec> --checkpoint <snapshot> --exe <ckpt exec> [--
 
 `engram_lookup` 的 `--workdir` 先放入 §7.6 生成的 `engram_tables.bin`；spec 从 index 绑定两层码/scale 张量，只读取固定短序列的选中行，报告记录行载荷字节数和三表工件 hash。数值消费组合复用小尺寸 parity。[代码]
 
-`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。源码指纹覆盖 `ref/` 与 `tools/` 的 Python 文件，任一变化均使旧工件失效并重算；文本基线不调用该参照入口。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照两个 prompt token 与两次回喂的全部四步；同夹具经文本入口比较输入/输出 token、解码文本及完整 logits；计时关闭/开启与投影行并行开启三种消费共享同一份参照。小尺寸执行器与生产运行器共用 CLI、metrics 与步循环，逐步检查全部层的组件覆盖、输入/输出投影计数及独占时间和。[代码]（P0083/P0085）
+`model_runner` 使用含 §7.6 生成依赖的 Python 环境与持久 `--workdir`；真实三表与当前固定 tokenizer/config 的生成结果逐字节核对。首步参照按层构建参数，组 metadata 检查可暂存整组权重；head 分块覆盖完整词表。首步 logits 工件记录参照源码、输入与权重分片指纹，相同来源可复用；每次仍运行 C++ 并比较。源码指纹覆盖 `ref/` 与 `tools/` 的 Python 文件，任一变化均使旧工件失效并重算；文本基线不调用该参照入口。`artifact.model_runner.test_shape` 用生产加载入口的小尺寸夹具对照两个 prompt token 与两次回喂的全部四步；同夹具经文本入口比较输入/输出 token、解码文本及完整 logits；计时关闭/开启与投影行并行开启三种消费共享同一份参照。三种消费使用各自的输出路径并发运行。小尺寸执行器与生产运行器共用 CLI、metrics 与步循环，逐步检查全部层的组件覆盖、输入/输出投影计数及独占时间和。[代码]（P0083/P0085）
 
+- `artifact.model_runner.test_shape` 与 `block.model_forward.parity` 的合成 Python 参照可使用 `DF_TEST_REF_CACHE_DIR`，CTest 默认指向 `build/<preset>/test_cache/`。缓存键覆盖 `ref/`、`tools/`、夹具 Python 源、合成 checkpoint（常规文件全字节，稀疏大文件按数据区间与总长）及额外材料、布局和 token 参数；校验内容摘要，原子替换文件。直接执行驱动时传 `--no-ref-cache` 或不设置缓存目录可强制重算；每次均实时执行并比较 C++，不缓存 C++ 输出。`tools.ref_cache` 检查失效、损坏重算与并发发布，不替代这两项数值 parity。[D][代码]
 - spec 先按 index 与 shard 头部绑定张量（名称、dtype、shape 须与布局一致），只读所需区间，不修改 checkpoint；wo_a 由执行器转换为 BF16 后以 `ref/dequant` 分带复算。同一输入只计算一次参照，供多个 `--exe` 与普通 / trace 模式共享，逐字段位级比较（hidden 等字段按 spec 用 NaN 类比较）。
 - 报告记录 `version`、`git_sha`、`dirty`（仅已跟踪文件）、步数、形状、比较元素数与墙钟；`model_io` 另记录抽样行号和子集贪心范围，按行读取首尾载荷。报告属生成物，不入库。退出码 0 为通过，1 为失败。参照含完整专家表的 spec 以 bytes 承载 FP4 权重，避免整数展开耗尽内存。
 - `ratio1_reuse_block` 的 CTest 合成检查使用 `TEST_SHAPE`、3 步与 position 127 预填，检查四层窗口滚动；`decoder_forward` 用全部二十层，空历史与 position 127 测试专用预填各连续 3 步，逐层对照残差、pre、current KV、窗口、选择与共享前缀，并以 position 513 的六层单步材料区分 Full 与 Reindex 选择。两者真实权重对照均从空状态、position 0 开始，默认 1 步。

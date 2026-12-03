@@ -1,0 +1,97 @@
+{
+  "tools": [
+    {
+      "type": "function",
+      "namespace": "registry",
+      "function": {
+        "name": "lookup_readings",
+        "description": "Read fictional observatory records.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "station": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "include_archived": {
+              "type": "boolean"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "range": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "string"
+                },
+                "end": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "required": [
+            "station",
+            "limit",
+            "include_archived",
+            "tags",
+            "range"
+          ]
+        }
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "system",
+      "content": "Use the fictional registry to answer requests about station readings."
+    },
+    {
+      "role": "user",
+      "content": "Find up to three current rain readings for Alder Quay between 09:00 and 11:00."
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Fetch the first time range from the registry.",
+      "tool_calls": [
+        {
+          "id": "reading-1",
+          "type": "function",
+          "namespace": "registry",
+          "function": {
+            "name": "lookup_readings",
+            "arguments": {
+              "station": "Alder Quay",
+              "limit": 3,
+              "include_archived": false,
+              "tags": [
+                "reading",
+                "rain"
+              ],
+              "range": {
+                "start": "09:00",
+                "end": "11:00"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "reading-1",
+      "content": "Two records: 09:20 4 mm, 10:40 6 mm."
+    },
+    {
+      "role": "user",
+      "content": "Now use the same tool for Alder Quay from 13:00 to 15:00. Keep the original filters."
+    }
+  ]
+}

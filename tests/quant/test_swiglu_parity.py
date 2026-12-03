@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -425,15 +426,24 @@ class Harness(unittest.TestCase):
             ('parity', 'exhaustive.0000', 'mismatch', 'expected'),
             ('contract', 'shared-gap', 'shared-gap-write', 'outside write ranges'),
         )
-        for suite, selector, fault, evidence in matrix:
+
+        def probe(suite, selector, fault):
             command = [sys.executable, __file__, '--exe', str(EXE), '--suite', suite,
                        '--case', selector]
             clean = subprocess.run(command, capture_output=True, text=True, timeout=900)
-            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
             broken = subprocess.run([*command, f'--exe-arg=--fault={fault}'],
                                     capture_output=True, text=True, timeout=900)
-            self.assertNotEqual(broken.returncode, 0)
-            self.assertIn(evidence, broken.stderr)
+            return clean, broken
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = [pool.submit(probe, suite, selector, fault)
+                       for suite, selector, fault, _ in matrix]
+            for (suite, selector, fault, evidence), future in zip(matrix, results):
+                with self.subTest(suite=suite, selector=selector, fault=fault):
+                    clean, broken = future.result()
+                    self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+                    self.assertNotEqual(broken.returncode, 0)
+                    self.assertIn(evidence, broken.stderr)
         missing = subprocess.run([sys.executable, __file__, '--exe', str(EXE), '--suite',
                                   'parity', '--case', 'nonexistent-p0021-case'],
                                  capture_output=True, text=True, timeout=900)

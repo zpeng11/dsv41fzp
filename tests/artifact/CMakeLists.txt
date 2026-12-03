@@ -47,7 +47,10 @@ df_add_python_test(artifact.model_runner.test_shape
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_artifact.py"
   --suite parity --exe "${_artifact_df_model_runner_exec}"
   --text-entry "${PROJECT_SOURCE_DIR}/tools/text_generate.py")
-set_tests_properties(artifact.model_runner.test_shape PROPERTIES LABELS golden)
+set_property(TEST artifact.model_runner.test_shape APPEND PROPERTY ENVIRONMENT
+  "DF_TEST_REF_CACHE_DIR=${CMAKE_BINARY_DIR}/test_cache")
+df_golden(artifact.model_runner.test_shape 400)
+set_tests_properties(artifact.model_runner.test_shape PROPERTIES PROCESSORS 5)
 
 df_add_python_test(artifact.cli.smoke
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_cli.py"

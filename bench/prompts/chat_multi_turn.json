@@ -1,0 +1,21 @@
+{
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are an editor. Keep each answer factual and concise."
+    },
+    {
+      "role": "user",
+      "content": "The north reading room had 18 visitors Tuesday and 24 Wednesday. Summarize the change."
+    },
+    {
+      "role": "assistant",
+      "reasoning_content": "Compare the two figures before drafting the summary.",
+      "content": "The north reading room had six more visitors on Wednesday than on Tuesday."
+    },
+    {
+      "role": "user",
+      "content": "Rewrite that as a single bulletin headline without adding a reason for the change."
+    }
+  ]
+}

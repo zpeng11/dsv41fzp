@@ -25,11 +25,13 @@ for _entry in (ROOT, ROOT / "tests" / "tools", ROOT / "tests" / "quant",
         sys.path.insert(0, str(_entry))
 
 import model_forward_test_support as support  # noqa: E402
+import ref_cache  # noqa: E402
 from tools import ckpt_lib  # noqa: E402
 
 from ref import model_forward as impl  # noqa: E402
 
 EXES = ()
+NO_REF_CACHE = False
 
 
 def _encoder_output(row, pre, position):
@@ -211,8 +213,18 @@ class ParityTests(unittest.TestCase):
             tensors, converted, paths = support.prepare(work)
             params = support.build_params(tensors, converted)
             rows = support.step_material(tensors)
-            _, traces = support.run_reference(params, rows)
-            expected = support.expected_fields(traces)
+            def oracle():
+                _, traces = support.run_reference(params, rows)
+                return support.expected_fields(traces)
+
+            expected = ref_cache.reference(
+                "model-forward", work / "ckpt",
+                {"layout": support.model_layout(), "shape": support.SHAPE,
+                 "vocabulary": support.VOCABULARY, "tokens": support.TOKENS,
+                 "steps": support.STEPS}, oracle, disabled=NO_REF_CACHE)
+            self.assertEqual(len(expected), support.STEPS)
+            traces = [SimpleNamespace(observation=SimpleNamespace(**fields))
+                      for fields in expected]
             checks = support.discriminability(traces, params)
             for step, check in enumerate(checks):
                 with self.subTest(step=step):
@@ -237,8 +249,8 @@ class ParityTests(unittest.TestCase):
             d = support.SHAPE[0]
             embedding = tensors["model.embed.weight"].codes()
             self.assertEqual(
-                (traces[0].observation.embedding_bf16,
-                 traces[1].observation.embedding_bf16),
+                (tuple(traces[0].observation.embedding_bf16),
+                 tuple(traces[1].observation.embedding_bf16)),
                 (embedding[support.TOKENS[0] * d:(support.TOKENS[0] + 1) * d],
                  embedding[support.TOKENS[1] * d:(support.TOKENS[1] + 1) * d]))
             self.assertNotEqual(support.TOKENS[0], support.TOKENS[1])
@@ -288,7 +300,7 @@ SUITES = {
 
 
 def main(argv=None):
-    global EXES
+    global EXES, NO_REF_CACHE
     parser = argparse.ArgumentParser(
         description="P0078 complete model forward acceptance")
     parser.add_argument("--exe", type=Path, action="append", default=[],
@@ -296,7 +308,9 @@ def main(argv=None):
     parser.add_argument("--suite", choices=tuple(SUITES), default="wiring")
     parser.add_argument("--case", action="append", default=[],
                         help="run only test names containing this substring")
+    parser.add_argument("--no-ref-cache", action="store_true")
     arguments = parser.parse_args(argv)
+    NO_REF_CACHE = arguments.no_ref_cache
     if arguments.suite == "parity" and not arguments.exe:
         parser.error("--suite parity requires at least one --exe")
     EXES = tuple(arguments.exe)

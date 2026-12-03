@@ -1,0 +1,62 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/cpu-asan-core
+      Start 124: block.decoder_group.empty
+      Start 125: block.decoder_group.pos127
+      Start 130: block.encoder_group.empty
+      Start 131: block.encoder_group.pos127
+      Start 137: block.encoder_forward.ckpt.empty
+      Start 138: block.encoder_forward.ckpt.seeded
+      Start 126: block.decoder_group.wiring
+      Start 122: block.decoder_group.consumer
+ 1/27 Test #126: block.decoder_group.wiring ........................   Passed    9.80 sec
+      Start 133: block.encoder_group.consumer
+ 2/27 Test #124: block.decoder_group.empty .........................   Passed  550.88 sec
+      Start 134: block.encoder_group.contract.contract
+ 3/27 Test #130: block.encoder_group.empty .........................   Passed  570.08 sec
+      Start 135: block.encoder_group.contract.row_parallel
+ 4/27 Test #135: block.encoder_group.contract.row_parallel .........   Passed   20.37 sec
+      Start 136: block.encoder_group.contract.environment
+ 5/27 Test #136: block.encoder_group.contract.environment ..........   Passed   53.06 sec
+      Start 127: block.ratio2_block.full_empty
+ 6/27 Test #137: block.encoder_forward.ckpt.empty ..................   Passed  688.16 sec
+      Start 119: block.decoder_forward.ckpt.empty
+ 7/27 Test #127: block.ratio2_block.full_empty .....................   Passed   87.12 sec
+      Start 120: block.decoder_forward.ckpt.seeded
+ 8/27 Test #131: block.encoder_group.pos127 ........................   Passed  808.23 sec
+      Start 121: block.decoder_forward.ckpt.reindex513
+ 9/27 Test #119: block.decoder_forward.ckpt.empty ..................   Passed  158.18 sec
+      Start 128: block.ratio2_block.full_pos127
+10/27 Test #121: block.decoder_forward.ckpt.reindex513 .............   Passed   83.55 sec
+      Start 129: block.ratio2_block.reuse
+11/27 Test #122: block.decoder_group.consumer ......................   Passed  921.41 sec
+      Start 115: block.ratio1_reuse_block.CombinationTests
+12/27 Test #129: block.ratio2_block.reuse ..........................   Passed   62.00 sec
+      Start 116: block.ratio1_reuse_block.WiringSensitivityTests
+13/27 Test #128: block.ratio2_block.full_pos127 ....................   Passed  122.11 sec
+      Start 117: block.ratio1_reuse_block.ContractTests
+14/27 Test #117: block.ratio1_reuse_block.ContractTests ............   Passed   14.70 sec
+      Start 112: block.ratio1_block.scalar.parity
+15/27 Test #116: block.ratio1_reuse_block.WiringSensitivityTests ...   Passed   35.78 sec
+      Start 113: block.ratio1_block.scalar.contract
+16/27 Test #115: block.ratio1_reuse_block.CombinationTests .........   Passed   72.78 sec
+      Start 114: block.ratio1_block.ckpt
+17/27 Test #113: block.ratio1_block.scalar.contract ................   Passed   11.30 sec
+      Start 118: block.ratio1_reuse_block.ckpt
+18/27 Test #114: block.ratio1_block.ckpt ...........................   Passed   32.24 sec
+      Start 123: block.decoder_group.contract
+19/27 Test #112: block.ratio1_block.scalar.parity ..................   Passed  101.19 sec
+      Start 132: block.ratio2_block.failure
+20/27 Test #118: block.ratio1_reuse_block.ckpt .....................   Passed   95.60 sec
+21/27 Test #132: block.ratio2_block.failure ........................   Passed   15.84 sec
+22/27 Test #120: block.decoder_forward.ckpt.seeded .................   Passed  454.78 sec
+23/27 Test #138: block.encoder_forward.ckpt.seeded .................   Passed  1255.72 sec
+24/27 Test #134: block.encoder_group.contract.contract .............   Passed  721.57 sec
+25/27 Test #125: block.decoder_group.pos127 ........................   Passed  1355.34 sec
+26/27 Test #133: block.encoder_group.consumer ......................   Passed  1530.82 sec
+27/27 Test #123: block.decoder_group.contract ......................   Passed  527.12 sec
+
+100% tests passed out of 27
+
+Label Time Summary:
+golden    = 9576.45 sec*proc (21 tests)
+
+Total Test time (real) = 1553.56 sec
