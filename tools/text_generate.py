@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P0083 text generation through the existing codec and token-id model runner."""
+"""Text generation CLI bridging text_codec and the one-shot df_model_run CLI."""
 
 import argparse
 import json
@@ -20,10 +20,14 @@ def read_input(literal, path):
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
 
 
-def parse_steps(text, prompt, generate):
+def parse_steps(text, prompt, generate, *, allow_early_stop=False):
     """Validate the external runner protocol including prompt and feedback positions."""
     lines = text.splitlines()
-    if len(lines) != len(prompt) + generate - 1:
+    expected = len(prompt) + generate - 1
+    if allow_early_stop:
+        if not len(prompt) <= len(lines) <= expected:
+            raise codec.CodecError("runner-protocol", "unexpected step count")
+    elif len(lines) != expected:
         raise codec.CodecError("runner-protocol", "unexpected step count")
     steps = []
     for index, line in enumerate(lines):
@@ -37,7 +41,15 @@ def parse_steps(text, prompt, generate):
                 step["position"] != index + 1 or
                 not 0 <= step["greedy_token"] < 129280):
             raise codec.CodecError("runner-protocol", "invalid position or token")
-        token = prompt[index] if index < len(prompt) else steps[-1]["greedy_token"]
+        if "sampled_token" in step and (
+                type(step["sampled_token"]) is not int or
+                not 0 <= step["sampled_token"] < 129280):
+            raise codec.CodecError("runner-protocol", "invalid sampled token")
+        if index < len(prompt):
+            token = prompt[index]
+        else:
+            prev = steps[-1]
+            token = prev.get("sampled_token", prev["greedy_token"])
         if step["token_id"] != token:
             raise codec.CodecError("runner-protocol", "prompt/feedback token mismatch")
         steps.append(step)
@@ -62,6 +74,11 @@ def build_parser():
     parser.add_argument("--bos", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--metrics")
     parser.add_argument("--logits")
+    parser.add_argument("--stop-on-eos", action="store_true")
+    parser.add_argument("--temperature", type=float)
+    parser.add_argument("--top-p", type=float)
+    parser.add_argument("--top-k", type=int)
+    parser.add_argument("--seed", type=int)
     return parser
 
 
@@ -109,13 +126,25 @@ def main(argv=None):
             value = getattr(args, name)
             if value is not None:
                 command.extend(["--" + name, value])
+        if args.stop_on_eos:
+            eos_id = tokenizer.token_to_id(codec.EOS_TOKEN)
+            if eos_id is None:
+                raise codec.CodecError("input", "tokenizer does not define EOS token")
+            command.extend(["--stop-token-id", str(eos_id)])
+        for flag, attr in (("--temperature", "temperature"), ("--top-p", "top_p"),
+                           ("--top-k", "top_k"), ("--seed", "seed")):
+            value = getattr(args, attr)
+            if value is not None:
+                command.extend([flag, str(value)])
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
         if result.returncode:
             raise codec.CodecError("runner", f"exit {result.returncode}: {result.stderr.strip()}")
         if result.stderr:
             print(result.stderr, end="", file=sys.stderr)
-        steps = parse_steps(result.stdout, prompt, args.generate)
-        generated = [step["greedy_token"] for step in steps[len(prompt) - 1:]]
+        steps = parse_steps(result.stdout, prompt, args.generate,
+                            allow_early_stop=args.stop_on_eos)
+        generated = [step.get("sampled_token", step["greedy_token"])
+                     for step in steps[len(prompt) - 1:]]
         output = {"input": source, "prompt_token_ids": prompt,
                   "generated_token_ids": generated,
                   "generated_text": codec.decode_ids(tokenizer, generated, skip_special_tokens=True),

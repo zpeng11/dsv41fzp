@@ -107,3 +107,5 @@ set(DF_GOLDEN_TESTS
   block.swa_block
 )
 set_tests_properties(${DF_GOLDEN_TESTS} PROPERTIES LABELS golden)
+
+df_add_python_test(serve.unit "${PROJECT_SOURCE_DIR}/serve/test_serve.py")

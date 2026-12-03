@@ -32,6 +32,17 @@ INVALID = (
     ("duplicate --tokens", ["--checkpoint", "c", "--engram-tables", "e",
                             "--tokens", "0", "--tokens", "1",
                             "--capacity", "1", "--generate", "0"]),
+    ("serve-stdio with --tokens", ["--serve-stdio", "--checkpoint", "c",
+                                   "--engram-tables", "e", "--capacity", "2",
+                                   "--tokens", "0"]),
+    ("serve-stdio missing --capacity", ["--serve-stdio", "--checkpoint", "c",
+                                        "--engram-tables", "e"]),
+    ("negative temperature", ["--checkpoint", "c", "--engram-tables", "e",
+                              "--tokens", "0", "--capacity", "1",
+                              "--generate", "0", "--temperature", "-0.5"]),
+    ("zero top-p", ["--checkpoint", "c", "--engram-tables", "e",
+                    "--tokens", "0", "--capacity", "1",
+                    "--generate", "0", "--top-p", "0"]),
 )
 
 # Stub checkpoints keep invalid argument handling ahead of model access.

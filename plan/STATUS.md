@@ -22,3 +22,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0088 — 常驻模型运行器、确定性采样/早停与最小 OpenAI 兼容服务闭环](p0088-runner-serving-loop.md) | active | 实现常驻 `--serve-stdio`、确定性采样/早停与 `serve/` HTTP/SSE 闭环 |

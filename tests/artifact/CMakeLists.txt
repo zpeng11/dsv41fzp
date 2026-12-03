@@ -52,3 +52,11 @@ set_tests_properties(artifact.model_runner.test_shape PROPERTIES LABELS golden)
 df_add_python_test(artifact.cli.smoke
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_cli.py"
   --run "${_artifact_df_model_run}" --runner "${_artifact_df_model_runner_exec}")
+
+df_use_version_info(df_model_runner_exec)
+df_add_python_test(artifact.serve_stdio.protocol
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_serve_stdio.py"
+  --exe "${_artifact_df_model_runner_exec}" --suite protocol)
+df_add_python_test(artifact.serve_stdio.cancel_cli
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_serve_stdio.py"
+  --exe "${_artifact_df_model_runner_exec}" --suite cancel_cli)
