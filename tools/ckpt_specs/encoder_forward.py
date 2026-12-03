@@ -789,7 +789,12 @@ def _compare(ctx, text, expected, layers, position0, steps, pair):
     return total
 
 
-def check(ctx):
+TEST_SCENARIOS = ("empty", "seeded")
+
+
+def check(ctx, scenario="all"):
+    if scenario != "all" and (not ctx.test_shape or scenario not in TEST_SCENARIOS):
+        raise lib.CheckFailure("argument", f"invalid synthetic scenario {scenario!r}")
     if not 1 <= ctx.steps <= 63:
         raise lib.CheckFailure("argument", "steps must be within 1..63")
     lib.use_bytes_backed_fp4_sequences()
@@ -822,6 +827,8 @@ def check(ctx):
 
     for index, (seeded, position0, steps) in enumerate((
             (False, 0, ctx.steps), (True, SEED_POSITION, SEED_STEPS))):
+        if scenario not in ("all", TEST_SCENARIOS[index]):
+            continue
         if seeded:
             position, windows, full = _seed(ctx.shape, layers)
             state = _seed_state(ctx.shape, position, windows, full)

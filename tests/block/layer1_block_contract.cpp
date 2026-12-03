@@ -899,7 +899,7 @@ void certification_contract() {
   }
 }
 
-void environment_contract() {
+void environment_contract(int selected_rounding) {
   constexpr std::array<unsigned, 4> kRounding = {0x0000u, 0x2000u, 0x4000u,
                                                  0x6000u};
   constexpr std::array<unsigned, 4> kFlush = {0x0000u, 0x8000u, 0x0040u,
@@ -918,7 +918,9 @@ void environment_contract() {
   require(base_traced.expert_descriptors_unchanged(base_traced_descriptors),
           "base trace success changed the descriptor table");
 
-  for (const unsigned rounding : kRounding) {
+  for (unsigned index = 0; index < kRounding.size(); ++index) {
+    if (selected_rounding >= 0 && index != static_cast<unsigned>(selected_rounding)) continue;
+    const unsigned rounding = kRounding[index];
     for (const unsigned flush : kFlush) {
       for (const unsigned sticky : kSticky) {
         const unsigned setting =
@@ -1111,16 +1113,28 @@ void operator delete[](void* pointer, std::size_t, std::align_val_t) noexcept {
 
 int main(int argc, char** argv) {
   std::string suite;
+  int rounding = -1;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument.starts_with("--suite=")) suite = argument.substr(8);
     else if (argument == "--suite" && index + 1 < argc) suite = argv[++index];
-    else {
+    else if (argument == "--rounding" && index + 1 < argc && rounding < 0) {
+      const std::string_view value = argv[++index];
+      if (value.size() != 1 || value.front() < '0' || value.front() > '3') {
+        std::cerr << "--rounding requires 0, 1, 2 or 3\n";
+        return 2;
+      }
+      rounding = value.front() - '0';
+    } else {
       std::cerr << "layer1_block_contract: unknown argument\n";
       return 2;
     }
   }
   if (suite.empty()) suite = "contract";
+  if (rounding >= 0 && suite != "environment") {
+    std::cerr << "--rounding requires --suite environment\n";
+    return 2;
+  }
   try {
     if (suite == "contract") {
       metadata_contract();
@@ -1137,7 +1151,7 @@ int main(int argc, char** argv) {
       stage("resource");
       resource_contract();
     } else if (suite == "environment") {
-      environment_contract();
+      environment_contract(rounding);
     } else if (suite == "certification") {
       certification_contract();
     } else if (suite == "stack") {

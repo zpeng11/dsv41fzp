@@ -424,6 +424,7 @@ class RejectionTests(unittest.TestCase):
 
 MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
 MXCSR_STATUSES = ("0", "3f")
+SELECTED_MXCSR = ()
 ENVIRONMENT_CASES = (
     Case("p0.ordinary", "p0", False),
     Case("p1.trace", "p1", True),
@@ -441,7 +442,7 @@ class EnvironmentTests(unittest.TestCase):
         for case, response, error in zip(ENVIRONMENT_CASES[2:], baseline[2:],
                                          (ERRORS[5], ERRORS[7], ERRORS[8])):
             self.assertEqual(response, {"error": error}, case.name)
-        for mode in MXCSR_MODES:
+        for mode in (SELECTED_MXCSR or MXCSR_MODES):
             for status in MXCSR_STATUSES:
                 with self.subTest(mode=mode, status=status):
                     self.assertEqual(
@@ -465,14 +466,18 @@ def iter_tests(suite):
 
 
 def main(argv=None):
-    global EXE
+    global EXE, SELECTED_MXCSR
     parser = argparse.ArgumentParser(
         description="P0043 production SWA-sublayer scalar acceptance")
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--suite", choices=tuple(SUITES), default="all")
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--mxcsr-mode", choices=MXCSR_MODES, action="append")
     arguments = parser.parse_args(argv)
+    if arguments.mxcsr_mode and arguments.suite != "environment":
+        parser.error("--mxcsr-mode requires --suite environment")
     EXE = arguments.exe
+    SELECTED_MXCSR = tuple(dict.fromkeys(arguments.mxcsr_mode or ()))
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromTestCase(case)
                                for case in SUITES[arguments.suite])

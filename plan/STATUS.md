@@ -22,3 +22,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0089 — D0062 验证门禁落地、CTest 黄金并行分片与冻结基准提示词集](p0089-devflow-gate-prompts.md) | active | 落地黄金分片、冻结语料与文档收尾 |

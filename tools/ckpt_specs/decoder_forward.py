@@ -482,7 +482,12 @@ def _check_reindex_context(ctx, converted_paths, converted):
     return total
 
 
-def check(ctx):
+TEST_SCENARIOS = ("empty", "seeded", "reindex513")
+
+
+def check(ctx, scenario="all"):
+    if scenario != "all" and (not ctx.test_shape or scenario not in TEST_SCENARIOS):
+        raise lib.CheckFailure("argument", f"invalid synthetic scenario {scenario!r}")
     if not 1 <= ctx.steps <= 63:
         raise lib.CheckFailure("argument", "steps must be within 1..63")
     lib.use_bytes_backed_fp4_sequences()
@@ -491,6 +496,8 @@ def check(ctx):
     for layer in layers:
         converted_paths[layer], converted[layer] = _convert(
             ctx, layer, len(layers))
+    if scenario == "reindex513":
+        return _check_reindex_context(ctx, converted_paths, converted)
     rows = _inputs(ctx.steps, ctx.shape[0])
     inputs = ctx.workdir / "inputs.bin"
     _sequence(inputs, rows)
@@ -506,6 +513,8 @@ def check(ctx):
                                                seed[2], seed[3])))
     total = 0
     for index, (position0, seed_bytes) in enumerate(scenarios):
+        if scenario not in ("all", TEST_SCENARIOS[index]):
+            continue
         if seed_bytes is None:
             windows, prefixes = _empty_windows(layers), (b"", b"", b"", b"")
             seed_args = []
@@ -524,6 +533,6 @@ def check(ctx):
                 "--inputs", str(inputs), *seed_args])
             (ctx.workdir / f"response-{index}-{exe_index}.txt").write_text(text)
             total += _compare(ctx, text, expected, layers, position0)
-    if ctx.test_shape:
+    if ctx.test_shape and scenario == "all":
         total += _check_reindex_context(ctx, converted_paths, converted)
     return total

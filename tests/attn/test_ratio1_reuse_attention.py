@@ -21,6 +21,7 @@ Entry points:
 No timing or full-shape performance claim is made here.
 """
 
+import argparse
 import ast
 import contextlib
 import ctypes
@@ -1561,5 +1562,29 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(failures, [], repr(failures))
 
 
+SUITES = {
+    "combination": (NumericTests, ControlledReadTests, WiringFaultTests, HandoffTests),
+    "contract": (PrecheckTests, RuntimeTests, ContractTests),
+    "environment": (EnvironmentTests,),
+}
+
+
+def main():
+    # Keep the original unittest CLI when --suite is not used.
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--suite", choices=("all", *SUITES))
+    args, remaining = parser.parse_known_args()
+    if args.suite is None:
+        unittest.main(verbosity=2)
+    if remaining:
+        parser.error(f"unrecognized arguments: {' '.join(remaining)}")
+    classes = (tuple(cls for group in SUITES.values() for cls in group)
+               if args.suite == "all" else SUITES[args.suite])
+    cases = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+                              for cls in classes)
+    result = unittest.TextTestRunner(verbosity=2).run(cases)
+    return 0 if result.testsRun and result.wasSuccessful() and not result.skipped else 1
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    sys.exit(main())

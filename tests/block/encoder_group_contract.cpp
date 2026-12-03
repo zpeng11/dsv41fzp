@@ -763,18 +763,27 @@ void environment_modes() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  const std::string_view suite = argc == 1 ? "all" :
+      argc == 3 && std::string_view(argv[1]) == "--suite" ? argv[2] : "";
+  if (suite != "all" && suite != "contract" &&
+      suite != "row_parallel" && suite != "environment") {
+    std::cerr << "usage: encoder_group_contract [--suite all|contract|row_parallel|environment]\n";
+    return 2;
+  }
   try {
-    input_rejections_leave_session_usable();
-    capacity_exhaustion_keeps_session_valid();
-    construction_rejections();
-    expert_descriptor_tables_are_copied();
-    layer_wiring_and_borrow_identity();
-    engram_table_identities_and_tail_rows();
-    check_failure_layer_positions(kLayers - 1);
-    check_failure_layer_positions(4);
-    row_parallel_matches_serial();
-    environment_modes();
+    if (suite == "all" || suite == "contract") {
+      input_rejections_leave_session_usable();
+      capacity_exhaustion_keeps_session_valid();
+      construction_rejections();
+      expert_descriptor_tables_are_copied();
+      layer_wiring_and_borrow_identity();
+      engram_table_identities_and_tail_rows();
+      check_failure_layer_positions(kLayers - 1);
+      check_failure_layer_positions(4);
+    }
+    if (suite == "all" || suite == "row_parallel") row_parallel_matches_serial();
+    if (suite == "all" || suite == "environment") environment_modes();
   } catch (const std::exception& error) {
     std::cerr << "encoder_group_contract: " << error.what() << '\n';
     return 1;

@@ -121,4 +121,5 @@ foreach(_suite IN ITEMS parity contract add harness)
 endforeach()
 
 # D0061: measured over 60 s at 0.1.73.
-set_tests_properties(quant.swiglu.harness PROPERTIES LABELS golden)
+df_golden(quant.swiglu.harness 65)
+set_tests_properties(quant.swiglu.harness PROPERTIES PROCESSORS 3)
