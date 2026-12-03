@@ -3,6 +3,7 @@
 #include "full_indexer_detail.h"
 #include "../core/bf16_grouped_linear_detail.h"
 #include "../core/rope_detail.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
 #include "df/quant/dequant.h"
@@ -408,19 +409,24 @@ std::size_t run_full_core(std::span<const std::uint16_t> x,
   const std::size_t scale_shape_values[1] = {size.scale_stride};
   const std::span<const std::size_t> data_shape(data_shape_values, 1);
   const std::span<const std::size_t> scale_shape(scale_shape_values, 1);
-  const auto k_row = work.k_row_bf16.first(size.index_head_dim);
   const auto scores = work.score_bf16.first(size.rows);
   const std::span<const std::uint16_t> reconstructed_view = reconstructed;
   const std::span<const std::uint16_t> weights_view = weights_scaled;
-  for (std::size_t row = 0; row < size.rows; ++row) {
-    df::quant::dequantize_index_k(
-        history.packed.row(row, size.packed_stride), data_shape,
-        history.scales.row(row, size.scale_stride), scale_shape, k_row);
-    require_finite_bf16(k_row,
-                        "full indexer history row is nonfinite");
-    scores[row] = score_row(reconstructed_view, k_row, weights_view,
-                            size.heads, size.index_head_dim);
-  }
+  const bool parallel = df::platform::effective_workers("DF_ATTENTION_PARALLEL", size.rows) > 1;
+  df::platform::parallel_for_domain("DF_ATTENTION_PARALLEL", size.rows, 1,
+                                    [&](df::platform::ParallelRange range) {
+    std::array<std::uint16_t, kPrivateRowCapacity> local_k{};
+    const auto k_row = parallel ? std::span<std::uint16_t>(local_k).first(size.index_head_dim)
+                                : work.k_row_bf16.first(size.index_head_dim);
+    for (std::size_t row = range.begin; row < range.end; ++row) {
+      df::quant::dequantize_index_k(
+          history.packed.row(row, size.packed_stride), data_shape,
+          history.scales.row(row, size.scale_stride), scale_shape, k_row);
+      require_finite_bf16(k_row, "full indexer history row is nonfinite");
+      scores[row] = score_row(reconstructed_view, k_row, weights_view,
+                              size.heads, size.index_head_dim);
+    }
+  });
 
   select(scores, selected.first(size.emitted));
   return size.emitted;

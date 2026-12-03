@@ -4,6 +4,7 @@
 #include "reindex_indexer_detail.h"
 
 #include "df/quant/dequant.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../quant/fp8_linear_detail.h"
 
 #include <algorithm>
@@ -269,27 +270,34 @@ std::size_t run_reindex_core(std::span<const std::uint16_t> x,
 
   const auto reconstructed = work.q_reconstructed_bf16.first(size.q_count);
   const auto weights_scaled = work.weights_scaled_bf16.first(size.heads);
-  const auto k_row = work.k_row_bf16.first(size.index_head_dim);
   const auto slots = work.pool_slots.first(size.pool_slots);
   const auto scores = work.pool_score_bf16.first(size.pool_slots);
   const std::size_t data_shape_values[1] = {size.packed_stride};
   const std::size_t scale_shape_values[1] = {size.scale_stride};
   const std::span<const std::size_t> data_shape(data_shape_values, 1);
   const std::span<const std::size_t> scale_shape(scale_shape_values, 1);
-  for (std::size_t index = 0; index < size.pool_slots; ++index) {
-    const std::size_t lookup = static_cast<std::size_t>(slots[index]);
-    df::quant::dequantize_index_k(
-        history.packed.subspan(lookup * size.packed_stride,
-                               size.packed_stride),
-        data_shape,
-        history.scales.subspan(lookup * size.scale_stride,
-                               size.scale_stride),
-        scale_shape, k_row);
-    require_finite_bf16(k_row, "reindex indexer history row is nonfinite");
-    scores[index] = detail::score_full_indexer_row(
-        reconstructed, k_row, weights_scaled, size.heads,
-        size.index_head_dim);
-  }
+  const bool parallel =
+      df::platform::effective_workers("DF_ATTENTION_PARALLEL", size.pool_slots) > 1;
+  df::platform::parallel_for_domain("DF_ATTENTION_PARALLEL", size.pool_slots, 1,
+                                    [&](df::platform::ParallelRange range) {
+    std::array<std::uint16_t, kPrivateRowCapacity> local_k{};
+    const auto k_row = parallel ? std::span<std::uint16_t>(local_k).first(size.index_head_dim)
+                                : work.k_row_bf16.first(size.index_head_dim);
+    for (std::size_t index = range.begin; index < range.end; ++index) {
+      const std::size_t lookup = static_cast<std::size_t>(slots[index]);
+      df::quant::dequantize_index_k(
+          history.packed.subspan(lookup * size.packed_stride,
+                                 size.packed_stride),
+          data_shape,
+          history.scales.subspan(lookup * size.scale_stride,
+                                 size.scale_stride),
+          scale_shape, k_row);
+      require_finite_bf16(k_row, "reindex indexer history row is nonfinite");
+      scores[index] = detail::score_full_indexer_row(
+          reconstructed, k_row, weights_scaled, size.heads,
+          size.index_head_dim);
+    }
+  });
 
   return detail::select_reindex_pool(scores, slots,
                                      work.selected.first(size.emitted));

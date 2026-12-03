@@ -3,6 +3,7 @@
 #include "df/core/mhc.h"
 
 #include "../core/mhc_detail.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../profile.h"
 #include "../quant/detail.h"
 
@@ -128,19 +129,22 @@ void run_model_head(std::span<const std::uint16_t> normalized_bf16,
   require_finite_bf16(normalized_bf16,
                       "model head normalised input must be finite BF16");
   profile::Scope scope(profile::Component::head);
-  for (std::size_t row = 0; row < rows; ++row) {
-    const auto row_weight = head_bf16.subspan(row * d, d);
-    std::uint32_t accumulator = 0;
-    for (std::size_t column = 0; column < d; ++column) {
-      accumulator = add_checked(
-          accumulator,
-          multiply_checked(widen(normalized_bf16[column]),
-                           widen(row_weight[column]),
-                           "model head product must be finite FP32"),
-          "model head accumulation must be finite FP32");
+  df::platform::parallel_for_domain("DF_HEAD_PARALLEL", rows, 1,
+                                    [&](df::platform::ParallelRange range) {
+    for (std::size_t row = range.begin; row < range.end; ++row) {
+      const auto row_weight = head_bf16.subspan(row * d, d);
+      std::uint32_t accumulator = 0;
+      for (std::size_t column = 0; column < d; ++column) {
+        accumulator = add_checked(
+            accumulator,
+            multiply_checked(widen(normalized_bf16[column]),
+                             widen(row_weight[column]),
+                             "model head product must be finite FP32"),
+            "model head accumulation must be finite FP32");
+      }
+      logits_bits[row] = accumulator;
     }
-    logits_bits[row] = accumulator;
-  }
+  });
 }
 
 std::uint32_t run_model_finish(std::span<const std::uint16_t> residual_bf16,

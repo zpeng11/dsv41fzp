@@ -21,4 +21,5 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0087 — CPU 常驻线程池、多核扩展与剩余计算热点并行化](p0087-cpu-threadpool-parallel.md) | active | 收尾回归与 Option A 后置测量归档 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |

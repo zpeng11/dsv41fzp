@@ -17,6 +17,7 @@ if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(block)
   add_subdirectory(artifact)
 endif()
+add_subdirectory(platform)
 
 if(DF_TEST_SCOPE STREQUAL "quant")
   df_add_python_test(quant.compile_flags "${DF_COMPILE_FLAGS_CHECK}"
