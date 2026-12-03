@@ -5,6 +5,7 @@
 #include "df/quant/swiglu.h"
 #include "detail.h"
 #include "fp8_linear_detail.h"
+#include "../platform/cpu_thread_pool.h"
 
 #include <array>
 #include <cassert>
@@ -134,23 +135,29 @@ detail::SharedExpertCounts bound_counts(std::span<const std::uint16_t> input,
 void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
             SharedExpertMatrix matrix, std::span<std::uint16_t> out) {
   const std::size_t scale_stride = matrix.k / kGroup;
-  for (std::size_t row = 0; row < matrix.n; ++row) {
-    fp8_grouped_dot(codes, matrix.w_codes.subspan(row * matrix.k, matrix.k), scales,
-                    matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride),
-                    out.subspan(row, 1));
-  }
+  df::platform::parallel_for_domain("DF_SHARED_EXPERT_PARALLEL", matrix.n, 1,
+                                    [&](df::platform::ParallelRange range) {
+    for (std::size_t row = range.begin; row < range.end; ++row) {
+      fp8_grouped_dot(codes, matrix.w_codes.subspan(row * matrix.k, matrix.k), scales,
+                      matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride),
+                      out.subspan(row, 1));
+    }
+  });
 }
 
 // Construction-bound projection through the unchecked FP8 row core.
 void linear_core(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
                  SharedExpertMatrix matrix, std::span<std::uint16_t> out) noexcept {
   const std::size_t scale_stride = matrix.k / kGroup;
-  for (std::size_t row = 0; row < matrix.n; ++row) {
-    const std::uint32_t bits = detail::fp8_grouped_dot_core(
-        codes, matrix.w_codes.subspan(row * matrix.k, matrix.k), scales,
-        matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride));
-    out[row] = detail::bf16_rne(bits);
-  }
+  df::platform::parallel_for_domain("DF_SHARED_EXPERT_PARALLEL", matrix.n, 1,
+                                    [&](df::platform::ParallelRange range) {
+    for (std::size_t row = range.begin; row < range.end; ++row) {
+      const std::uint32_t bits = detail::fp8_grouped_dot_core(
+          codes, matrix.w_codes.subspan(row * matrix.k, matrix.k), scales,
+          matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride));
+      out[row] = detail::bf16_rne(bits);
+    }
+  });
 }
 
 void evaluate(std::span<const std::uint16_t> input, SharedExpertMatrix w1,

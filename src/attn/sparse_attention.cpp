@@ -3,6 +3,7 @@
 #include "sparse_attention_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../quant/detail.h"
 
 #include <algorithm>
@@ -195,6 +196,90 @@ void compute(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv
   }
 }
 
+// Evaluates each independent head sequentially across blocks, then applies sink
+// and normalization. Disjoint per-head workspace slices allow parallel dispatch.
+void compute_parallel(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
+             std::span<const std::int32_t> indices, std::span<const std::uint32_t> sink,
+             Work work, detail::Shape shape, const Counts& size, unsigned budget) {
+  df::platform::parallel_for_domain("DF_ATTENTION_PARALLEL", shape.heads, 1,
+                                    [&](df::platform::ParallelRange range) {
+    for (std::size_t head = range.begin; head < range.end; ++head) {
+      const std::size_t q_base = head * shape.head_dim;
+      const std::size_t slot_base = head * size.slots;
+      std::uint32_t current_max = detail::kInitialMaxBits;
+      std::uint32_t current_sum = 0;
+      for (std::size_t block = 0; block < size.blocks; ++block) {
+        const std::size_t begin = block * kAttentionBlock;
+        const std::size_t end = std::min(begin + kAttentionBlock, size.slots);
+        const std::size_t history = head * size.blocks + block;
+        std::uint32_t maximum = current_max;
+        for (std::size_t slot = begin; slot < end; ++slot) {
+          if (indices[slot] == -1) {
+            continue;
+          }
+          const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
+          std::uint32_t dot = 0;
+          for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
+            const std::uint32_t value = multiply(
+                static_cast<std::uint32_t>(q[q_base + channel]) << 16,
+                static_cast<std::uint32_t>(kv[row + channel]) << 16);
+            dot = add(dot, value);
+          }
+          const std::uint32_t score = multiply(dot, shape.scale_bits);
+          work.score_bits[slot_base + slot] = score;
+          if (order(score) > order(maximum)) {
+            maximum = score;
+          }
+        }
+        const std::uint32_t rho = detail::attention_exp(add(current_max, maximum ^ kSign), budget);
+        std::uint32_t sum = 0;
+        for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
+          std::uint32_t weight = 0;
+          if (slot < size.slots && indices[slot] != -1) {
+            weight = detail::attention_exp(add(work.score_bits[slot_base + slot], maximum ^ kSign),
+                                           budget);
+            work.exp_bits[slot_base + slot] = weight;
+            work.weight_bf16[slot_base + slot] = df::quant::detail::bf16_rne(weight);
+          }
+          sum = add(sum, weight);
+        }
+        current_sum = add(multiply(current_sum, rho), sum);
+        for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
+          const std::size_t output = q_base + channel;
+          std::uint32_t acc = multiply(work.numerator_bits[output], rho);
+          for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
+            std::uint32_t weight = 0, value = 0;
+            if (slot < size.slots && indices[slot] != -1) {
+              weight = static_cast<std::uint32_t>(work.weight_bf16[slot_base + slot]) << 16;
+              const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
+              value = static_cast<std::uint32_t>(kv[row + channel]) << 16;
+            }
+            acc = add(acc, multiply(weight, value));
+          }
+          work.numerator_bits[output] = acc;
+        }
+        current_max = maximum;
+        work.max_bits[history] = maximum;
+        work.rescale_bits[history] = rho;
+        work.block_sum_bits[history] = sum;
+        work.running_sum_bits[history] = current_sum;
+      }
+      work.sink_exp_bits[head] =
+          detail::attention_exp(add(sink[head], current_max ^ kSign), budget);
+      const std::uint32_t denominator = add(current_sum, work.sink_exp_bits[head]);
+      if (denominator == 0 || (denominator & kSign) != 0) {
+        throw std::invalid_argument("sparse attention normalizer must be strictly positive");
+      }
+      work.normalizer_bits[head] = denominator;
+      for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
+        const std::size_t index = q_base + channel;
+        work.normalized_bits[index] = require_finite(
+            df::core::detail::divide_fp32(work.numerator_bits[index], denominator));
+      }
+    }
+  });
+}
+
 }  // namespace
 
 namespace detail {
@@ -226,7 +311,11 @@ void evaluate_sparse_attention(std::span<const std::uint16_t> q,
       check_contents(q, kv, indices, sink, shape.head_dim, parameters_bound);
   initialize(target, size);
   if (selected) {
-    compute(q, kv, indices, sink, target, shape, size, max_precision);
+    if (df::platform::effective_workers("DF_ATTENTION_PARALLEL", shape.heads) > 1) {
+      compute_parallel(q, kv, indices, sink, target, shape, size, max_precision);
+    } else {
+      compute(q, kv, indices, sink, target, shape, size, max_precision);
+    }
   }
   for (std::size_t index = 0; index < size.output; ++index) {
     out[index] = df::quant::detail::bf16_rne(target.normalized_bits[index]);

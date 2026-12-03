@@ -131,6 +131,14 @@ ENV-A、`0.1.84+dirty` 四步实测中，注意力投影占模型时间 40.30%�
 
 持久化 `df_model_run.stdio/1` 以 `ready.capabilities.trace_hooks`（字符串数组，未接入时 `[]`）声明能力；`generate.extensions.trace` 接受 `{ "path": "<new-file>", "fields": ["routing", "engram"] }`，未知扩展返回 `unsupported_extension`。可选摘要位于 `done.metrics.extensions` 与 `/metrics.extensions`，省略 trace 不改变数值结果。实现交接至 P0088 的扩展缝或后续专项。
 
+### 3.7 CPU 常驻线程池与多核扩展
+
+`DF_CPU_THREADPOOL=1` 启用 `src/platform/`（`df_platform`）进程级惰性常驻线程池；未设置或其他值保持既有串行及 P0082/P0085 逐次建销路径。`DF_CPU_THREADS` 指定含调用线程的总并发度（`1..256`，未设回退 `DF_EXPERT_ROW_WORKERS`，均未设默认 `2`，非法值回退 `1`）；`DF_CPU_AFFINITY` 可选 `off`（默认）、`physical`（物理核优先）、`numa:<id>` 或 `list:<cpus>`，仅在继承 `sched_getaffinity` 掩码内绑核。新增算子域开关 `DF_HEAD_PARALLEL`、`DF_ATTENTION_PARALLEL`、`DF_SHARED_EXPERT_PARALLEL`、`DF_ENGRAM_PARALLEL`（均默认关闭）仅在自身与 `DF_CPU_THREADPOOL` 同为 `"1"` 时生效；完整契约见 [D0063](../plan/decisions/d0063-cpu-threadpool-contract.md)。[D][代码]（P0087）
+
+ENV-A、`0.1.88+dirty` 整合版四步 `Hello world`（LUT 开、新进程、不驱逐页缓存）相对 P0085 3-worker 基线，双锁独占 AB/BA：同 3 核（`list:0,2,4`）墙钟中位数 850.801→610.907 s、模型 807.731→567.485 s（1.42×）；单路 29 核（`numa:0`）墙钟 848.764→245.037 s、模型 805.718→201.980 s（3.99×）。两组完整 logits、token、文本与 steps 一致，前后依赖指纹不变；安全 manifest 见 [3 核](../bench/results/2026-12-03-p0087-cpu-threadpool/integration-abba3-manifest.json) / [29 核](../bench/results/2026-12-03-p0087-cpu-threadpool/integration-abba29-manifest.json)。[实测]
+
+最终屏障版历史双路 58 物理核（`physical`，`0.1.86+dirty`）模型中位数 807.868→169.293 s（4.77×）、墙钟 850.723→212.288 s，归因 `routed_experts` 占 63.18%。该结果保留历史版本口径；整合树的生产源码、文本执行链及规范化 Release 编译命令与其一致，MODEL 仅验证规则变化，复用核验见 [58 核执行链](../bench/results/2026-12-03-p0087-cpu-threadpool/integration-reuse58-manifest.json)。微基准与复现命令见 [P0087 记录](../bench/results/2026-12-03-p0087-cpu-threadpool/README.md)。[实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -140,8 +148,9 @@ ENV-A、`0.1.84+dirty` 四步实测中，注意力投影占模型时间 40.30%�
 | `df_cxx_baseline` | INTERFACE | C++20（`-std=c++20`，无 GNU 扩展），`-Wall -Wextra -Wpedantic`；不开 `-Werror`，不禁用 exceptions/RTTI |
 | `df_strict_fp` | INTERFACE | `-fno-fast-math -ffp-contract=off`；Debug 与 Release 均生效，数值 target 显式链接 |
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
-| `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 quant/core 生产库、对应执行器与公共消费者 |
-| `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads` |
+| `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 platform/quant/core 生产库、对应执行器与公共消费者 |
+| `df_platform` | STATIC | 私有常驻 CPU 线程池与 Linux sysfs 亲和底座（`src/platform`，不进 `include/df/`）；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads`；全部 scope 构建 |
+| `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_platform`、`df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads` |
 | `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 | `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合、ratio-2 Compressor、主 KV/索引 K 双路压缩行、单 query Full Indexer、显式双路历史上的压缩注意力主体及单序列跨步编排 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
 | `df_block` | STATIC | layer.0 纯 SWA Block、layer.1 完整层、固定双层连续前向、固定二十层解码器 session、固定二十层编码器 session、token→logits 模型 session，以及 ratio-1/ratio-2 Full/Reuse Block scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；链接 `df_attn`、`df_core`、`df_quant`，私有链接 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
@@ -182,8 +191,8 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 | --- | --- | --- | --- |
 | `cpu-debug` / `cpu-release` | Debug / Release | `all` | 全部：构建基线、Python 参照、生产 C++、合成 checkpoint、`tools.*` |
 | `cpu-debug-fast` / `cpu-release-fast` | 同上 | `all` | 同上，排除 `golden` 标签 |
-| `cpu-asan` | Debug + ASan/UBSan | `quant` | quant 子树的生产测试与 `quant.compile_flags` |
-| `cpu-asan-core` | Debug + ASan/UBSan | `core` | core/attn/block/artifact 子树的测试与 `core.compile_flags` |
+| `cpu-asan` | Debug + ASan/UBSan | `quant` | quant/platform 子树的生产测试与 `quant.compile_flags` |
+| `cpu-asan-core` | Debug + ASan/UBSan | `core` | core/attn/block/artifact/platform 子树的测试与 `core.compile_flags` |
 
 - `golden` 清单与 CTest `COST` 在 `tests/` 注册处登记；`-j` 优先调度高 `COST` 测试，数值是调度估计，不是测量结果。原 `golden` 按 suite、测试方法、checkpoint 场景或 MXCSR 模式分片，所有子项继承 `golden`，原有断言、模式和步数均保留。fast 不替代定向门禁；例如 `ctest --preset cpu-release -R '^attn\.swa_attention\.scalar\.(parity|environment)\.'`。P 收尾与合入前跑不带 `-fast` 的全量。[D][代码]
 - 三种配置即 Debug、Release 与 ASan+UBSan，后者按 scope 拆成两个 preset。顶层 Python 参照只注册在 `all` scope；`block` 子树的 Python 参照与合成 checkpoint 测试也注册在 `cpu-asan-core`。[代码]
@@ -191,6 +200,8 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 - 驱动约定：`--suite <名>` 选子集，`--case <片段>` 可重复；error、skip、无匹配均非零退出。`test_ratio1_reuse_attention.py` 保留无参数的原生 unittest 入口，CTest 用 `--suite`；encoder/decoder group 和 ratio-2 block 的参照驱动用原生 unittest 的 `Class.test_method` 或类名定向。[代码]
 
 P0089 同机 `-j 24`、冷 Python 参照缓存实测（ENV-A，`0.1.86` baseline / `0.1.86+dirty` post）：Debug 全量 `2315.15→1597.74 s`、Release 全量 `2137.11→1365.10 s`；fast 分别 `486.88→488.75 s`、`106.05→104.97 s`。Debug-fast 为约 8.15 分钟，未达到设计约 2 分钟目标；P0089 硬验收为分钟级。原测量快照、当前源码差异与定向补验分开登记于 [正式证据 manifest](../bench/results/2026-12-03-p0089-gate-sharding/manifest.json)，[复现入口](../bench/results/2026-12-03-p0089-gate-sharding/reproduce.py) 默认核验日志/清单，`--commands` 输出原命令，`--recipe` 提供 baseline/当前 post 与 ASan 复跑步骤，`--local-sources` 另核验本地原证据哈希。[实测]
+
+P0087 整合验证（ENV-A、`0.1.88+dirty`）：Debug 按平台 4 项（1752.22 s）+ 其余 299 项（`-j24`，1533.03 s）覆盖全部 303 个唯一测试，Release 单次 303/303（`-j24`，1360.00 s）；quant ASan 52/52（`-j8`，183.05 s），core ASan 156/156。core 两次后台时限分别保留 107、47 个通过项，再补 parity 与 runner 原 workers `1,3,4,7` 两片（1433.33 / 1282.63 s）；库存差集为空、无测试失败。P0089 C++ 局部 sanitizer wrapper 保留 ASan/UBSan 与泄漏检查。完整名单、日志哈希与执行链见 [整合验证 manifest](../bench/results/2026-12-03-p0087-cpu-threadpool/integration-validation-manifest.json)。[实测]
 
 ### 7.2 八模式 MXCSR
 
@@ -225,6 +236,7 @@ P0089 同机 `-j 24`、冷 Python 参照缓存实测（ENV-A，`0.1.86` baseline
 各领域的正则互不重叠，合起来覆盖三种 scope 的全部注册测试。[代码]
 
 - **构建基线与仓库**：`-R '^(bb\.|tools\.(check_repo|check_compile_flags|ckpt_inventory|bench_prompts|ref_cache)$|(quant|core)\.compile_flags$)'`。`bb.*` 只在 `tests/cpu/build_baseline/`，是构建基线测试件，不是引擎模块：`bb.smoke` 跨 TU 链接，`bb.version` 核对 §6 版本元数据，`bb.fp_env` 核对 §5 运行时前提及其反例，`bb.contract.strict` / `bb.contract.fast_control` 为收缩探针的正负对照。`tools.check_compile_flags` 对编译选项检查器执行合成命令正反回归；`tools.check_repo` 测试仓库检查器，仓库纪律仍按 AGENTS.md 工作流独立检查，不由 CTest 替代。
+- **PLATFORM**（[D0063](../plan/decisions/d0063-cpu-threadpool-contract.md)）：`-R '^platform\.'`。`platform.cpu_thread_pool` / `.fork`（`df_platform_pool_test`，经 `--wrap=pthread_create/join`）验收池复用、detached 默认属性、`EAGAIN` 回退、对齐分片、嵌套与并发串行降级、异常升序重抛、16 态 MXCSR、亲和与 `fork` 安全；`platform.cpu_parallel.parity` 与 `.runner`（标 `golden`，ASan 下用 `--workers 1,3,4,7`）按 [MODEL §4](MODEL.md#4-精确性链条) 直接对照 C++ scalar 关/开逐位一致，进入全部 scope。
 - **QUANT**（[QUANT](QUANT.md)）：`-R '^(quant\.(formats|codec|dequant|compute|fp8_compute|fp8_dot|act_quant|fp4_act_quant|linear|fp8_linear)(\.|$)'`。参照 `tests/quant/test_{formats,compute,fp8_compute,act_quant,fp4_act_quant,fp8_linear}.py`；生产驱动 `tests/quant/test_<组件>_parity.py --exe <build>/tests/quant/df_quant_exec --suite <suite>`，FP4 激活量化与 FP8 线性层为 `test_<组件>_scalar.py` 配各自 `df_<组件>_exec`。生产测试进入 `cpu-asan`。真实权重由 §7.7 的各 spec 经 FFN 间接覆盖。
 - **FFN**（[FFN](FFN.md)）：`-R '^(quant\.(swiglu|expert|shared_expert)|core\.(router|moe|full_moe|ffn))(\.|$)'`。参照 `tests/quant/test_{expert,shared_expert}.py`、`tests/core/test_{router,moe,full_moe,ffn}.py`，`test_router_expert.py --exe <df_quant_exec>` 把合成路由接入专家执行器。生产驱动：SwiGLU / 专家 / 共享专家用 `df_quant_exec`（进入 `cpu-asan`），`test_router_parity.py` 与 `test_moe_scalar.py` 用 `df_core_exec`（`--suite combination` 另需 `--expert-exe <df_quant_exec>`），完整 MoE 与 FFN 子层用 `df_full_moe_exec`、`df_ffn_exec`（进入 `cpu-asan-core`）。`quant.swiglu.parity` 默认环境穷举全部 BF16 gate 编码。真实权重入口见 §7.7 的 `two_layer_forward`、`ratio1_full_block` 与 `ratio1_reuse_block`。
 - **ATTENTION**（[ATTENTION](ATTENTION.md)）：`-R '^(attn\.|core\.(attention|bf16_grouped|rope))' -E 'engram|sublayer'`。参照 `tests/core/test_{attention_projection,attention_output_projection,bf16_grouped_linear,rope}.py` 与 `tests/attn/test_<组件>.py`；生产驱动 `test_<组件>_scalar.py --suite all --exe <debug> --exe <release> --exe <asan> --asan-exe <asan> --asan-preload <libasan.so> [--json] [--artifacts <new dir>]`（`--suite` 常见 `parity|environment`，稀疏注意力另有 `math`，两个子层只有 `parity`；`src/core` 组件只有 `parity` 与 `environment`），生产与合成 checkpoint 测试进入 `cpu-asan-core`。真实权重由 §7.7 的 `two_layer_forward`（SWA）、`ratio2_full_reuse` 与 `ratio1_runtime_chain` 覆盖。

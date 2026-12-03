@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../platform/cpu_thread_pool.h"
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -91,6 +93,14 @@ template <class Row>
 
 template <class Row>
 void project_rows(std::size_t rows, const char* enable, const Row& row) {
+  if (df::platform::threadpool_enabled()) {
+    df::platform::parallel_for_domain(enable, rows, 1, [&](df::platform::ParallelRange range) {
+      for (std::size_t i = range.begin; i < range.end; ++i) {
+        row(i);
+      }
+    });
+    return;
+  }
   const std::size_t workers = row_workers(enable, rows);
   if (workers > 1) {
     parallel_rows(rows, workers, row);

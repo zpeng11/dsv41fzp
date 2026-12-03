@@ -4,6 +4,7 @@
 #include "../core/mhc_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../profile.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
@@ -308,15 +309,18 @@ void evaluate(std::span<const std::uint16_t> residual, EngramParams params,
   require_finite_bf16(rows, "Engram row dequantization produced nonfinite BF16 values");
 
   df::quant::act_quant(rows, input_codes, input_scales);
-  for (std::size_t row = 0; row < size.n; ++row) {
-    const std::uint32_t bits = df::quant::detail::fp8_grouped_dot_core(
-        input_codes, params.wkv.w_codes.subspan(row * size.key_length,
-                                                size.key_length),
-        input_scales,
-        params.wkv.scale_b.subspan((row / kGroup) * size.scale_length,
-                                   size.scale_length));
-    kv[row] = df::quant::detail::bf16_rne(bits);
-  }
+  df::platform::parallel_for_domain("DF_ENGRAM_PARALLEL", size.n, 1,
+                                    [&](df::platform::ParallelRange range) {
+    for (std::size_t row = range.begin; row < range.end; ++row) {
+      const std::uint32_t bits = df::quant::detail::fp8_grouped_dot_core(
+          input_codes, params.wkv.w_codes.subspan(row * size.key_length,
+                                                  size.key_length),
+          input_scales,
+          params.wkv.scale_b.subspan((row / kGroup) * size.scale_length,
+                                     size.scale_length));
+      kv[row] = df::quant::detail::bf16_rne(bits);
+    }
+  });
   require_finite_bf16(kv, "Engram wkv projection produced nonfinite BF16 values");
 
   const std::span<const std::uint16_t> key = kv.first(size.hidden);
