@@ -9,11 +9,13 @@ import threading
 class RunnerError(Exception):
     """Structured IPC or runner lifecycle failure."""
 
-    def __init__(self, code: str, message: str, *, status_code: int = 502):
+    def __init__(self, code: str, message: str, *, status_code: int = 502,
+                 terminal: bool = False):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
         self.status_code = status_code
+        self.terminal = terminal
 
 
 class RunnerClient:
@@ -131,7 +133,8 @@ class RunnerClient:
         status = 400 if code in (
             "invalid_request", "invalid_json", "capacity_exceeded",
             "unsupported_extension") else 500
-        raise RunnerError(code, str(event.get("message", "")), status_code=status)
+        raise RunnerError(code, str(event.get("message", "")), status_code=status,
+                          terminal=True)
 
     def ping(self, req_id: str = "ping") -> dict:
         self._send({"id": req_id, "op": "ping"})
@@ -180,6 +183,9 @@ class RunnerClient:
         if capacity is not None:
             payload["capacity"] = capacity
         self._send(payload)
+        return self._generation_events(req_id)
+
+    def _generation_events(self, req_id: str):
         while True:
             event = self._read_for(req_id)
             self._raise_if_error(event)

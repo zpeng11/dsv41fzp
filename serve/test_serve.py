@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Unit and HTTP/SSE contract tests for serve/ using a lightweight fake runner."""
 
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 import http.client
 import io
 import json
+import socket
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +22,43 @@ if str(ROOT) not in sys.path:
 
 from tools import text_codec as codec  # noqa: E402
 from serve.server import ServingApp, create_server  # noqa: E402
+from serve.runner_client import RunnerClient  # noqa: E402
+
+
+STDIO_FIXTURE = r'''
+import json, sys
+config = json.loads(sys.argv[1])
+def emit(event):
+    print(json.dumps(event), flush=True)
+emit(config["ready"])
+first = True
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["op"] == "shutdown":
+        break
+    if request["op"] != "generate":
+        continue
+    req_id = request["id"]
+    ids = config["ids"] if first else config["retry_ids"]
+    for token in ids:
+        emit({"id": req_id, "type": "token", "position": 1,
+              "output_token_id": token})
+    finish = "stop"
+    if first and config["mode"] != "normal":
+        cancel = json.loads(sys.stdin.readline())
+        if cancel["op"] == "shutdown":
+            break
+        assert cancel["op"] == "cancel" and cancel["id"] == req_id
+        finish = "cancelled"
+        if config["mode"] == "broken":
+            emit({"id": "stale-id", "type": "done"})
+            first = False
+            continue
+    emit({"id": req_id, "type": "done", "position": 1,
+          "finish_reason": finish, "prompt_tokens": len(request["tokens"]),
+          "completion_tokens": len(ids), "metrics": {}})
+    first = False
+'''
 
 
 class FakeRunner:
@@ -51,6 +91,7 @@ class FakeRunner:
         self.gate: threading.Event | None = None
         self.entered = threading.Event()
         self.step_delay = 0.0
+        self.drained_ids: list[str] = []
 
     def is_alive(self) -> bool:
         return self.alive
@@ -98,6 +139,7 @@ class FakeRunner:
                 break
         if req_id in self.cancelled_ids and finish != "stop":
             finish = "cancelled"
+        self.drained_ids.append(req_id)
         yield {
             "id": req_id, "type": "done", "finish_reason": finish,
             "stop_token_id": stop_tok, "prompt_tokens": len(tokens),
@@ -398,6 +440,144 @@ class ServeHttpTests(unittest.TestCase):
         self.assertEqual(self._req("POST", "/v1/chat/completions", {
             "messages": [{"role": "user", "content": "retry"}],
         })[0], 200)
+
+    def test_p0088_parser_failure_cancels_and_drains_over_http(self):
+        body = {"messages": [{"role": "user", "content": "hi"}]}
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                with patch("serve.openai_api.StreamParser.feed",
+                           side_effect=ValueError("local parser failure")):
+                    self._req("POST", "/v1/chat/completions", dict(body, stream=stream))
+                req_id = self.runner.last_request["id"]
+                self.assertIn(req_id, self.runner.cancelled_ids)
+                self.assertIn(req_id, self.runner.drained_ids)
+                metrics = self.app.metrics.json_snapshot()["requests"]
+                self.assertEqual((metrics["active"], metrics["queued"]), (0, 0))
+                self.assertEqual(self._req("POST", "/v1/chat/completions", body)[0], 200)
+
+    @contextmanager
+    def _stdio_http(self, text="", mode="wait"):
+        config = {"ready": self.runner.ready, "mode": mode,
+                  "ids": codec.encode_text(self.tokenizer, text),
+                  "retry_ids": codec.encode_text(self.tokenizer, "ok" + codec.EOS_TOKEN)}
+        popen = subprocess.Popen
+        with patch("serve.runner_client.subprocess.Popen", side_effect=lambda *a, **kw:
+                   popen([sys.executable, "-I", "-u", "-c", STDIO_FIXTURE,
+                          json.dumps(config)], **kw)):
+            runner = RunnerClient("fixture", "unused", "unused", 2048)
+        app = ServingApp(runner, self.tokenizer, max_queue=1)
+        server = create_server(app)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        previous_port = self.port
+        self.port = server.server_address[1]
+        try:
+            with patch.object(runner, "cancel", wraps=runner.cancel) as cancel:
+                yield runner, app, cancel
+        finally:
+            self.port = previous_port
+            app.close()
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def _open_sse_socket(self):
+        peer = socket.socket()
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        peer.settimeout(3)
+        peer.connect(("127.0.0.1", self.port))
+        body = json.dumps({"messages": [{"role": "user", "content": "hi"}],
+                           "stream": True}).encode()
+        peer.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
+                     + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        raw = b""
+        while b'"role": "assistant"' not in raw:
+            raw += peer.recv(4096)
+        return peer
+
+    def _wait_idle(self, app):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            metrics = app.metrics.json_snapshot()["requests"]
+            if metrics["active"] == metrics["queued"] == 0 and metrics["total"]:
+                return metrics
+            time.sleep(0.01)
+        self.fail(f"request did not release metrics/slots: {metrics}")
+
+    def test_p0088_silent_disconnect_drains_real_stdio(self):
+        for text in ("", '</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="lookup">'):
+            with self.subTest(text=text), self._stdio_http(text) as (runner, app, cancel):
+                peer = self._open_sse_socket()
+                try:
+                    time.sleep(0.25)
+                    self.assertEqual(cancel.call_count, 0)
+                    self.assertEqual(app.metrics.json_snapshot()["requests"]["active"], 1)
+                finally:
+                    peer.close()
+                metrics = self._wait_idle(app)
+                self.assertEqual(cancel.call_count, 1)
+                self.assertEqual(metrics["cancelled"], 1)
+                self.assertEqual(app.metrics.json_snapshot()["tokens"]["completion_total"], len(codec.encode_text(self.tokenizer, text)))
+                self.assertEqual(self._req("POST", "/v1/chat/completions", {
+                    "messages": [{"role": "user", "content": "retry"}],
+                })[0], 200)
+                self.assertTrue(runner.is_alive())
+                self.assertFalse(any(t.name == "serve-disconnect" for t in threading.enumerate()))
+
+    def test_p0088_write_backpressure_releases_slot_real_http(self):
+        from serve.openai_api import ChatService
+        original_chunk = ChatService._chunk_sse
+
+        def large_chunk(chat, req_id, created, delta, *args, **kwargs):
+            if "role" not in delta:
+                return b"data: " + b"x" * (16 << 20) + b"\n\n"
+            return original_chunk(chat, req_id, created, delta, *args, **kwargs)
+
+        with self._stdio_http("x" * 30) as (runner, app, cancel), \
+                patch("serve.server.SSE_WRITE_TIMEOUT_SECONDS", 0.15), \
+                patch.object(ChatService, "_chunk_sse", large_chunk):
+            peer = self._open_sse_socket()
+            try:
+                metrics = self._wait_idle(app)
+                self.assertEqual(cancel.call_count, 1)
+                self.assertEqual(metrics["cancelled"], 1)
+                self.assertEqual(app.metrics.json_snapshot()["tokens"]["completion_total"], 30)
+                self.assertTrue(runner.is_alive())
+                self.assertEqual(self._req("POST", "/v1/chat/completions", {
+                    "messages": [{"role": "user", "content": "retry"}],
+                })[0], 200)
+            finally:
+                peer.close()
+
+    def test_p0088_parser_failure_real_stdio_recovery_and_unhealthy(self):
+        body = {"messages": [{"role": "user", "content": "hi"}]}
+        for stream in (False, True):
+            for mode in ("wait", "broken"):
+                with self.subTest(stream=stream, mode=mode), \
+                        self._stdio_http("x", mode) as (runner, app, cancel):
+                    with patch("serve.openai_api.StreamParser.feed",
+                               side_effect=ValueError("local parser failure")):
+                        status, _, _ = self._req("POST", "/v1/chat/completions",
+                                                 dict(body, stream=stream))
+                    self.assertEqual(status, 200 if stream else (503 if mode == "broken" else 500))
+                    metrics = self._wait_idle(app)
+                    self.assertEqual(cancel.call_count, 1)
+                    self.assertEqual((metrics["active"], metrics["queued"]), (0, 0))
+                    self.assertEqual(self._req("POST", "/v1/chat/completions", body)[0],
+                                     503 if mode == "broken" else 200)
+                    self.assertEqual(app.health()[1]["status"],
+                                     "unhealthy" if mode == "broken" else "ready")
+
+    def test_p0088_finalize_failure_after_terminal_keeps_stdio_aligned(self):
+        body = {"messages": [{"role": "user", "content": "hi"}]}
+        for stream in (False, True):
+            with self.subTest(stream=stream), self._stdio_http("x", "normal") as (runner, app, cancel):
+                with patch("serve.openai_api.StreamParser.finalize",
+                           side_effect=ValueError("finalize failure")):
+                    self._req("POST", "/v1/chat/completions", dict(body, stream=stream))
+                self._wait_idle(app)
+                self.assertEqual(cancel.call_count, 0)
+                self.assertEqual(self._req("POST", "/v1/chat/completions", body)[0], 200)
 
     def test_validation_and_queue_backpressure(self):
         for payload, expected in [

@@ -4,6 +4,8 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import select
+import socket
 from pathlib import Path
 import sys
 import threading
@@ -20,6 +22,41 @@ from serve.openai_api import ApiError, ChatService  # noqa: E402
 from serve.runner_client import RunnerClient  # noqa: E402
 
 MAX_BODY_BYTES = 16 << 20
+SSE_WRITE_TIMEOUT_SECONDS = 5.0
+
+
+class _DisconnectMonitor:
+    """Watch the HTTP peer only; the request thread retains sole runner ownership."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self._stop = threading.Event()
+        self._thread = None
+
+    def start(self, on_disconnect):
+        def watch():
+            while not self._stop.wait(0.05):
+                try:
+                    readable, _, _ = select.select([self.connection], [], [], 0)
+                    if not readable:
+                        continue
+                    data = self.connection.recv(4096, socket.MSG_DONTWAIT)
+                    if data:
+                        continue
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    pass
+                on_disconnect()
+                return
+
+        self._thread = threading.Thread(target=watch, name="serve-disconnect")
+        self._thread.start()
+
+    def close(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
 
 
 class ServingApp:
@@ -161,6 +198,7 @@ def make_handler(app: ServingApp):
 
                 def start_sse() -> None:
                     nonlocal headers_sent
+                    self.connection.settimeout(SSE_WRITE_TIMEOUT_SECONDS)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
@@ -172,7 +210,8 @@ def make_handler(app: ServingApp):
                     self.wfile.write(chunk)
                     self.wfile.flush()
 
-                chat.stream(spec, start_sse, write_chunk)
+                chat.stream(spec, start_sse, write_chunk,
+                            _DisconnectMonitor(self.connection))
             except ApiError as error:
                 if not headers_sent:
                     self._send_error(error)

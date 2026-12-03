@@ -1,5 +1,6 @@
 """OpenAI-compatible /v1/chat/completions validation and execution over RunnerClient."""
 
+from contextlib import contextmanager
 import json
 import math
 import threading
@@ -75,6 +76,53 @@ def _parse_stop(value) -> list[str]:
             return list(value)
     raise ApiError(400, "invalid_request_error", "invalid_stop",
                    "stop must be a non-empty string or list of 1..4 non-empty strings")
+
+
+class _Generation:
+    """Owns a sent request until its terminal event; only the owner reads stdout."""
+
+    def __init__(self, runner, req_id, spec, eos_ids):
+        self.runner = runner
+        self.req_id = req_id
+        self.done = None
+        self.terminal = False
+        self.cancelled = False
+        self._lock = threading.Lock()
+        self.events = runner.generate_stream(
+            req_id, spec["prompt_ids"], spec["max_new_tokens"],
+            sampling=spec["sampling"], stop_token_ids=eos_ids, reset=True)
+
+    def cancel(self):
+        with self._lock:
+            if not self.terminal and not self.cancelled:
+                self.runner.cancel(self.req_id)
+                self.cancelled = True
+
+    def __iter__(self):
+        try:
+            for event in self.events:
+                if event["type"] == "done":
+                    with self._lock:
+                        self.terminal = True
+                        self.done = event
+                yield event
+        except RunnerError as error:
+            if error.terminal:
+                with self._lock:
+                    self.terminal = True
+            raise
+
+    def drain(self):
+        if not self.terminal:
+            self.cancel()
+            try:
+                for _ in self:
+                    pass
+            except RunnerError:
+                if not self.terminal:
+                    raise
+            if not self.terminal:
+                raise RunnerError("runner_protocol", "generation has no terminal event")
 
 
 class ChatService:
@@ -239,6 +287,25 @@ class ChatService:
         finally:
             self._queue_slots.release()
 
+    @contextmanager
+    def _generation(self, req_id, spec):
+        generation = None
+        try:
+            if not self._runner.is_alive():
+                raise RunnerError("runner_unavailable", "model runner is unavailable",
+                                  status_code=503)
+            generation = _Generation(self._runner, req_id, spec, self._eos_ids)
+            yield generation
+        finally:
+            try:
+                if generation is not None:
+                    generation.drain()
+            except Exception as error:
+                self._metrics.set_unhealthy()
+                self._runner.close()
+                raise ApiError(503, "server_error", "runner_unavailable",
+                               "could not drain generation terminal event") from error
+
     def _run_blocking(self, req_id: str, created: int, spec: dict) -> dict:
         parser = StreamParser(
             self._tokenizer, thinking_mode=spec["thinking_mode"],
@@ -250,25 +317,23 @@ class ChatService:
         first_token_at: float | None = None
         done_event: dict | None = None
         ok = False
+        generation = None
         try:
-            for event in self._runner.generate_stream(
-                req_id, spec["prompt_ids"], spec["max_new_tokens"],
-                sampling=spec["sampling"], stop_token_ids=self._eos_ids,
-                reset=True,
-            ):
-                if event["type"] == "token":
-                    if first_token_at is None:
-                        first_token_at = time.monotonic()
-                    deltas, stop_hit = parser.feed(int(event["output_token_id"]))
-                    for d in deltas:
-                        if "reasoning_content" in d:
-                            reasoning_parts.append(d["reasoning_content"])
-                        if "content" in d:
-                            content_parts.append(d["content"])
-                    if stop_hit:
-                        self._runner.cancel(req_id)
-                else:
-                    done_event = event
+            with self._generation(req_id, spec) as generation:
+                for event in generation:
+                    if event["type"] == "token":
+                        if first_token_at is None:
+                            first_token_at = time.monotonic()
+                        deltas, stop_hit = parser.feed(int(event["output_token_id"]))
+                        for d in deltas:
+                            if "reasoning_content" in d:
+                                reasoning_parts.append(d["reasoning_content"])
+                            if "content" in d:
+                                content_parts.append(d["content"])
+                        if stop_hit:
+                            generation.cancel()
+                    else:
+                        done_event = event
             assert done_event is not None
             final_deltas, finish_reason, tool_calls = parser.finalize(
                 str(done_event["finish_reason"]))
@@ -284,8 +349,8 @@ class ChatService:
             raise ApiError(error.status_code, "server_error", error.code,
                            error.message) from error
         finally:
-            self._record_metrics(done_event, t0, first_token_at, ok=ok,
-                                 cancelled=False)
+            self._record_metrics(generation.done if generation else done_event,
+                                 t0, first_token_at, ok=ok, cancelled=False)
 
         prompt_toks = int(done_event["prompt_tokens"])
         comp_toks = int(done_event["completion_tokens"])
@@ -313,19 +378,19 @@ class ChatService:
             },
         }
 
-    def stream(self, spec: dict, start_sse, write_chunk) -> None:
+    def stream(self, spec: dict, start_sse, write_chunk, monitor=None) -> None:
         self._acquire_slot()
         req_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
         created = int(time.time())
         try:
             with self._infer_lock:
                 self._metrics.on_dequeue_start()
-                self._run_streaming(req_id, created, spec, start_sse, write_chunk)
+                self._run_streaming(req_id, created, spec, start_sse, write_chunk, monitor)
         finally:
             self._queue_slots.release()
 
     def _run_streaming(self, req_id: str, created: int, spec: dict,
-                       start_sse, write_chunk) -> None:
+                       start_sse, write_chunk, monitor=None) -> None:
         parser = StreamParser(
             self._tokenizer, thinking_mode=spec["thinking_mode"],
             stop_strings=spec["stop_strings"],
@@ -333,35 +398,38 @@ class ChatService:
         t0 = time.monotonic()
         first_token_at: float | None = None
         done_event: dict | None = None
-        client_disconnected = False
+        disconnected = threading.Event()
         ok = False
+        generation = None
         try:
             start_sse()
             write_chunk(self._chunk_sse(req_id, created, {"role": "assistant"}))
-            for event in self._runner.generate_stream(
-                req_id, spec["prompt_ids"], spec["max_new_tokens"],
-                sampling=spec["sampling"], stop_token_ids=self._eos_ids,
-                reset=True,
-            ):
-                if event["type"] == "token":
-                    if first_token_at is None:
-                        first_token_at = time.monotonic()
-                    if client_disconnected:
-                        continue
-                    deltas, stop_hit = parser.feed(int(event["output_token_id"]))
-                    try:
-                        for d in deltas:
-                            write_chunk(self._chunk_sse(req_id, created, d))
-                    except OSError:
-                        client_disconnected = True
-                        self._runner.cancel(req_id)
-                        continue
-                    if stop_hit:
-                        self._runner.cancel(req_id)
-                else:
-                    done_event = event
+            with self._generation(req_id, spec) as generation:
+                def on_disconnect():
+                    disconnected.set()
+                    generation.cancel()
 
-            if not client_disconnected and done_event is not None:
+                try:
+                    if monitor is not None:
+                        monitor.start(on_disconnect)
+                    for event in generation:
+                        if event["type"] == "token":
+                            if first_token_at is None:
+                                first_token_at = time.monotonic()
+                            if disconnected.is_set():
+                                continue
+                            deltas, stop_hit = parser.feed(int(event["output_token_id"]))
+                            for d in deltas:
+                                write_chunk(self._chunk_sse(req_id, created, d))
+                            if stop_hit:
+                                generation.cancel()
+                        else:
+                            done_event = event
+                finally:
+                    if monitor is not None:
+                        monitor.close()
+
+            if not disconnected.is_set() and done_event is not None:
                 final_deltas, finish_reason, _ = parser.finalize(
                     str(done_event["finish_reason"]))
                 try:
@@ -379,17 +447,19 @@ class ChatService:
                         ))
                     write_chunk(b"data: [DONE]\n\n")
                 except OSError:
-                    client_disconnected = True
-            ok = not client_disconnected
+                    disconnected.set()
+            ok = not disconnected.is_set()
         except OSError:
-            client_disconnected = True
-        except RunnerError:
+            disconnected.set()
+        except RunnerError as error:
             if not self._runner.is_alive():
                 self._metrics.set_unhealthy()
-            raise
+            raise ApiError(error.status_code, "server_error", error.code,
+                           error.message) from error
         finally:
-            self._record_metrics(done_event, t0, first_token_at, ok=ok,
-                                 cancelled=client_disconnected)
+            self._record_metrics(generation.done if generation else done_event,
+                                 t0, first_token_at, ok=ok,
+                                 cancelled=disconnected.is_set())
 
     def _record_metrics(self, done_event: dict | None, t0: float,
                         first_token_at: float | None, *, ok: bool,
