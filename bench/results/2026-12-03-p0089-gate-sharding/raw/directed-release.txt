@@ -1,0 +1,12 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/p0089-exclusive-20261202T112930Z/post-release
+    Start 292: artifact.model_runner.test_shape
+    Start 284: block.model_forward.parity
+1/2 Test #284: block.model_forward.parity .........   Passed  138.42 sec
+2/2 Test #292: artifact.model_runner.test_shape ...   Passed  335.18 sec
+
+100% tests passed out of 2
+
+Label Time Summary:
+golden    = 1814.34 sec*proc (2 tests)
+
+Total Test time (real) = 335.19 sec

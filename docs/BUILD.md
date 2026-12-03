@@ -190,6 +190,8 @@ ctest --test-dir build/<preset> -R '<正则>' [-E '<正则>'] --output-on-failur
 - Python 测试经 configure 时确定的解释器绝对路径运行并设 `PYTHONDONTWRITEBYTECODE=1`，不在源码树留缓存；脚本也可从任意目录以绝对路径直接运行。全部 CTest 不需要 GPU、Torch/TileLang、网络或真实权重。[代码][实测]
 - 驱动约定：`--suite <名>` 选子集，`--case <片段>` 可重复；error、skip、无匹配均非零退出。`test_ratio1_reuse_attention.py` 保留无参数的原生 unittest 入口，CTest 用 `--suite`；encoder/decoder group 和 ratio-2 block 的参照驱动用原生 unittest 的 `Class.test_method` 或类名定向。[代码]
 
+P0089 同机 `-j 24`、冷 Python 参照缓存实测（ENV-A，`0.1.86` baseline / `0.1.86+dirty` post）：Debug 全量 `2315.15→1597.74 s`、Release 全量 `2137.11→1365.10 s`；fast 分别 `486.88→488.75 s`、`106.05→104.97 s`。Debug-fast 为约 8.15 分钟，未达到设计约 2 分钟目标；P0089 硬验收为分钟级。原测量快照、当前源码差异与定向补验分开登记于 [正式证据 manifest](../bench/results/2026-12-03-p0089-gate-sharding/manifest.json)，[复现入口](../bench/results/2026-12-03-p0089-gate-sharding/reproduce.py) 默认核验日志/清单，`--commands` 输出原命令，`--recipe` 提供 baseline/当前 post 与 ASan 复跑步骤，`--local-sources` 另核验本地原证据哈希。[实测]
+
 ### 7.2 八模式 MXCSR
 
 **八模式 MXCSR**（各领域页以此名引用）：默认、向上、向下、向零舍入、FTZ、DAZ、FTZ+DAZ 与解除溢出掩码。执行器或探针回报设置，并在每次被测调用前后核对完整 MXCSR，包含拒绝与异常路径，stdio 在核对窗口外；声明「状态位预置」的套件另在每种模式下分别预置状态位清空与置满。[D][代码][实测]

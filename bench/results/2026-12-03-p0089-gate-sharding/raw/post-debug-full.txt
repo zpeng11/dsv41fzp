@@ -1,0 +1,606 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/p0089-exclusive-20261202T112930Z/post-debug
+        Start 265: block.decoder_group.empty
+        Start 266: block.decoder_group.pos127
+        Start 271: block.encoder_group.empty
+        Start  48: attn.reindex_attention_runtime.combination
+        Start  51: attn.ratio1_reuse_attention.combination
+        Start  44: attn.reindex_attention.combination
+        Start 272: block.encoder_group.pos127
+        Start 292: artifact.model_runner.test_shape
+        Start 278: block.encoder_forward.ckpt.empty
+        Start 279: block.encoder_forward.ckpt.seeded
+        Start  50: attn.reindex_attention_runtime.sensitivity
+        Start  32: attn.ratio1_attention.combination
+        Start  63: attn.compressed_attention_runtime.combination
+        Start 284: block.model_forward.parity
+        Start 285: block.model_forward.consumer
+        Start  54: attn.ratio1_reuse_attention_runtime.combination
+        Start  57: attn.ratio1_reuse_attention_sublayer.combination
+        Start 267: block.decoder_group.wiring
+        Start  60: attn.compressed_attention.combination
+        Start 263: block.decoder_group.consumer
+  1/299 Test #267: block.decoder_group.wiring ...............................   Passed    9.82 sec
+        Start 274: block.encoder_group.consumer
+  2/299 Test  #57: attn.ratio1_reuse_attention_sublayer.combination .........   Passed  193.20 sec
+        Start 171: attn.swa_attention.scalar.parity.core
+  3/299 Test  #54: attn.ratio1_reuse_attention_runtime.combination ..........   Passed  223.05 sec
+        Start 172: attn.swa_attention.scalar.parity.variants
+  4/299 Test #284: block.model_forward.parity ...............................   Passed  232.29 sec
+        Start 250: block.two_layer_forward.scalar.parity.profiles
+  5/299 Test  #60: attn.compressed_attention.combination ....................   Passed  261.00 sec
+        Start 251: block.two_layer_forward.scalar.parity.variants
+  6/299 Test  #63: attn.compressed_attention_runtime.combination ............   Passed  353.79 sec
+        Start 275: block.encoder_group.contract.contract
+  7/299 Test  #32: attn.ratio1_attention.combination ........................   Passed  356.57 sec
+        Start 276: block.encoder_group.contract.row_parallel
+  8/299 Test #276: block.encoder_group.contract.row_parallel ................   Passed    8.68 sec
+        Start 277: block.encoder_group.contract.environment
+  9/299 Test  #48: attn.reindex_attention_runtime.combination ...............   Passed  369.97 sec
+        Start  73: block.swa_block.combination
+ 10/299 Test #277: block.encoder_group.contract.environment .................   Passed   22.71 sec
+        Start  82: block.two_layer_forward.combination
+ 11/299 Test #263: block.decoder_group.consumer .............................   Passed  392.64 sec
+        Start  39: attn.ratio1_attention_sublayer.combination
+ 12/299 Test #278: block.encoder_forward.ckpt.empty .........................   Passed  461.11 sec
+        Start  66: attn.reuse_compressed_attention.combination
+ 13/299 Test #171: attn.swa_attention.scalar.parity.core ....................   Passed  292.47 sec
+        Start  56: attn.ratio1_reuse_attention_runtime.sensitivity
+ 14/299 Test  #73: block.swa_block.combination ..............................   Passed  140.95 sec
+        Start 228: block.swa_block.scalar.parity.profiles
+ 15/299 Test  #50: attn.reindex_attention_runtime.sensitivity ...............   Passed  513.54 sec
+        Start 229: block.swa_block.scalar.parity.variants
+ 16/299 Test #250: block.two_layer_forward.scalar.parity.profiles ...........   Passed  304.43 sec
+        Start 268: block.ratio2_block.full_empty
+ 17/299 Test #251: block.two_layer_forward.scalar.parity.variants ...........   Passed  281.20 sec
+        Start  59: attn.ratio1_reuse_attention_sublayer.sensitivity
+ 18/299 Test  #82: block.two_layer_forward.combination ......................   Passed  155.60 sec
+        Start 260: block.decoder_forward.ckpt.empty
+ 19/299 Test  #39: attn.ratio1_attention_sublayer.combination ...............   Passed  152.67 sec
+        Start 261: block.decoder_forward.ckpt.seeded
+ 20/299 Test #265: block.decoder_group.empty ................................   Passed  561.18 sec
+        Start 262: block.decoder_forward.ckpt.reindex513
+ 21/299 Test #271: block.encoder_group.empty ................................   Passed  572.73 sec
+        Start  36: attn.ratio1_attention_runtime.combination
+ 22/299 Test #229: block.swa_block.scalar.parity.variants ...................   Passed   89.14 sec
+        Start 239: block.layer1_block.scalar.parity.profiles
+ 23/299 Test #262: block.decoder_forward.ckpt.reindex513 ....................   Passed   46.64 sec
+        Start 240: block.layer1_block.scalar.parity.variants
+ 24/299 Test  #66: attn.reuse_compressed_attention.combination ..............   Passed  159.15 sec
+        Start 269: block.ratio2_block.full_pos127
+ 25/299 Test #268: block.ratio2_block.full_empty ............................   Passed   87.23 sec
+        Start 270: block.ratio2_block.reuse
+ 26/299 Test #260: block.decoder_forward.ckpt.empty .........................   Passed   87.42 sec
+        Start  76: block.ratio1_block.combination
+ 27/299 Test  #56: attn.ratio1_reuse_attention_runtime.sensitivity ..........   Passed  173.24 sec
+        Start  79: block.layer1_block.combination
+ 28/299 Test #275: block.encoder_group.contract.contract ....................   Passed  306.73 sec
+        Start 252: block.two_layer_forward.ckpt
+ 29/299 Test #172: attn.swa_attention.scalar.parity.variants ................   Passed  443.77 sec
+        Start 176: attn.swa_sublayer.scalar.parity.core
+ 30/299 Test #270: block.ratio2_block.reuse .................................   Passed   62.49 sec
+        Start 177: attn.swa_sublayer.scalar.parity.variants
+ 31/299 Test  #59: attn.ratio1_reuse_attention_sublayer.sensitivity .........   Passed  157.30 sec
+        Start  69: attn.swa_attention.combination
+ 32/299 Test  #36: attn.ratio1_attention_runtime.combination ................   Passed  134.87 sec
+        Start  24: attn.compressed_kv.combination
+ 33/299 Test  #51: attn.ratio1_reuse_attention.combination ..................   Passed  711.58 sec
+        Start  29: attn.ratio1_kv.combination
+ 34/299 Test #274: block.encoder_group.consumer .............................   Passed  703.30 sec
+        Start  41: attn.ratio1_attention_sublayer.sensitivity
+ 35/299 Test  #76: block.ratio1_block.combination ...........................   Passed  100.36 sec
+        Start 244: block.two_layer_forward.contract.environment.round0
+ 36/299 Test  #79: block.layer1_block.combination ...........................   Passed   77.60 sec
+        Start 245: block.two_layer_forward.contract.environment.round1
+ 37/299 Test #269: block.ratio2_block.full_pos127 ...........................   Passed  123.00 sec
+        Start 246: block.two_layer_forward.contract.environment.round2
+ 38/299 Test  #44: attn.reindex_attention.combination .......................   Passed  746.42 sec
+        Start 247: block.two_layer_forward.contract.environment.round3
+ 39/299 Test #240: block.layer1_block.scalar.parity.variants ................   Passed  142.11 sec
+        Start 256: block.ratio1_reuse_block.CombinationTests
+ 40/299 Test  #41: attn.ratio1_attention_sublayer.sensitivity ...............   Passed   44.69 sec
+        Start 257: block.ratio1_reuse_block.WiringSensitivityTests
+ 41/299 Test #239: block.layer1_block.scalar.parity.profiles ................   Passed  160.29 sec
+        Start 258: block.ratio1_reuse_block.ContractTests
+ 42/299 Test #258: block.ratio1_reuse_block.ContractTests ...................   Passed   14.96 sec
+        Start 286: block.model_forward.contract.construction
+ 43/299 Test #286: block.model_forward.contract.construction ................   Passed    0.03 sec
+        Start 287: block.model_forward.contract.continuous
+ 44/299 Test #279: block.encoder_forward.ckpt.seeded ........................   Passed  779.03 sec
+        Start 288: block.model_forward.contract.failure_encoder
+ 45/299 Test #285: block.model_forward.consumer .............................   Passed  783.21 sec
+        Start 289: block.model_forward.contract.failure_decoder
+ 46/299 Test  #69: attn.swa_attention.combination ...........................   Passed   87.35 sec
+        Start 290: block.model_forward.contract.failure_head
+ 47/299 Test #288: block.model_forward.contract.failure_encoder .............   Passed    8.73 sec
+        Start 223: block.swa_block.contract.environment.round0
+ 48/299 Test #261: block.decoder_forward.ckpt.seeded ........................   Passed  244.61 sec
+        Start 224: block.swa_block.contract.environment.round1
+ 49/299 Test #257: block.ratio1_reuse_block.WiringSensitivityTests ..........   Passed   35.94 sec
+        Start 225: block.swa_block.contract.environment.round2
+ 50/299 Test  #24: attn.compressed_kv.combination ...........................   Passed   88.71 sec
+        Start 226: block.swa_block.contract.environment.round3
+ 51/299 Test #176: attn.swa_sublayer.scalar.parity.core .....................   Passed  130.33 sec
+        Start 233: block.layer1_block.contract.environment.round0
+ 52/299 Test  #29: attn.ratio1_kv.combination ...............................   Passed  100.90 sec
+        Start 234: block.layer1_block.contract.environment.round1
+ 53/299 Test #289: block.model_forward.contract.failure_decoder .............   Passed   29.37 sec
+        Start 235: block.layer1_block.contract.environment.round2
+ 54/299 Test #272: block.encoder_group.pos127 ...............................   Passed  819.49 sec
+        Start 236: block.layer1_block.contract.environment.round3
+ 55/299 Test #228: block.swa_block.scalar.parity.profiles ...................   Passed  309.65 sec
+        Start 173: attn.swa_attention.scalar.environment.default
+ 56/299 Test #256: block.ratio1_reuse_block.CombinationTests ................   Passed   73.75 sec
+        Start 174: attn.swa_attention.scalar.environment.down
+ 57/299 Test #290: block.model_forward.contract.failure_head ................   Passed   40.85 sec
+        Start 175: attn.swa_attention.scalar.environment.ftz
+ 58/299 Test #252: block.two_layer_forward.ckpt .............................   Passed  177.04 sec
+        Start 178: attn.swa_sublayer.scalar.environment.default
+ 59/299 Test #177: attn.swa_sublayer.scalar.parity.variants .................   Passed  160.70 sec
+        Start 179: attn.swa_sublayer.scalar.environment.down
+ 60/299 Test #287: block.model_forward.contract.continuous ..................   Passed  102.65 sec
+        Start 180: attn.swa_sublayer.scalar.environment.ftz
+ 61/299 Test #173: attn.swa_attention.scalar.environment.default ............   Passed  119.49 sec
+        Start  25: attn.compressed_kv.contract
+ 62/299 Test #174: attn.swa_attention.scalar.environment.down ...............   Passed  119.42 sec
+        Start  26: attn.compressed_kv.environment
+ 63/299 Test  #26: attn.compressed_kv.environment ...........................   Passed    4.20 sec
+        Start  30: attn.ratio1_kv.contract
+ 64/299 Test  #30: attn.ratio1_kv.contract ..................................   Passed    3.23 sec
+        Start  31: attn.ratio1_kv.environment
+ 65/299 Test  #31: attn.ratio1_kv.environment ...............................   Passed    2.13 sec
+        Start  33: attn.ratio1_attention.contract
+ 66/299 Test  #25: attn.compressed_kv.contract ..............................   Passed   15.52 sec
+        Start  34: attn.ratio1_attention.environment
+ 67/299 Test  #34: attn.ratio1_attention.environment ........................   Passed   13.85 sec
+        Start  35: attn.ratio1_attention.harness
+ 68/299 Test  #35: attn.ratio1_attention.harness ............................   Passed    0.35 sec
+        Start  37: attn.ratio1_attention_runtime.contract
+ 69/299 Test  #37: attn.ratio1_attention_runtime.contract ...................   Passed    7.34 sec
+        Start  38: attn.ratio1_attention_runtime.environment
+ 70/299 Test #175: attn.swa_attention.scalar.environment.ftz ................   Passed  155.60 sec
+        Start  40: attn.ratio1_attention_sublayer.contract
+ 71/299 Test  #38: attn.ratio1_attention_runtime.environment ................   Passed    7.05 sec
+        Start  45: attn.reindex_attention.contract
+ 72/299 Test #292: artifact.model_runner.test_shape .........................   Passed  991.17 sec
+        Start 132: quant.swiglu.harness
+        Start  46: attn.reindex_attention.environment
+        Start  47: attn.reindex_attention.harness
+ 73/299 Test  #47: attn.reindex_attention.harness ...........................   Passed    0.38 sec
+        Start  49: attn.reindex_attention_runtime.contract
+ 74/299 Test  #46: attn.reindex_attention.environment .......................   Passed    8.06 sec
+        Start  52: attn.ratio1_reuse_attention.contract
+ 75/299 Test  #40: attn.ratio1_attention_sublayer.contract ..................   Passed   16.46 sec
+        Start  53: attn.ratio1_reuse_attention.environment
+ 76/299 Test  #53: attn.ratio1_reuse_attention.environment ..................   Passed    6.65 sec
+        Start  55: attn.ratio1_reuse_attention_runtime.contract
+ 77/299 Test #178: attn.swa_sublayer.scalar.environment.default .............   Passed  173.54 sec
+        Start  58: attn.ratio1_reuse_attention_sublayer.contract
+ 78/299 Test  #33: attn.ratio1_attention.contract ...........................   Passed   61.08 sec
+        Start  61: attn.compressed_attention.contract
+ 79/299 Test  #55: attn.ratio1_reuse_attention_runtime.contract .............   Passed   14.15 sec
+        Start  62: attn.compressed_attention.environment
+ 80/299 Test #179: attn.swa_sublayer.scalar.environment.down ................   Passed  173.91 sec
+        Start  64: attn.compressed_attention_runtime.contract
+ 81/299 Test  #61: attn.compressed_attention.contract .......................   Passed    8.79 sec
+        Start  65: attn.compressed_attention_runtime.environment
+ 82/299 Test #132: quant.swiglu.harness .....................................   Passed   31.38 sec
+        Start  67: attn.reuse_compressed_attention.contract
+        Start  68: attn.reuse_compressed_attention.environment
+        Start  70: attn.swa_attention.contract
+ 83/299 Test  #58: attn.ratio1_reuse_attention_sublayer.contract ............   Passed   16.81 sec
+        Start  71: attn.swa_attention.environment
+ 84/299 Test  #68: attn.reuse_compressed_attention.environment ..............   Passed    5.59 sec
+        Start  74: block.swa_block.contract
+ 85/299 Test  #70: attn.swa_attention.contract ..............................   Passed    7.70 sec
+        Start  75: block.swa_block.environment
+ 86/299 Test  #65: attn.compressed_attention_runtime.environment ............   Passed    9.83 sec
+        Start  77: block.ratio1_block.contract
+ 87/299 Test  #67: attn.reuse_compressed_attention.contract .................   Passed   11.74 sec
+        Start  78: block.ratio1_block.environment
+ 88/299 Test  #71: attn.swa_attention.environment ...........................   Passed    6.69 sec
+        Start  80: block.layer1_block.contract
+ 89/299 Test  #45: attn.reindex_attention.contract ..........................   Passed   53.76 sec
+        Start  81: block.layer1_block.environment
+ 90/299 Test  #62: attn.compressed_attention.environment ....................   Passed   18.00 sec
+        Start  83: block.two_layer_forward.contract
+ 91/299 Test  #64: attn.compressed_attention_runtime.contract ...............   Passed   21.10 sec
+        Start  84: block.two_layer_forward.environment
+ 92/299 Test  #49: attn.reindex_attention_runtime.contract ..................   Passed   51.65 sec
+        Start   1: quant.formats
+ 93/299 Test  #78: block.ratio1_block.environment ...........................   Passed   14.16 sec
+        Start   2: quant.compute
+ 94/299 Test  #52: attn.ratio1_reuse_attention.contract .....................   Passed   51.83 sec
+        Start   3: quant.fp8_compute
+ 95/299 Test   #2: quant.compute ............................................   Passed    8.28 sec
+        Start   4: quant.fp8_linear
+ 96/299 Test   #1: quant.formats ............................................   Passed   14.39 sec
+        Start   5: quant.act_quant
+ 97/299 Test  #74: block.swa_block.contract .................................   Passed   31.77 sec
+        Start   6: quant.fp4_act_quant
+ 98/299 Test  #80: block.layer1_block.contract ..............................   Passed   31.97 sec
+        Start   7: quant.expert
+ 99/299 Test   #4: quant.fp8_linear .........................................   Passed   12.43 sec
+        Start   8: quant.shared_expert
+100/299 Test   #3: quant.fp8_compute ........................................   Passed   20.74 sec
+        Start   9: quant.shared_expert.sensitivity
+101/299 Test  #84: block.two_layer_forward.environment ......................   Passed   30.10 sec
+        Start  10: core.router
+102/299 Test  #75: block.swa_block.environment ..............................   Passed   43.48 sec
+        Start  11: core.moe
+103/299 Test   #9: quant.shared_expert.sensitivity ..........................   Passed    2.67 sec
+        Start  12: core.full_moe
+104/299 Test  #77: block.ratio1_block.contract ..............................   Passed   42.56 sec
+        Start  13: core.mhc
+105/299 Test  #81: block.layer1_block.environment ...........................   Passed   39.94 sec
+        Start  14: core.mhc.wiring
+106/299 Test  #10: core.router ..............................................   Passed    7.63 sec
+        Start  15: core.ffn
+107/299 Test   #7: quant.expert .............................................   Passed   17.45 sec
+        Start  16: core.attention_projection
+108/299 Test   #6: quant.fp4_act_quant ......................................   Passed   24.43 sec
+        Start  17: core.bf16_grouped_linear
+109/299 Test  #17: core.bf16_grouped_linear .................................   Passed    0.29 sec
+        Start  18: core.attention_output_projection
+110/299 Test  #14: core.mhc.wiring ..........................................   Passed    9.22 sec
+        Start  19: core.rope
+111/299 Test   #5: quant.act_quant ..........................................   Passed   29.89 sec
+        Start  20: attn.sparse_attention.math
+112/299 Test  #20: attn.sparse_attention.math ...............................   Passed    0.41 sec
+        Start  21: attn.sparse_attention
+113/299 Test  #83: block.two_layer_forward.contract .........................   Passed   52.17 sec
+        Start  22: attn.engram
+114/299 Test  #13: core.mhc .................................................   Passed   16.67 sec
+        Start  23: attn.compressor
+115/299 Test   #8: quant.shared_expert ......................................   Passed   22.64 sec
+        Start  27: attn.full_indexer
+116/299 Test #233: block.layer1_block.contract.environment.round0 ...........   Passed  295.65 sec
+        Start  28: attn.ratio1_index_k
+117/299 Test  #18: core.attention_output_projection .........................   Passed    9.90 sec
+        Start  42: attn.candidate_indexer
+118/299 Test #223: block.swa_block.contract.environment.round0 ..............   Passed  306.84 sec
+        Start  43: attn.reindex_indexer
+119/299 Test #224: block.swa_block.contract.environment.round1 ..............   Passed  306.67 sec
+        Start  72: attn.swa_sublayer
+120/299 Test #225: block.swa_block.contract.environment.round2 ..............   Passed  306.79 sec
+        Start  85: core.router.expert
+121/299 Test  #11: core.moe .................................................   Passed   27.65 sec
+        Start  86: tools.check_repo
+122/299 Test #226: block.swa_block.contract.environment.round3 ..............   Passed  307.44 sec
+        Start  87: tools.check_compile_flags
+123/299 Test  #87: tools.check_compile_flags ................................   Passed    1.64 sec
+        Start  88: tools.ckpt_inventory
+124/299 Test #234: block.layer1_block.contract.environment.round1 ...........   Passed  294.77 sec
+        Start  89: tools.engram_tables
+125/299 Test  #89: tools.engram_tables ......................................   Passed    0.09 sec
+        Start  90: tools.text_codec
+126/299 Test #235: block.layer1_block.contract.environment.round2 ...........   Passed  295.24 sec
+        Start  91: tools.bench_prompts
+127/299 Test  #91: tools.bench_prompts ......................................   Passed    0.17 sec
+        Start  92: tools.ref_cache
+128/299 Test  #92: tools.ref_cache ..........................................   Passed    0.12 sec
+        Start  93: quant.codec.parity
+129/299 Test  #42: attn.candidate_indexer ...................................   Passed   14.14 sec
+        Start  94: quant.codec.contract
+130/299 Test  #94: quant.codec.contract .....................................   Passed    0.06 sec
+        Start  95: quant.codec.harness
+131/299 Test  #93: quant.codec.parity .......................................   Passed    1.47 sec
+        Start  96: quant.dequant.parity
+132/299 Test  #90: tools.text_codec .........................................   Passed    2.30 sec
+        Start  97: quant.dequant.contract
+133/299 Test  #97: quant.dequant.contract ...................................   Passed    0.09 sec
+        Start  98: quant.dequant.multiply
+134/299 Test  #88: tools.ckpt_inventory .....................................   Passed    4.71 sec
+        Start  99: quant.dequant.harness
+135/299 Test  #98: quant.dequant.multiply ...................................   Passed    0.50 sec
+        Start 100: quant.act_quant.parity
+136/299 Test  #21: attn.sparse_attention ....................................   Passed   22.50 sec
+        Start 101: quant.act_quant.contract
+137/299 Test  #95: quant.codec.harness ......................................   Passed    2.95 sec
+        Start 102: quant.act_quant.combination
+138/299 Test #102: quant.act_quant.combination ..............................   Passed    0.45 sec
+        Start 103: quant.act_quant.harness
+139/299 Test #180: attn.swa_sublayer.scalar.environment.ftz .................   Passed  232.41 sec
+        Start 104: quant.linear.consumer
+140/299 Test #104: quant.linear.consumer ....................................   Passed    0.00 sec
+        Start 105: quant.swiglu.consumer
+141/299 Test #105: quant.swiglu.consumer ....................................   Passed    0.00 sec
+        Start 106: quant.expert.consumer
+142/299 Test #106: quant.expert.consumer ....................................   Passed    0.00 sec
+        Start 107: quant.fp8_dot.consumer
+143/299 Test #107: quant.fp8_dot.consumer ...................................   Passed    0.00 sec
+        Start 108: quant.fp8_dot.parity
+144/299 Test  #23: attn.compressor ..........................................   Passed   21.52 sec
+        Start 109: quant.fp8_dot.contract
+145/299 Test #109: quant.fp8_dot.contract ...................................   Passed    0.29 sec
+        Start 110: quant.fp8_dot.environment
+146/299 Test #110: quant.fp8_dot.environment ................................   Passed    0.44 sec
+        Start 111: quant.fp8_dot.harness
+147/299 Test #236: block.layer1_block.contract.environment.round3 ...........   Passed  295.59 sec
+        Start 112: quant.fp4_act_quant.scalar.consumer
+148/299 Test #112: quant.fp4_act_quant.scalar.consumer ......................   Passed    0.00 sec
+        Start 113: quant.fp4_act_quant.scalar.contract
+149/299 Test #113: quant.fp4_act_quant.scalar.contract ......................   Passed    0.00 sec
+        Start 114: quant.fp4_act_quant.scalar.environment
+150/299 Test #114: quant.fp4_act_quant.scalar.environment ...................   Passed    0.00 sec
+        Start 115: quant.fp4_act_quant.scalar.parity
+151/299 Test  #96: quant.dequant.parity .....................................   Passed    5.73 sec
+        Start 116: quant.fp4_act_quant.scalar.harness
+152/299 Test #116: quant.fp4_act_quant.scalar.harness .......................   Passed    0.40 sec
+        Start 117: quant.fp8_linear.scalar.consumer
+153/299 Test #117: quant.fp8_linear.scalar.consumer .........................   Passed    0.00 sec
+        Start 118: quant.fp8_linear.scalar.contract
+154/299 Test #118: quant.fp8_linear.scalar.contract .........................   Passed    0.01 sec
+        Start 119: quant.fp8_linear.scalar.environment
+155/299 Test #119: quant.fp8_linear.scalar.environment ......................   Passed    0.04 sec
+        Start 120: quant.fp8_linear.scalar.parity
+156/299 Test  #99: quant.dequant.harness ....................................   Passed    6.22 sec
+        Start 121: quant.fp8_linear.scalar.harness
+157/299 Test  #85: core.router.expert .......................................   Passed   16.22 sec
+        Start 122: quant.shared_expert.consumer
+158/299 Test #122: quant.shared_expert.consumer .............................   Passed    0.00 sec
+        Start 123: quant.shared_expert.parity
+159/299 Test #121: quant.fp8_linear.scalar.harness ..........................   Passed    0.57 sec
+        Start 124: quant.shared_expert.contract
+160/299 Test #124: quant.shared_expert.contract .............................   Passed    2.83 sec
+        Start 125: quant.shared_expert.environment
+161/299 Test  #12: core.full_moe ............................................   Passed   48.11 sec
+        Start 126: quant.shared_expert.harness
+162/299 Test #125: quant.shared_expert.environment ..........................   Passed    3.03 sec
+        Start 127: quant.linear.parity
+163/299 Test  #86: tools.check_repo .........................................   Passed   21.59 sec
+        Start 128: quant.linear.contract
+164/299 Test  #15: core.ffn .................................................   Passed   43.14 sec
+        Start 129: quant.linear.harness
+165/299 Test  #27: attn.full_indexer ........................................   Passed   31.74 sec
+        Start 130: quant.swiglu.parity
+166/299 Test #115: quant.fp4_act_quant.scalar.parity ........................   Passed    8.53 sec
+        Start 131: quant.swiglu.contract
+167/299 Test #131: quant.swiglu.contract ....................................   Passed    0.35 sec
+        Start 133: quant.expert.parity
+168/299 Test #127: quant.linear.parity ......................................   Passed    1.55 sec
+        Start 134: quant.expert.contract
+169/299 Test #128: quant.linear.contract ....................................   Passed    1.68 sec
+        Start 135: quant.expert.harness
+170/299 Test #134: quant.expert.contract ....................................   Passed    1.85 sec
+        Start 136: quant.expert.parallel
+171/299 Test #133: quant.expert.parity ......................................   Passed    2.84 sec
+        Start 137: quant.compute.parity
+172/299 Test #120: quant.fp8_linear.scalar.parity ...........................   Passed   12.84 sec
+        Start 138: quant.compute.contract
+173/299 Test #138: quant.compute.contract ...................................   Passed    0.55 sec
+        Start 139: quant.compute.add
+174/299 Test #137: quant.compute.parity .....................................   Passed    2.36 sec
+        Start 140: quant.compute.harness
+175/299 Test #101: quant.act_quant.contract .................................   Passed   18.88 sec
+        Start 141: core.ffn.scalar.parity
+176/299 Test #139: quant.compute.add ........................................   Passed    1.37 sec
+        Start 142: core.ffn.scalar.wiring
+177/299 Test #135: quant.expert.harness .....................................   Passed    5.92 sec
+        Start 143: core.ffn.scalar.environment
+178/299 Test #136: quant.expert.parallel ....................................   Passed    4.42 sec
+        Start 144: core.attention.scalar.parity
+179/299 Test #123: quant.shared_expert.parity ...............................   Passed   14.59 sec
+        Start 145: core.attention.scalar.wiring
+180/299 Test #130: quant.swiglu.parity ......................................   Passed    8.23 sec
+        Start 146: core.attention.scalar.environment
+181/299 Test #145: core.attention.scalar.wiring .............................   Passed    0.47 sec
+        Start 147: core.bf16_grouped.scalar.parity
+182/299 Test #108: quant.fp8_dot.parity .....................................   Passed   18.91 sec
+        Start 148: core.bf16_grouped.scalar.environment
+183/299 Test #147: core.bf16_grouped.scalar.parity ..........................   Passed    0.27 sec
+        Start 149: core.attention_output.scalar.parity
+184/299 Test #148: core.bf16_grouped.scalar.environment .....................   Passed    0.29 sec
+        Start 150: core.attention_output.scalar.wiring
+185/299 Test #149: core.attention_output.scalar.parity ......................   Passed    0.47 sec
+        Start 151: core.attention_output.scalar.environment
+186/299 Test #140: quant.compute.harness ....................................   Passed    3.73 sec
+        Start 152: core.rope.scalar.parity_parity
+187/299 Test #150: core.attention_output.scalar.wiring ......................   Passed    0.95 sec
+        Start 153: core.rope.scalar.numeric_parity
+188/299 Test #151: core.attention_output.scalar.environment .................   Passed    1.06 sec
+        Start 154: core.rope.scalar.wiring_parity
+189/299 Test #111: quant.fp8_dot.harness ....................................   Passed   20.51 sec
+        Start 155: core.rope.scalar.environment_parity
+190/299 Test #129: quant.linear.harness .....................................   Passed   11.60 sec
+        Start 156: core.moe.production
+191/299 Test #141: core.ffn.scalar.parity ...................................   Passed    5.83 sec
+        Start 157: core.moe.environment
+192/299 Test  #16: core.attention_projection ................................   Passed   51.60 sec
+        Start 158: core.full_moe.scalar.parity
+193/299 Test #144: core.attention.scalar.parity .............................   Passed    5.04 sec
+        Start 159: core.full_moe.scalar.environment
+194/299 Test #142: core.ffn.scalar.wiring ...................................   Passed    5.17 sec
+        Start 160: core.mhc.scalar.parity
+195/299 Test  #43: attn.reindex_indexer .....................................   Passed   41.30 sec
+        Start 161: core.mhc.scalar.nonlinear
+196/299 Test #154: core.rope.scalar.wiring_parity ...........................   Passed    3.41 sec
+        Start 162: core.mhc.scalar.wiring
+197/299 Test  #72: attn.swa_sublayer ........................................   Passed   40.81 sec
+        Start 163: core.mhc.scalar.environment
+198/299 Test #146: core.attention.scalar.environment ........................   Passed    6.24 sec
+        Start 164: core.compile_flags
+199/299 Test #164: core.compile_flags .......................................   Passed    0.08 sec
+        Start 165: core.router.parity
+200/299 Test #160: core.mhc.scalar.parity ...................................   Passed    3.15 sec
+        Start 166: core.router.environment
+201/299 Test #156: core.moe.production ......................................   Passed    7.66 sec
+        Start 167: core.router.combination
+202/299 Test #166: core.router.environment ..................................   Passed    4.31 sec
+        Start 168: attn.sparse_attention.scalar.parity
+203/299 Test  #22: attn.engram ..............................................   Passed   52.43 sec
+        Start 169: attn.sparse_attention.scalar.math
+204/299 Test  #28: attn.ratio1_index_k ......................................   Passed   50.49 sec
+        Start 170: attn.sparse_attention.scalar.environment
+205/299 Test #169: attn.sparse_attention.scalar.math ........................   Passed    0.19 sec
+        Start 181: attn.engram.scalar.parity
+206/299 Test #162: core.mhc.scalar.wiring ...................................   Passed    6.58 sec
+        Start 182: attn.engram.scalar.environment
+207/299 Test #170: attn.sparse_attention.scalar.environment .................   Passed    0.77 sec
+        Start 183: attn.compressor.scalar.parity
+208/299 Test #181: attn.engram.scalar.parity ................................   Passed    1.02 sec
+        Start 184: attn.compressor.scalar.environment
+209/299 Test #183: attn.compressor.scalar.parity ............................   Passed    0.42 sec
+        Start 185: attn.compressed_kv.scalar.parity
+210/299 Test  #19: core.rope ................................................   Passed   57.87 sec
+        Start 186: attn.compressed_kv.scalar.environment
+211/299 Test #184: attn.compressor.scalar.environment .......................   Passed    0.59 sec
+        Start 187: attn.full_indexer.scalar.parity
+212/299 Test #152: core.rope.scalar.parity_parity ...........................   Passed   13.59 sec
+        Start 188: attn.full_indexer.scalar.environment
+213/299 Test #182: attn.engram.scalar.environment ...........................   Passed    3.16 sec
+        Start 189: attn.compressed_attention.scalar.parity
+214/299 Test #159: core.full_moe.scalar.environment .........................   Passed   12.28 sec
+        Start 190: attn.compressed_attention.scalar.environment
+215/299 Test #165: core.router.parity .......................................   Passed   10.19 sec
+        Start 191: attn.compressed_attention_runtime.scalar.parity
+216/299 Test #185: attn.compressed_kv.scalar.parity .........................   Passed    4.87 sec
+        Start 192: attn.compressed_attention_runtime.scalar.environment
+217/299 Test #157: core.moe.environment .....................................   Passed   14.70 sec
+        Start 193: attn.reuse_compressed_attention.scalar.parity
+218/299 Test #161: core.mhc.scalar.nonlinear ................................   Passed   15.54 sec
+        Start 194: attn.reuse_compressed_attention.scalar.environment
+219/299 Test #163: core.mhc.scalar.environment ..............................   Passed   14.23 sec
+        Start 195: attn.reuse_compressed_attention.ckpt
+220/299 Test #153: core.rope.scalar.numeric_parity ..........................   Passed   19.18 sec
+        Start 196: attn.candidate_indexer.scalar.parity
+221/299 Test #187: attn.full_indexer.scalar.parity ..........................   Passed    7.44 sec
+        Start 197: attn.candidate_indexer.scalar.environment
+222/299 Test #167: core.router.combination ..................................   Passed   10.32 sec
+        Start 198: attn.ratio1_kv.scalar.parity
+223/299 Test #198: attn.ratio1_kv.scalar.parity .............................   Passed    6.22 sec
+        Start 199: attn.ratio1_kv.scalar.environment
+224/299 Test #143: core.ffn.scalar.environment ..............................   Passed   28.56 sec
+        Start 200: attn.reindex_indexer.scalar.parity
+225/299 Test #126: quant.shared_expert.harness ..............................   Passed   37.66 sec
+        Start 201: attn.reindex_indexer.scalar.environment
+226/299 Test #196: attn.candidate_indexer.scalar.parity .....................   Passed   10.32 sec
+        Start 202: attn.ratio1_attention.scalar.parity
+227/299 Test #158: core.full_moe.scalar.parity ..............................   Passed   28.12 sec
+        Start 203: attn.ratio1_attention.scalar.environment
+228/299 Test #195: attn.reuse_compressed_attention.ckpt .....................   Passed   13.36 sec
+        Start 204: attn.ratio1_reuse_attention.scalar.parity
+229/299 Test #168: attn.sparse_attention.scalar.parity ......................   Passed   22.75 sec
+        Start 205: attn.ratio1_reuse_attention.scalar.environment
+230/299 Test #155: core.rope.scalar.environment_parity ......................   Passed   34.43 sec
+        Start 206: attn.reindex_attention.scalar.parity
+231/299 Test #186: attn.compressed_kv.scalar.environment ....................   Passed   26.64 sec
+        Start 207: attn.reindex_attention.scalar.environment
+232/299 Test #103: quant.act_quant.harness ..................................   Passed   61.22 sec
+        Start 208: attn.ratio1_attention_sublayer.scalar.parity
+233/299 Test #244: block.two_layer_forward.contract.environment.round0 ......   Passed  443.30 sec
+        Start 209: attn.ratio1_reuse_attention_runtime.scalar.parity
+234/299 Test #189: attn.compressed_attention.scalar.parity ..................   Passed   28.98 sec
+        Start 210: attn.ratio1_reuse_attention_runtime.scalar.environment
+235/299 Test #200: attn.reindex_indexer.scalar.parity .......................   Passed   18.47 sec
+        Start 211: attn.ratio1_reuse_attention_sublayer.scalar.parity
+236/299 Test #197: attn.candidate_indexer.scalar.environment ................   Passed   26.47 sec
+        Start 212: attn.ratio1_attention_runtime.scalar.parity
+237/299 Test #199: attn.ratio1_kv.scalar.environment ........................   Passed   20.32 sec
+        Start 213: attn.ratio1_attention_runtime.scalar.environment
+238/299 Test #245: block.two_layer_forward.contract.environment.round1 ......   Passed  443.21 sec
+        Start 214: attn.reindex_attention_runtime.scalar.parity
+239/299 Test #201: attn.reindex_indexer.scalar.environment ..................   Passed   20.31 sec
+        Start 215: attn.reindex_attention_runtime.scalar.environment
+240/299 Test #193: attn.reuse_compressed_attention.scalar.parity ............   Passed   31.25 sec
+        Start 216: attn.ratio1_reuse_attention_runtime.ckpt
+241/299 Test #100: quant.act_quant.parity ...................................   Passed   71.24 sec
+        Start 217: attn.engram_lookup.reference
+242/299 Test #217: attn.engram_lookup.reference .............................   Passed    0.05 sec
+        Start 218: attn.engram_lookup.parity
+243/299 Test #188: attn.full_indexer.scalar.environment .....................   Passed   39.78 sec
+        Start 219: attn.engram_lookup.consumer
+244/299 Test #219: attn.engram_lookup.consumer ..............................   Passed    0.25 sec
+        Start 220: attn.engram_lookup.contract
+245/299 Test #220: attn.engram_lookup.contract ..............................   Passed    0.25 sec
+        Start 221: block.swa_block.scalar.consumer
+246/299 Test #246: block.two_layer_forward.contract.environment.round2 ......   Passed  443.80 sec
+        Start 222: block.swa_block.contract.contract
+247/299 Test #216: attn.ratio1_reuse_attention_runtime.ckpt .................   Passed    6.04 sec
+        Start 227: block.swa_block.scalar.contract
+248/299 Test #218: attn.engram_lookup.parity ................................   Passed    7.06 sec
+        Start 230: block.layer1_block.scalar.consumer
+249/299 Test #247: block.two_layer_forward.contract.environment.round3 ......   Passed  442.89 sec
+        Start 231: block.layer1_block.contract.contract
+250/299 Test #204: attn.ratio1_reuse_attention.scalar.parity ................   Passed   32.14 sec
+        Start 232: block.layer1_block.contract.certification
+251/299 Test #232: block.layer1_block.contract.certification ................   Passed    1.53 sec
+        Start 237: block.layer1_block.scalar.contract
+252/299 Test #191: attn.compressed_attention_runtime.scalar.parity ..........   Passed   52.19 sec
+        Start 238: block.layer1_block.scalar.certification
+253/299 Test #238: block.layer1_block.scalar.certification ..................   Passed    4.53 sec
+        Start 241: block.two_layer_forward.scalar.consumer
+254/299 Test #208: attn.ratio1_attention_sublayer.scalar.parity .............   Passed   32.67 sec
+        Start 242: block.two_layer_forward.contract.contract
+255/299 Test #202: attn.ratio1_attention.scalar.parity ......................   Passed   43.74 sec
+        Start 243: block.two_layer_forward.contract.certification
+256/299 Test #209: attn.ratio1_reuse_attention_runtime.scalar.parity ........   Passed   32.38 sec
+        Start 248: block.two_layer_forward.scalar.contract
+257/299 Test #221: block.swa_block.scalar.consumer ..........................   Passed   23.64 sec
+        Start 249: block.two_layer_forward.scalar.certification
+258/299 Test #237: block.layer1_block.scalar.contract .......................   Passed   13.19 sec
+        Start 253: block.ratio1_block.scalar.parity
+259/299 Test #211: attn.ratio1_reuse_attention_sublayer.scalar.parity .......   Passed   35.31 sec
+        Start 254: block.ratio1_block.scalar.contract
+260/299 Test #227: block.swa_block.scalar.contract ..........................   Passed   26.16 sec
+        Start 255: block.ratio1_block.ckpt
+261/299 Test #212: attn.ratio1_attention_runtime.scalar.parity ..............   Passed   36.82 sec
+        Start 259: block.ratio1_reuse_block.ckpt
+262/299 Test #254: block.ratio1_block.scalar.contract .......................   Passed    5.77 sec
+        Start 264: block.decoder_group.contract
+263/299 Test #230: block.layer1_block.scalar.consumer .......................   Passed   31.06 sec
+        Start 273: block.ratio2_block.failure
+264/299 Test #206: attn.reindex_attention.scalar.parity .....................   Passed   54.99 sec
+        Start 280: block.model_io.parity
+265/299 Test #280: block.model_io.parity ....................................   Passed    0.37 sec
+        Start 281: block.model_io.environment
+266/299 Test #281: block.model_io.environment ...............................   Passed    0.29 sec
+        Start 282: block.model_io.ckpt
+267/299 Test #282: block.model_io.ckpt ......................................   Passed    0.09 sec
+        Start 283: block.model_forward.reference
+268/299 Test #283: block.model_forward.reference ............................   Passed    0.23 sec
+        Start 291: artifact.model.contract
+269/299 Test #273: block.ratio2_block.failure ...............................   Passed    7.54 sec
+        Start 293: artifact.cli.smoke
+270/299 Test #293: artifact.cli.smoke .......................................   Passed    0.08 sec
+        Start 294: bb.smoke
+271/299 Test #294: bb.smoke .................................................   Passed    0.00 sec
+        Start 295: bb.version
+272/299 Test #295: bb.version ...............................................   Passed    0.04 sec
+        Start 296: bb.fp_env
+273/299 Test #296: bb.fp_env ................................................   Passed    0.00 sec
+        Start 297: bb.contract.strict
+274/299 Test #297: bb.contract.strict .......................................   Passed    0.00 sec
+        Start 298: bb.contract.fast_control
+275/299 Test #298: bb.contract.fast_control .................................   Passed    0.00 sec
+        Start 299: bb.compile_flags
+276/299 Test #299: bb.compile_flags .........................................   Passed    0.06 sec
+277/299 Test #255: block.ratio1_block.ckpt ..................................   Passed   16.63 sec
+278/299 Test #203: attn.ratio1_attention.scalar.environment .................   Passed   69.23 sec
+279/299 Test #291: artifact.model.contract ..................................   Passed    9.43 sec
+280/299 Test #205: attn.ratio1_reuse_attention.scalar.environment ...........   Passed   68.92 sec
+281/299 Test #249: block.two_layer_forward.scalar.certification .............   Passed   25.61 sec
+282/299 Test #207: attn.reindex_attention.scalar.environment ................   Passed   67.12 sec
+283/299 Test #213: attn.ratio1_attention_runtime.scalar.environment .........   Passed   61.71 sec
+284/299 Test #190: attn.compressed_attention.scalar.environment .............   Passed   93.36 sec
+285/299 Test #214: attn.reindex_attention_runtime.scalar.parity .............   Passed   62.21 sec
+286/299 Test #210: attn.ratio1_reuse_attention_runtime.scalar.environment ...   Passed   67.43 sec
+287/299 Test #243: block.two_layer_forward.contract.certification ...........   Passed   36.93 sec
+288/299 Test #215: attn.reindex_attention_runtime.scalar.environment ........   Passed   67.15 sec
+289/299 Test #248: block.two_layer_forward.scalar.contract ..................   Passed   46.77 sec
+290/299 Test #241: block.two_layer_forward.scalar.consumer ..................   Passed   56.39 sec
+291/299 Test #253: block.ratio1_block.scalar.parity .........................   Passed   54.14 sec
+292/299 Test #259: block.ratio1_reuse_block.ckpt ............................   Passed   51.62 sec
+293/299 Test #194: attn.reuse_compressed_attention.scalar.environment .......   Passed  134.16 sec
+294/299 Test #192: attn.compressed_attention_runtime.scalar.environment .....   Passed  163.58 sec
+295/299 Test #231: block.layer1_block.contract.contract .....................   Passed  159.54 sec
+296/299 Test #222: block.swa_block.contract.contract ........................   Passed  166.73 sec
+297/299 Test #266: block.decoder_group.pos127 ...............................   Passed  1372.24 sec
+298/299 Test #264: block.decoder_group.contract .............................   Passed  237.36 sec
+299/299 Test #242: block.two_layer_forward.contract.contract ................   Passed  391.72 sec
+
+100% tests passed out of 299
+
+Label Time Summary:
+golden    = 26693.08 sec*proc (115 tests)
+
+Total Test time (real) = 1597.74 sec

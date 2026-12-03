@@ -1,0 +1,36 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/cpu-asan-core
+      Start 151: artifact.model_runner.test_shape
+      Start 143: block.model_forward.parity
+      Start 144: block.model_forward.consumer
+      Start 145: block.model_forward.contract.construction
+ 1/14 Test #145: block.model_forward.contract.construction ......   Passed    0.08 sec
+      Start 146: block.model_forward.contract.continuous
+ 2/14 Test #146: block.model_forward.contract.continuous ........   Passed  216.31 sec
+      Start 147: block.model_forward.contract.failure_encoder
+ 3/14 Test #147: block.model_forward.contract.failure_encoder ...   Passed   18.39 sec
+      Start 148: block.model_forward.contract.failure_decoder
+ 4/14 Test #143: block.model_forward.parity .....................   Passed  238.60 sec
+      Start 149: block.model_forward.contract.failure_head
+ 5/14 Test #148: block.model_forward.contract.failure_decoder ...   Passed   62.55 sec
+      Start 139: block.model_io.parity
+ 6/14 Test #139: block.model_io.parity ..........................   Passed    0.38 sec
+      Start 140: block.model_io.environment
+ 7/14 Test #140: block.model_io.environment .....................   Passed    0.43 sec
+      Start 141: block.model_io.ckpt
+ 8/14 Test #141: block.model_io.ckpt ............................   Passed    0.11 sec
+      Start 142: block.model_forward.reference
+ 9/14 Test #142: block.model_forward.reference ..................   Passed    0.22 sec
+      Start 150: artifact.model.contract
+10/14 Test #150: artifact.model.contract ........................   Passed    9.83 sec
+      Start 152: artifact.cli.smoke
+11/14 Test #152: artifact.cli.smoke .............................   Passed    0.50 sec
+12/14 Test #149: block.model_forward.contract.failure_head ......   Passed   86.36 sec
+13/14 Test #151: artifact.model_runner.test_shape ...............   Passed  1508.55 sec
+14/14 Test #144: block.model_forward.consumer ...................   Passed  1807.58 sec
+
+100% tests passed out of 14
+
+Label Time Summary:
+golden    = 9972.61 sec*proc (8 tests)
+
+Total Test time (real) = 1807.59 sec

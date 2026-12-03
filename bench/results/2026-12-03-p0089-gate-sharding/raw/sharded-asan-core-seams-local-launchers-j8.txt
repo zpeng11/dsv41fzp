@@ -1,0 +1,94 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/cpu-asan-core
+      Start  30: attn.swa_attention.scalar.parity.core
+      Start  31: attn.swa_attention.scalar.parity.variants
+      Start 109: block.two_layer_forward.scalar.parity.profiles
+      Start 110: block.two_layer_forward.scalar.parity.variants
+      Start  87: block.swa_block.scalar.parity.profiles
+      Start  88: block.swa_block.scalar.parity.variants
+      Start  98: block.layer1_block.scalar.parity.profiles
+      Start  99: block.layer1_block.scalar.parity.variants
+ 1/43 Test  #88: block.swa_block.scalar.parity.variants ................   Passed  169.97 sec
+      Start 111: block.two_layer_forward.ckpt
+ 2/43 Test  #99: block.layer1_block.scalar.parity.variants .............   Passed  203.77 sec
+      Start  35: attn.swa_sublayer.scalar.parity.core
+ 3/43 Test  #98: block.layer1_block.scalar.parity.profiles .............   Passed  249.64 sec
+      Start  36: attn.swa_sublayer.scalar.parity.variants
+ 4/43 Test #110: block.two_layer_forward.scalar.parity.variants ........   Passed  405.18 sec
+      Start 103: block.two_layer_forward.contract.environment.round0
+ 5/43 Test  #35: attn.swa_sublayer.scalar.parity.core ..................   Passed  201.57 sec
+      Start 104: block.two_layer_forward.contract.environment.round1
+ 6/43 Test  #30: attn.swa_attention.scalar.parity.core .................   Passed  460.30 sec
+      Start 105: block.two_layer_forward.contract.environment.round2
+ 7/43 Test  #87: block.swa_block.scalar.parity.profiles ................   Passed  469.42 sec
+      Start 106: block.two_layer_forward.contract.environment.round3
+ 8/43 Test #111: block.two_layer_forward.ckpt ..........................   Passed  300.84 sec
+      Start  82: block.swa_block.contract.environment.round0
+ 9/43 Test  #36: attn.swa_sublayer.scalar.parity.variants ..............   Passed  221.42 sec
+      Start  83: block.swa_block.contract.environment.round1
+10/43 Test #109: block.two_layer_forward.scalar.parity.profiles ........   Passed  485.81 sec
+      Start  84: block.swa_block.contract.environment.round2
+11/43 Test  #31: attn.swa_attention.scalar.parity.variants .............   Passed  657.96 sec
+      Start  85: block.swa_block.contract.environment.round3
+12/43 Test  #83: block.swa_block.contract.environment.round1 ...........   Passed  658.16 sec
+      Start  92: block.layer1_block.contract.environment.round0
+13/43 Test  #82: block.swa_block.contract.environment.round0 ...........   Passed  659.61 sec
+      Start  93: block.layer1_block.contract.environment.round1
+14/43 Test  #84: block.swa_block.contract.environment.round2 ...........   Passed  659.18 sec
+      Start  94: block.layer1_block.contract.environment.round2
+15/43 Test  #85: block.swa_block.contract.environment.round3 ...........   Passed  659.34 sec
+      Start  95: block.layer1_block.contract.environment.round3
+16/43 Test #104: block.two_layer_forward.contract.environment.round1 ...   Passed  961.25 sec
+      Start  32: attn.swa_attention.scalar.environment.default
+17/43 Test #103: block.two_layer_forward.contract.environment.round0 ...   Passed  962.44 sec
+      Start  33: attn.swa_attention.scalar.environment.down
+18/43 Test #105: block.two_layer_forward.contract.environment.round2 ...   Passed  964.25 sec
+      Start  34: attn.swa_attention.scalar.environment.ftz
+19/43 Test #106: block.two_layer_forward.contract.environment.round3 ...   Passed  961.71 sec
+      Start  37: attn.swa_sublayer.scalar.environment.default
+20/43 Test  #32: attn.swa_attention.scalar.environment.default .........   Passed  229.16 sec
+      Start  38: attn.swa_sublayer.scalar.environment.down
+21/43 Test  #33: attn.swa_attention.scalar.environment.down ............   Passed  230.21 sec
+      Start  39: attn.swa_sublayer.scalar.environment.ftz
+22/43 Test  #34: attn.swa_attention.scalar.environment.ftz .............   Passed  309.32 sec
+      Start   1: core.compile_flags
+23/43 Test   #1: core.compile_flags ....................................   Passed    0.06 sec
+      Start  80: block.swa_block.scalar.consumer
+24/43 Test  #37: attn.swa_sublayer.scalar.environment.default ..........   Passed  325.86 sec
+      Start  81: block.swa_block.contract.contract
+25/43 Test  #93: block.layer1_block.contract.environment.round1 ........   Passed  649.67 sec
+      Start  86: block.swa_block.scalar.contract
+26/43 Test  #92: block.layer1_block.contract.environment.round0 ........   Passed  651.05 sec
+      Start  89: block.layer1_block.scalar.consumer
+27/43 Test  #80: block.swa_block.scalar.consumer .......................   Passed   53.67 sec
+      Start  90: block.layer1_block.contract.contract
+28/43 Test  #94: block.layer1_block.contract.environment.round2 ........   Passed  649.52 sec
+      Start  91: block.layer1_block.contract.certification
+29/43 Test  #91: block.layer1_block.contract.certification .............   Passed    3.16 sec
+      Start  96: block.layer1_block.scalar.contract
+30/43 Test  #96: block.layer1_block.scalar.contract ....................   Passed   33.56 sec
+      Start  97: block.layer1_block.scalar.certification
+31/43 Test  #86: block.swa_block.scalar.contract .......................   Passed   57.81 sec
+      Start 100: block.two_layer_forward.scalar.consumer
+32/43 Test  #97: block.layer1_block.scalar.certification ...............   Passed    9.26 sec
+      Start 101: block.two_layer_forward.contract.contract
+33/43 Test  #89: block.layer1_block.scalar.consumer ....................   Passed   70.82 sec
+      Start 102: block.two_layer_forward.contract.certification
+34/43 Test  #38: attn.swa_sublayer.scalar.environment.down .............   Passed  326.66 sec
+      Start 107: block.two_layer_forward.scalar.contract
+35/43 Test #102: block.two_layer_forward.contract.certification ........   Passed   80.35 sec
+      Start 108: block.two_layer_forward.scalar.certification
+36/43 Test  #95: block.layer1_block.contract.environment.round3 ........   Passed  649.37 sec
+37/43 Test #100: block.two_layer_forward.scalar.consumer ...............   Passed  129.00 sec
+38/43 Test #108: block.two_layer_forward.scalar.certification ..........   Passed   58.50 sec
+39/43 Test #107: block.two_layer_forward.scalar.contract ...............   Passed  121.31 sec
+40/43 Test  #39: attn.swa_sublayer.scalar.environment.ftz ..............   Passed  445.93 sec
+41/43 Test  #81: block.swa_block.contract.contract .....................   Passed  358.14 sec
+42/43 Test  #90: block.layer1_block.contract.contract ..................   Passed  351.35 sec
+43/43 Test #101: block.two_layer_forward.contract.contract .............   Passed  847.50 sec
+
+100% tests passed out of 43
+
+Label Time Summary:
+golden    = 14778.59 sec*proc (29 tests)
+
+Total Test time (real) = 2688.00 sec

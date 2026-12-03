@@ -1,0 +1,12 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/cpu-asan-core
+    Start 151: artifact.model_runner.test_shape
+    Start 143: block.model_forward.parity
+1/2 Test #143: block.model_forward.parity .........   Passed  349.69 sec
+2/2 Test #151: artifact.model_runner.test_shape ...   Passed  1268.91 sec
+
+100% tests passed out of 2
+
+Label Time Summary:
+golden    = 6694.25 sec*proc (2 tests)
+
+Total Test time (real) = 1268.92 sec

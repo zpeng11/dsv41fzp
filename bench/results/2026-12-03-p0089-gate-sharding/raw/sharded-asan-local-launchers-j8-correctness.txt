@@ -1,0 +1,106 @@
+Test project /root/dsv41fzp-p0089-devflow-gate-prompts/build/cpu-asan
+      Start  2: quant.codec.parity
+      Start  3: quant.codec.contract
+      Start  4: quant.codec.harness
+      Start  5: quant.dequant.parity
+      Start  6: quant.dequant.contract
+      Start  7: quant.dequant.multiply
+      Start  8: quant.dequant.harness
+      Start  9: quant.act_quant.parity
+ 1/49 Test  #3: quant.codec.contract .....................   Passed    0.08 sec
+      Start 10: quant.act_quant.contract
+ 2/49 Test  #6: quant.dequant.contract ...................   Passed    0.15 sec
+      Start 11: quant.act_quant.combination
+ 3/49 Test  #7: quant.dequant.multiply ...................   Passed    0.97 sec
+      Start 12: quant.act_quant.harness
+ 4/49 Test #11: quant.act_quant.combination ..............   Passed    1.19 sec
+      Start 13: quant.linear.consumer
+ 5/49 Test #13: quant.linear.consumer ....................   Passed    0.01 sec
+      Start 14: quant.swiglu.consumer
+ 6/49 Test #14: quant.swiglu.consumer ....................   Passed    0.01 sec
+      Start 15: quant.expert.consumer
+ 7/49 Test #15: quant.expert.consumer ....................   Passed    0.01 sec
+      Start 16: quant.fp8_dot.consumer
+ 8/49 Test #16: quant.fp8_dot.consumer ...................   Passed    0.01 sec
+      Start 17: quant.fp8_dot.parity
+ 9/49 Test  #2: quant.codec.parity .......................   Passed    3.03 sec
+      Start 18: quant.fp8_dot.contract
+10/49 Test #18: quant.fp8_dot.contract ...................   Passed    0.36 sec
+      Start 19: quant.fp8_dot.environment
+11/49 Test #19: quant.fp8_dot.environment ................   Passed    0.72 sec
+      Start 20: quant.fp8_dot.harness
+12/49 Test  #4: quant.codec.harness ......................   Passed    4.44 sec
+      Start 21: quant.fp4_act_quant.scalar.consumer
+13/49 Test #21: quant.fp4_act_quant.scalar.consumer ......   Passed    0.01 sec
+      Start 22: quant.fp4_act_quant.scalar.contract
+14/49 Test #22: quant.fp4_act_quant.scalar.contract ......   Passed    0.01 sec
+      Start 23: quant.fp4_act_quant.scalar.environment
+15/49 Test #23: quant.fp4_act_quant.scalar.environment ...   Passed    0.01 sec
+      Start 24: quant.fp4_act_quant.scalar.parity
+16/49 Test  #5: quant.dequant.parity .....................   Passed   10.93 sec
+      Start 25: quant.fp4_act_quant.scalar.harness
+17/49 Test #25: quant.fp4_act_quant.scalar.harness .......   Passed    0.48 sec
+      Start 26: quant.fp8_linear.scalar.consumer
+18/49 Test #26: quant.fp8_linear.scalar.consumer .........   Passed    0.01 sec
+      Start 27: quant.fp8_linear.scalar.contract
+19/49 Test #27: quant.fp8_linear.scalar.contract .........   Passed    0.02 sec
+      Start 28: quant.fp8_linear.scalar.environment
+20/49 Test #28: quant.fp8_linear.scalar.environment ......   Passed    0.07 sec
+      Start 29: quant.fp8_linear.scalar.parity
+21/49 Test  #8: quant.dequant.harness ....................   Passed   11.81 sec
+      Start 31: quant.shared_expert.consumer
+22/49 Test #31: quant.shared_expert.consumer .............   Passed    0.02 sec
+      Start 32: quant.shared_expert.parity
+23/49 Test #24: quant.fp4_act_quant.scalar.parity ........   Passed   12.34 sec
+      Start 33: quant.shared_expert.contract
+24/49 Test #17: quant.fp8_dot.parity .....................   Passed   18.52 sec
+      Start 34: quant.shared_expert.environment
+25/49 Test #33: quant.shared_expert.contract .............   Passed    3.92 sec
+      Start 35: quant.shared_expert.harness
+26/49 Test #29: quant.fp8_linear.scalar.parity ...........   Passed   12.33 sec
+      Start 36: quant.linear.parity
+27/49 Test #34: quant.shared_expert.environment ..........   Passed    4.04 sec
+      Start 37: quant.linear.contract
+28/49 Test #20: quant.fp8_dot.harness ....................   Passed   20.53 sec
+      Start 38: quant.linear.harness
+29/49 Test #32: quant.shared_expert.parity ...............   Passed   14.11 sec
+      Start 39: quant.swiglu.parity
+30/49 Test #36: quant.linear.parity ......................   Passed    3.38 sec
+      Start 40: quant.swiglu.contract
+31/49 Test #40: quant.swiglu.contract ....................   Passed    0.62 sec
+      Start 42: quant.expert.parity
+32/49 Test #37: quant.linear.contract ....................   Passed    5.15 sec
+      Start 43: quant.expert.contract
+33/49 Test #42: quant.expert.parity ......................   Passed    5.64 sec
+      Start 44: quant.expert.harness
+34/49 Test #39: quant.swiglu.parity ......................   Passed    8.76 sec
+      Start 45: quant.expert.parallel
+35/49 Test #43: quant.expert.contract ....................   Passed    6.35 sec
+      Start 46: quant.compute.parity
+36/49 Test #44: quant.expert.harness .....................   Passed    6.05 sec
+      Start 47: quant.compute.contract
+37/49 Test #38: quant.linear.harness .....................   Passed   15.71 sec
+      Start 48: quant.compute.add
+38/49 Test #47: quant.compute.contract ...................   Passed    1.76 sec
+      Start 49: quant.compute.harness
+39/49 Test #46: quant.compute.parity .....................   Passed    6.69 sec
+      Start 30: quant.fp8_linear.scalar.harness
+40/49 Test #45: quant.expert.parallel ....................   Passed    7.93 sec
+      Start  1: quant.compile_flags
+41/49 Test  #1: quant.compile_flags ......................   Passed    0.04 sec
+42/49 Test #30: quant.fp8_linear.scalar.harness ..........   Passed    0.56 sec
+43/49 Test #48: quant.compute.add ........................   Passed    3.24 sec
+      Start 41: quant.swiglu.harness
+44/49 Test #49: quant.compute.harness ....................   Passed    5.21 sec
+45/49 Test #35: quant.shared_expert.harness ..............   Passed   37.42 sec
+46/49 Test #12: quant.act_quant.harness ..................   Passed   71.44 sec
+47/49 Test #41: quant.swiglu.harness .....................   Passed   32.03 sec
+48/49 Test #10: quant.act_quant.contract .................   Passed   99.23 sec
+49/49 Test  #9: quant.act_quant.parity ...................   Passed  163.47 sec
+
+100% tests passed out of 49
+
+Label Time Summary:
+golden    =  96.08 sec*proc (1 test)
+
+Total Test time (real) = 163.47 sec
