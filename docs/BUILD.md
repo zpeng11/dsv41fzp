@@ -2,7 +2,7 @@
 
 本页归档 C++ 构建契约、操作命令、支持环境与测试运行入口；数值规格见 [QUANT](QUANT.md)、[FFN](FFN.md)、[ATTENTION](ATTENTION.md)、[BLOCK](BLOCK.md)。
 
-**来源标记**：**[D]** D0005/D0007/D0013/D0016/D0017/D0018/D0019 决策 · **[代码]** 本仓构建文件（`CMakeLists.txt`、`CMakePresets.json`、`cmake/`、`tests/CMakeLists.txt`）· **[实测]** 下述支持环境中的实测结果。
+**来源标记**：**[D]** D0005/D0007/D0013/D0016/D0017/D0018/D0019/D0065 决策 · **[代码]** 本仓构建文件（`CMakeLists.txt`、`CMakePresets.json`、`cmake/`、`tests/CMakeLists.txt`）· **[实测]** 下述支持环境中的实测结果。
 
 ## 1. 支持环境
 
@@ -60,7 +60,9 @@ build/cpu-release/src/program/df_model_run \
   --tokens 3 --capacity 3 --generate 2 --logits <new-logits.bin>
 ```
 
-`--tokens` 为逗号分隔的十进制 token id；`--generate` 为提示序列后的额外贪心回喂次数，容量覆盖两者总步数。stdout 每步输出一行 JSON：`position` 为执行后的 1-based 位置，另含 `token_id` 与 `greedy_token`。可选 `--logits` 向新文件依次写入每步完整词表的 little-endian uint32 位模式，无文件头；已有文件拒绝覆盖。运行失败写 stderr 并非零退出。[代码]
+`--tokens` 为逗号分隔的十进制 token id；`--generate` 为提示序列后的额外回喂次数，容量覆盖两者总步数。stdout 每步输出一行 JSON：`position` 为执行后的 1-based 位置，另含 `token_id` 与 `greedy_token`（启用采样时附加 `sampled_token`）。可选 `--stop-token-id ID[,ID...]` 命中即停不回喂；可选 `--temperature`、`--top-p`、`--top-k`、`--seed` 启用确定性采样（`temperature=0` 或 `top_k=1` 走贪心快路径）。可选 `--logits` 向新文件依次写入每步完整词表的 little-endian uint32 位模式，无文件头；已有文件拒绝覆盖。运行失败写 stderr 并非零退出。[代码]
+
+常驻 IPC 模式 `df_model_run --serve-stdio --checkpoint <snapshot> --engram-tables <engram_tables.bin> --capacity N` 与一次性参数互斥：加载 `ModelArtifact` 一次后输出 `df_model_run.stdio/1` 协议 `ready` 握手（含构建版本/SHA/dirty 与 `capabilities.trace_hooks` 扩展位），按 NDJSON 处理 `ping`、`reset`、`generate`（支持 `reset:true/false`、采样、`stop_token_ids`、`profile` 与 `extensions`）、相邻步非阻塞 `cancel` 与 `shutdown`/EOF。契约见 [D0065](../plan/decisions/d0065-sampling-scaled-overflow.md)（继承 D0064；非有限 FP64 缩放时改用原始 logits 中心化权重，保留并列最大值抽样）。[D][代码]（P0088）
 
 ### 3.2 CPU FP4 专家行并行
 
@@ -79,7 +81,7 @@ DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 ### 3.3 文本连续生成与 CPU 测量
 
-`tools/text_generate.py` 复用 §7.5 文本 codec，将原始文本或聊天消息接到 `df_model_run`。文本入口的 `--generate N` 表示 **N 个输出 token**（至少 1）；它将底层回喂次数设为 `N-1`，容量至少为 `prompt token 数 + N - 1`。最后一个 prompt 位置的预测是首个输出，之前的预测仅保留在 `steps`。固定步数运行，不因 EOS 提前停止。[代码]（P0083）
+`tools/text_generate.py` 复用 §7.5 文本 codec，将原始文本或聊天消息接到 `df_model_run`。文本入口的 `--generate N` 表示 **N 个输出 token**（至少 1）；它将底层回喂次数设为 `N-1`，容量至少为 `prompt token 数 + N - 1`。最后一个 prompt 位置的预测是首个输出，之前的预测仅保留在 `steps`。默认固定步数运行，不因 EOS 提前停止。[代码]（P0083）
 
 ```bash
 python3 tools/text_generate.py \
@@ -90,7 +92,7 @@ python3 tools/text_generate.py \
   --metrics <new-metrics.json> --logits <new-logits.bin>
 ```
 
-`--text`、`--text-file`、`--messages` 三选一；文件参数接受 `-` 读取 stdin，聊天选项沿用 codec。stdout 单个 JSON 包含原始输入、`prompt_token_ids`、`generated_token_ids`、`generated_text`、所有步骤及底层命令；解码跳过特殊 token，原始 ID 始终保留。子进程失败或步骤协议不完整时非零退出。[代码]
+`--text`、`--text-file`、`--messages` 三选一；文件参数接受 `-` 读取 stdin，聊天选项沿用 codec。默认固定步数贪心运行；可选 `--stop-on-eos` 按 tokenizer 的 EOS 提前停步，可选 `--temperature`、`--top-p`、`--top-k`、`--seed` 透传至 `df_model_run`。stdout 单个 JSON 包含原始输入、`prompt_token_ids`、`generated_token_ids`、`generated_text`、所有步骤及底层命令；解码跳过特殊 token，原始 ID 始终保留。子进程失败或步骤协议不完整时非零退出。[代码]
 
 `df_model_run --metrics FILE` 独占创建 JSON 文件，以 steady clock 分开记录 artifact/lookup/session 初始化、prompt 消费、后续回喂及逐步 Engram 供行/模型计算/输出时间；`peak_rss_kib` 为 Linux 进程峰值 RSS。首个输出的计算包含在 prompt 时间中，generation 时间仅含后续回喂；加载期只读映射的缺页成本可能落在计算期。[代码]
 
@@ -241,6 +243,8 @@ ctest --preset cpu-debug -R '^tools\.text_codec$' --output-on-failure --no-tests
 默认 thinking、effort high、丢弃历史推理、添加 BOS 与适用的生成前缀；存在非空工具定义时保留全部历史推理。`--no-drop-thinking` 保留历史推理，`--no-generation-prompt` 关闭末尾生成前缀。effort 接受 1–100 或 low/high/max，遵循官方 `encoding.py` 文本规则。JSON 编码输出可换 `--ids-format csv`；`decode` 默认保留特殊 token，`--skip-special-tokens` 按 tokenizer 工件的特殊标记跳过。文件输入用 `-` 读取标准输入，解码输出不额外添加换行。[代码]
 
 `parse` 无需 tokenizer，输入为生成前缀之后的完整 completion：thinking 模式须含 `</think>`，正文须以 EOS 结束，完整 DSML 调用块可省 EOS；解析前解码须保留特殊 token。输出 JSON 含 `role`、`content`、`reasoning_content` 与 OpenAI `tool_calls`，函数参数为 JSON 字符串，namespace 单列。不生成调用 ID。无参数调用可解析；残缺标签、重复参数、非法非字符串 JSON、尾随内容与错误输入以 CLI 退出码 2 拒绝。多模态与其他未支持消息字段保持拒绝。[代码]
+
+P0088 服务与常驻协议入口：`python3 -m serve.server --runner <df_model_run> --checkpoint <snapshot> --engram-tables <engram_tables.bin> --tokenizer <tokenizer.json> --capacity N [--host 127.0.0.1 --port 8000 --max-queue 4]`，仅依赖 Python 标准库与 §2 的 `tokenizers==0.22.1`，提供 `POST /v1/chat/completions`（非流式/SSE 流式、默认采样按 [MODEL §5](MODEL.md#5-采样建议官方) 设 `temperature=1.0, top_p=0.95`、`reasoning_content`、DSML `tool_calls`、文本 `stop` 截断与取消、队满 HTTP 429）、`GET /v1/models`、`GET /health` 与 `GET /metrics`（JSON/`?format=prometheus`）。SSE 写入超时为 5 s；写失败或静默断连触发取消，请求线程排空 runner 至终态后才释放单序列所有权，无法恢复同步时关闭 runner 并标记 unhealthy；静默断连由独立监视线程检测，取消在模型相邻步之间生效。定向入口为 `-R '^(serve\.unit|tools\.text_codec|artifact\.(sampler\.parity|cli\.smoke|serve_stdio\.(protocol|cancel_cli)|model_runner\.test_shape))$'`；全部 `artifact.*` 进入 `cpu-asan-core`。[代码]
 
 ### 7.6 构建期生成物
 

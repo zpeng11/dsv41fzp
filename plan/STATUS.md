@@ -17,9 +17,10 @@
 
 - 文本连续生成：`tools/text_generate.py` 接通编码、运行器与解码；两 prompt + 两回喂完整 logits parity、真实文本闭环与 CPU 分项基线通过（[P0083](p0083-text-generation-baseline.md)），复现见 [BUILD §3.3](../docs/BUILD.md#33-文本连续生成与-cpu-测量)。
 
+- 常驻模型与服务闭环：`df_model_run --serve-stdio` 复用模型加载，支持会话重置/续跑、确定性采样、EOS/文本 stop 与取消；纯标准库 HTTP/SSE 提供 OpenAI 文本聊天、reasoning/DSML 工具调用及健康/指标入口。Debug/Release 各 307 项与 artifact ASan 6 项通过（[P0088](p0088-runner-serving-loop.md)），契约与入口见 [BUILD §3.1](../docs/BUILD.md#31-token-id-模型运行器)、[§7.5](../docs/BUILD.md#75-按领域)。
+
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
-| [P0088 — 常驻模型运行器、确定性采样/早停与最小 OpenAI 兼容服务闭环](p0088-runner-serving-loop.md) | active | 实现常驻 `--serve-stdio`、确定性采样/早停与 `serve/` HTTP/SSE 闭环；D0065 accepted 继承 D0064（superseded），补充采样缩放溢出边界 |
