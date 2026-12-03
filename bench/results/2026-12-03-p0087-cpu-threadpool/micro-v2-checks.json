@@ -1,0 +1,66 @@
+{
+  "plan": "P0087",
+  "script_sha256": "72d4b078a786c55e29a1e4e0dc55dc9beb485d54a00c3b879c6ea2b289079ac4",
+  "checks": [
+    {
+      "optimized": false,
+      "case": "valid",
+      "returncode": 0,
+      "passed": true
+    },
+    {
+      "optimized": false,
+      "case": "empty",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": false,
+      "case": "truncated",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": false,
+      "case": "mismatch",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": false,
+      "case": "drift",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": true,
+      "case": "valid",
+      "returncode": 0,
+      "passed": true
+    },
+    {
+      "optimized": true,
+      "case": "empty",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": true,
+      "case": "truncated",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": true,
+      "case": "mismatch",
+      "returncode": 1,
+      "passed": true
+    },
+    {
+      "optimized": true,
+      "case": "drift",
+      "returncode": 1,
+      "passed": true
+    }
+  ]
+}

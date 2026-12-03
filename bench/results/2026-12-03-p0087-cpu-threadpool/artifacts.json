@@ -1,0 +1,688 @@
+{
+  "plan": "P0087",
+  "version": "0.1.86+dirty",
+  "git_sha": "1e92df3c57a27b06339aee3ddfc7fe1805443be4",
+  "dirty": true,
+  "records": [
+    {
+      "name": "abba3",
+      "raw_directory": "/root/dsv41fzp-p0087-cpu-threadpool-parallel/scratch/p0087-measure-20261203-abba3",
+      "artifacts": [
+        {
+          "name": "manifest.json",
+          "bytes": 57289,
+          "sha256": "466a54fef97725ed948ce6f941ee46f6a25525fb120a66853c48a1dfd80ef0b9"
+        },
+        {
+          "name": "off1.json",
+          "bytes": 1023,
+          "sha256": "cc52bdca447155f1c38cd9f274d7934b79dc1d4495175a6765c13aa34346e8f5"
+        },
+        {
+          "name": "off1.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "off1.metrics.json",
+          "bytes": 864,
+          "sha256": "0f2125591de7c7d763b3ec2efb652c93779e044e7ee272d985f57f45949da885"
+        },
+        {
+          "name": "off1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "off2.json",
+          "bytes": 1023,
+          "sha256": "5e2cda33a0a4915e853ea57892a2a0b17973575d74d292daa576c3bd905d11e3"
+        },
+        {
+          "name": "off2.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "off2.metrics.json",
+          "bytes": 864,
+          "sha256": "6679a7f7e48be1fe86929433c0d837248b57b4d2ced6c1d59fa908b4ca19c444"
+        },
+        {
+          "name": "off2.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "on1.json",
+          "bytes": 1021,
+          "sha256": "3a2425b7848fc6b17dde6e4b4760d74665ad0d911972ce11c0deebf0a5a155fc"
+        },
+        {
+          "name": "on1.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "on1.metrics.json",
+          "bytes": 864,
+          "sha256": "79c7382b916d120cae671d9824171728c0388b11968eba77ca92bb2c9a3baa69"
+        },
+        {
+          "name": "on1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "on2.json",
+          "bytes": 1021,
+          "sha256": "bf8567fdb824aa8fb7708f21cde74e4461441455ff0117396112873b6bf67102"
+        },
+        {
+          "name": "on2.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "on2.metrics.json",
+          "bytes": 864,
+          "sha256": "e4c5a744366b250e1f7e8ade51311e141b7d44e44019c93219f9306b4f793c31"
+        },
+        {
+          "name": "on2.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "name": "abba29",
+      "raw_directory": "/root/dsv41fzp-p0087-cpu-threadpool-parallel/scratch/p0087-measure-20261203-abba29",
+      "artifacts": [
+        {
+          "name": "manifest.json",
+          "bytes": 57309,
+          "sha256": "b5a31e4105116e292a034d0d0f91c83f83ae815260c64fbd7d3611c36a0cf837"
+        },
+        {
+          "name": "off1.json",
+          "bytes": 1025,
+          "sha256": "37de2e89cba4d992a7b8857fcaa262444cb26235a90e39af29730ebbbe5e6bae"
+        },
+        {
+          "name": "off1.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "off1.metrics.json",
+          "bytes": 864,
+          "sha256": "39242fcf8f8f9501962f7fdb3fb268aa7711fd7a7c992855d7863a7938bd4cae"
+        },
+        {
+          "name": "off1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "off2.json",
+          "bytes": 1025,
+          "sha256": "e08d218d412940b5abaa033c82a73569570e313c48eef878121ca093124bbe9c"
+        },
+        {
+          "name": "off2.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "off2.metrics.json",
+          "bytes": 864,
+          "sha256": "27969efc9821c349e83627b88b0a08c0d5d43b2f9b6eb2deeadf3650473a6b45"
+        },
+        {
+          "name": "off2.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "on1.json",
+          "bytes": 1023,
+          "sha256": "196b659980485e2316b1efa4e517cbbec18351e08abecbf1fb7739c1524f91ca"
+        },
+        {
+          "name": "on1.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "on1.metrics.json",
+          "bytes": 858,
+          "sha256": "a25d6de6da6d4dd52cd54a9a48d89a4e64d8cfc2de69e836296c0b377aa5250d"
+        },
+        {
+          "name": "on1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "on2.json",
+          "bytes": 1023,
+          "sha256": "edf085feb7bf5c44d7e26c613c6558cd94580212203afdc432d66be6a20133aa"
+        },
+        {
+          "name": "on2.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "on2.metrics.json",
+          "bytes": 858,
+          "sha256": "568fda33c410fd27ab1149ad7cfd61aa4d0cd3729ca409e04dd8d5e9e8d9e5ce"
+        },
+        {
+          "name": "on2.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "name": "abba58",
+      "raw_directory": "/root/dsv41fzp-p0087-cpu-threadpool-parallel/scratch/p0087-measure-20261203-abba58",
+      "artifacts": [
+        {
+          "name": "manifest.json",
+          "bytes": 57307,
+          "sha256": "2acbe0e05dab83c0c8f481a28f6e2fbb30d150da2b77cae18c49de8e2d25515e"
+        },
+        {
+          "name": "off1.json",
+          "bytes": 1025,
+          "sha256": "b867bacf96143f91f698875d046609256c821b87bfcd8d0aa0c9377ef8ea47de"
+        },
+        {
+          "name": "off1.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "off1.metrics.json",
+          "bytes": 864,
+          "sha256": "6367a9aab3df75c8e1719cf7da0434bc6127276d190998bbcdabce3d910436a0"
+        },
+        {
+          "name": "off1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "off2.json",
+          "bytes": 1025,
+          "sha256": "364f3e930ea91c40d6c821f86db5bf9218e6109a316258277a66b7fee3b4a31a"
+        },
+        {
+          "name": "off2.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "off2.metrics.json",
+          "bytes": 864,
+          "sha256": "f333c70e9c49d076db82d465204c27cafc824d3451a78cbd9bf564e4435b71a2"
+        },
+        {
+          "name": "off2.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "on1.json",
+          "bytes": 1023,
+          "sha256": "a0f4044fff96994770bcf7da591542a7d2637b09e298fb960e3fecd11d63079d"
+        },
+        {
+          "name": "on1.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "on1.metrics.json",
+          "bytes": 858,
+          "sha256": "b5b7d3e0f54212f18e18d43bd6c1bfcb230179f1639ce32c1f118a7982ece285"
+        },
+        {
+          "name": "on1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "on2.json",
+          "bytes": 1023,
+          "sha256": "beb75abe45aec42dbd6d51a211243382458f240125bb5c080e964bc072deeaa4"
+        },
+        {
+          "name": "on2.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "on2.metrics.json",
+          "bytes": 858,
+          "sha256": "723bfb8a3be9442d6d9fdc604ea1bb652718295c8daad49ae62fa2f7a5be2535"
+        },
+        {
+          "name": "on2.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "name": "profile58",
+      "raw_directory": "/root/dsv41fzp-p0087-cpu-threadpool-parallel/scratch/p0087-measure-20261203-profile58",
+      "artifacts": [
+        {
+          "name": "manifest.json",
+          "bytes": 47019,
+          "sha256": "d3342eaaeb14b28fcd3612b08041a115dd008aec657e2151c37cd888c0ddaecb"
+        },
+        {
+          "name": "profile.json",
+          "bytes": 1037,
+          "sha256": "0a349cbf7a91d2b492718d3f90f3130847c86b0430545d17e84da786ee5c6dc5"
+        },
+        {
+          "name": "profile.logits.bin",
+          "bytes": 2068480,
+          "sha256": "12f3a212d19e884ce512bed473e4616e2dd2ba5c6c636e2b0633c9e5593cb3a5"
+        },
+        {
+          "name": "profile.metrics.json",
+          "bytes": 59990,
+          "sha256": "ea141aabf9d8cbc561bada4dbae4e3b23df79aa3c67e46915aaff9d1db468d81"
+        },
+        {
+          "name": "profile.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "name": "micro",
+      "raw_directory": "/root/dsv41fzp-p0087-cpu-threadpool-parallel/scratch/p0087-micro-20261203",
+      "artifacts": [
+        {
+          "name": "compute-w1-pool0.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w1-pool0.json",
+          "bytes": 256,
+          "sha256": "2c145c8608c98fd5347a7bf24683d7c509d8d55f4577623b85b4894870fdd84c"
+        },
+        {
+          "name": "compute-w1-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w1-pool1.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w1-pool1.json",
+          "bytes": 255,
+          "sha256": "fa0681712b7dfca8729b062f805330d0fafea285c6d1a378707c3aa09bbe0df8"
+        },
+        {
+          "name": "compute-w1-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w16-pool0.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w16-pool0.json",
+          "bytes": 280,
+          "sha256": "1a3e134b080fb4bca7fd2672e0276c33480354469db4e8a44611311593cdb885"
+        },
+        {
+          "name": "compute-w16-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w16-pool1.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w16-pool1.json",
+          "bytes": 281,
+          "sha256": "db86a22d6ed5cf0fe80c238625e20626675d59819361f6181c7c4a68288a61fe"
+        },
+        {
+          "name": "compute-w16-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w29-pool0.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w29-pool0.json",
+          "bytes": 281,
+          "sha256": "4d5a1fd3d0501aca7e03fd60858f63e41844e66faf26905411dde361add99787"
+        },
+        {
+          "name": "compute-w29-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w29-pool1.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w29-pool1.json",
+          "bytes": 280,
+          "sha256": "bebe47bc85526834460ce686e6a1142ca4d7f5a00b5e5b74da8cb59b3ea03e98"
+        },
+        {
+          "name": "compute-w29-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w3-pool0.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w3-pool0.json",
+          "bytes": 257,
+          "sha256": "aa9da45e087eb03613ec07dfe44612d9aae34c2da9e6d67381111b7b20743a3a"
+        },
+        {
+          "name": "compute-w3-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w3-pool1.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w3-pool1.json",
+          "bytes": 257,
+          "sha256": "d2626b0f02069f8ef01e4bb8f74924352482bae1e1b77a3e8ef28a2c483f049f"
+        },
+        {
+          "name": "compute-w3-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w58-pool0.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w58-pool0.json",
+          "bytes": 281,
+          "sha256": "35cb91e7657347e869f921c83f0086ffa6fa645c5a9ba59542713f41a58d565c"
+        },
+        {
+          "name": "compute-w58-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w58-pool1.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w58-pool1.json",
+          "bytes": 301,
+          "sha256": "ffd6f3b5e55b4673d9213d71ffbf304bec413b00ee21bcabfc5c977e37b9c71f"
+        },
+        {
+          "name": "compute-w58-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w8-pool0.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w8-pool0.json",
+          "bytes": 280,
+          "sha256": "2203326a603ef4ecac9a9e089c601cd237deab55a774ffd09aa3a61101cea7f9"
+        },
+        {
+          "name": "compute-w8-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "compute-w8-pool1.bin",
+          "bytes": 32768,
+          "sha256": "3bbe708667b3c36dc2700cd69dade14d0f3b1205abcdb25843db4de9c545efb6"
+        },
+        {
+          "name": "compute-w8-pool1.json",
+          "bytes": 279,
+          "sha256": "1d73d05c28cd250bf3f61fa267b93757d72835338d499bfcad138170575fc078"
+        },
+        {
+          "name": "compute-w8-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-bench",
+          "bytes": 53288,
+          "sha256": "768a649c17118489f777f689913ec101fad989aac070aa43663b2c86dba5d44d"
+        },
+        {
+          "name": "dispatch-w1-pool0.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w1-pool0.json",
+          "bytes": 258,
+          "sha256": "f67b96de6649651cc6d7922b5a28fc4eb153167a086072603bfa976a2a092656"
+        },
+        {
+          "name": "dispatch-w1-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w1-pool1.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w1-pool1.json",
+          "bytes": 254,
+          "sha256": "8f2e59e67b6ff37550c187d6aaf6aa7c3077b2eed267a53d26b7980183a6f665"
+        },
+        {
+          "name": "dispatch-w1-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w16-pool0.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w16-pool0.json",
+          "bytes": 301,
+          "sha256": "1110c022f69014f0a1af058996e2d9812382583440e5d27679c06de24dd9b760"
+        },
+        {
+          "name": "dispatch-w16-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w16-pool1.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w16-pool1.json",
+          "bytes": 254,
+          "sha256": "d733b332f778bcbbc67f29ebc5b0bd9d0e541346bec2854f0a1b5367117deed7"
+        },
+        {
+          "name": "dispatch-w16-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w29-pool0.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w29-pool0.json",
+          "bytes": 301,
+          "sha256": "da2d49d29be72c2b2b3525d69a32a031bd56afe89271f7b411774ecf1de71c6b"
+        },
+        {
+          "name": "dispatch-w29-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w29-pool1.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w29-pool1.json",
+          "bytes": 258,
+          "sha256": "179aeac2da9e6edb44e62169469acdbdabbd0919eb7b1d9099aaaf0e3590ac2f"
+        },
+        {
+          "name": "dispatch-w29-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w3-pool0.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w3-pool0.json",
+          "bytes": 279,
+          "sha256": "2a5a0a5daae53f29ca4882673cc8bc45a0d9e2d73fa4a0b50f3a6fc5cc4c7b1c"
+        },
+        {
+          "name": "dispatch-w3-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w3-pool1.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w3-pool1.json",
+          "bytes": 258,
+          "sha256": "697168836c083f65d7212fc8373babdd40a42e6c1bba1ffb7a6d31cd2e57585e"
+        },
+        {
+          "name": "dispatch-w3-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w58-pool0.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w58-pool0.json",
+          "bytes": 277,
+          "sha256": "7b400a6e279f0b6312a913baf5d4ec15bf9480efe2c41d5a4738c94e5dde439e"
+        },
+        {
+          "name": "dispatch-w58-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w58-pool1.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w58-pool1.json",
+          "bytes": 285,
+          "sha256": "ffdc39ad2d954fb403622b21d8b059ce3d53484c539c23360614e50fe15bbedf"
+        },
+        {
+          "name": "dispatch-w58-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w8-pool0.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w8-pool0.json",
+          "bytes": 303,
+          "sha256": "b4e9ad1141402e6ea4ed1e5b0148d2f23d2b36647a7ebf2e48e5657caa232fe6"
+        },
+        {
+          "name": "dispatch-w8-pool0.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "dispatch-w8-pool1.bin",
+          "bytes": 32768,
+          "sha256": "e412407f647fe5760b6597a33979651ebc8f51c4fbe5ccb963ad662fe47d5e07"
+        },
+        {
+          "name": "dispatch-w8-pool1.json",
+          "bytes": 258,
+          "sha256": "3369a1494f1f6d0c6ba671ece6204ca66a9cc91b9b5395c55ee3572127101538"
+        },
+        {
+          "name": "dispatch-w8-pool1.stderr",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "manifest.json",
+          "bytes": 36694,
+          "sha256": "1e5bb4ca1781f089ad0c468b3e676849cac7c984b86faf285b3fe5c82049fcb3"
+        }
+      ]
+    }
+  ]
+}

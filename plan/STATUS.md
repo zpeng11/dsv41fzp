@@ -16,10 +16,10 @@
 - 文本工具：`tools/text_codec.py` 支持原始文本/文本聊天编码及 token-id 解码（[P0081](p0081-text-codec.md)）；DSML 工具定义、调用历史、结果编码与完整 completion 解析通过官方固定字节/token、CLI 及小尺寸生成消费验证（[P0086](p0086-dsml-tool-codec.md)），调用见 [BUILD §7.5](../docs/BUILD.md#75-按领域)。
 
 - 文本连续生成：`tools/text_generate.py` 接通编码、运行器与解码；两 prompt + 两回喂完整 logits parity、真实文本闭环与 CPU 分项基线通过（[P0083](p0083-text-generation-baseline.md)），复现见 [BUILD §3.3](../docs/BUILD.md#33-文本连续生成与-cpu-测量)。
+- CPU 常驻线程池与多核扩展：`df_platform` 常驻池、sysfs 物理核/NUMA 亲和及 `head`/`attention_body`/`shared_expert`/`engram` 默认关闭行/头并行已交付；全开关 C++ scalar 逐位对照、ASan 零泄漏及 ENV-A 58 核 4.77× 收益通过（[P0087](p0087-cpu-threadpool-parallel.md)，[测量](../bench/results/2026-12-03-p0087-cpu-threadpool/README.md)）。
 
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0087 — CPU 常驻线程池、多核扩展与剩余计算热点并行化](p0087-cpu-threadpool-parallel.md) | active | 收尾回归与 Option A 后置测量归档 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
