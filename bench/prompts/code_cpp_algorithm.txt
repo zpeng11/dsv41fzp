@@ -1,0 +1,15 @@
+Review this C++20 implementation of lower_bound over a sorted span:
+
+std::size_t first_at_least(std::span<const int> values, int target) {
+    std::size_t lo = 0, hi = values.size();
+    while (lo < hi) {
+        const auto mid = (lo + hi) / 2;
+        if (values[mid] < target) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
+Explain which input can make the loop fail to advance, then give a corrected
+implementation with an overflow-safe midpoint. Include tests for an empty
+span, duplicate values, and a target larger than every element.

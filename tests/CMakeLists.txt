@@ -120,4 +120,6 @@ df_add_python_test(tools.check_compile_flags "${PROJECT_SOURCE_DIR}/tests/tools/
 df_add_python_test(tools.ckpt_inventory "${PROJECT_SOURCE_DIR}/tests/tools/test_ckpt_inventory.py")
 df_add_python_test(tools.engram_tables "${PROJECT_SOURCE_DIR}/tests/tools/test_engram_tables.py")
 df_add_python_test(tools.text_codec "${PROJECT_SOURCE_DIR}/tests/tools/test_text_codec.py")
+
+df_add_python_test(tools.bench_prompts "${PROJECT_SOURCE_DIR}/tests/tools/test_bench_prompts.py")
 df_add_python_test(tools.ref_cache "${PROJECT_SOURCE_DIR}/tests/tools/test_ref_cache.py")

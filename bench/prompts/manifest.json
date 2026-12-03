@@ -1,0 +1,113 @@
+{
+  "schema": "df.bench.prompts.manifest/1",
+  "version": 1,
+  "created": "2026-12-02",
+  "prompts": [
+    {
+      "id": "short_text_hello",
+      "category": "short_text",
+      "path": "short_text_hello.txt",
+      "format": "raw_text",
+      "bytes": 11,
+      "sha256": "64ec88ca00b268e5ba1a35678a1b5316d212f4f366b2477232534a8aeca37f3c",
+      "codec_options": {},
+      "expected_checks": {
+        "baseline_anchor": "P0083",
+        "min_tokens": 1
+      }
+    },
+    {
+      "id": "short_text_zh",
+      "category": "short_text",
+      "path": "short_text_zh.txt",
+      "format": "raw_text",
+      "bytes": 253,
+      "sha256": "88535f0b84f5bae06a6e3c48cfa664f0f07c318cf97290a7b29f5adaa86c65bc",
+      "codec_options": {},
+      "expected_checks": {
+        "min_tokens": 1
+      }
+    },
+    {
+      "id": "code_cpp_algorithm",
+      "category": "code",
+      "path": "code_cpp_algorithm.txt",
+      "format": "raw_text",
+      "bytes": 551,
+      "sha256": "bfbdddf21aca5e09a0e92e20e22fb7951bb1d1dc8258d1c7d537a08121517bd8",
+      "codec_options": {},
+      "expected_checks": {
+        "min_tokens": 1
+      }
+    },
+    {
+      "id": "chat_multi_turn",
+      "category": "multi_turn_chat",
+      "path": "chat_multi_turn.json",
+      "format": "chat_messages",
+      "bytes": 631,
+      "sha256": "deff21afb78f277ac8e5500d84039390c3c27d6897c635f418fcc7cf2d3508e5",
+      "codec_options": {
+        "thinking_mode": "thinking",
+        "reasoning_effort": "high",
+        "drop_thinking": true,
+        "add_generation_prompt": true,
+        "add_bos": true
+      },
+      "expected_checks": {
+        "min_tokens": 1,
+        "omitted_reasoning": "Compare the two figures before drafting the summary."
+      }
+    },
+    {
+      "id": "chat_dsml_tools",
+      "category": "dsml_tool_call",
+      "path": "chat_dsml_tools.json",
+      "format": "chat_messages",
+      "bytes": 2350,
+      "sha256": "115a490da3c58c5442e52b883a6115df4333403456349b831873ec1f3398e290",
+      "codec_options": {
+        "thinking_mode": "thinking",
+        "reasoning_effort": "high",
+        "drop_thinking": true,
+        "add_generation_prompt": true,
+        "add_bos": true
+      },
+      "expected_checks": {
+        "min_tokens": 1,
+        "expect_dsml_tools": true,
+        "tool_namespace": "registry",
+        "tool_name": "lookup_readings",
+        "tool_arguments": {
+          "station": "Alder Quay",
+          "limit": 3,
+          "include_archived": false,
+          "tags": [
+            "reading",
+            "rain"
+          ],
+          "range": {
+            "start": "09:00",
+            "end": "11:00"
+          }
+        }
+      }
+    },
+    {
+      "id": "long_context_needle_4k",
+      "category": "long_context_needle",
+      "path": "long_context_needle_4k.txt",
+      "format": "raw_text",
+      "bytes": 24107,
+      "sha256": "a499c627b52498ea126ab2cf19f522df7495f6ba3e56cff8244a6edc6adda6e3",
+      "codec_options": {},
+      "expected_checks": {
+        "min_tokens": 4096,
+        "min_chars": 16001,
+        "min_prefix_tokens": 1025,
+        "min_suffix_tokens": 128,
+        "needle_substring": "cobalt thimble 7319"
+      }
+    }
+  ]
+}
