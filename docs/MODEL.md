@@ -226,9 +226,16 @@ checkpoint 总量 **510.29 GB / 48 shard** [卡][ckpt]；分解：专家 FP4 296
 
 ## 4. 精确性链条
 
-验证链每一级只对照上一级，不对照自身副本：官方参考实现 `third_party/reference/inference/` 给出布局与运算阶段 → Python FP32 参照 `ref/` 把官方阶段约束与本项目 `[CPU]` 选择（归约顺序、舍入、拒绝域）写成可执行规范，以 Fraction/Decimal 精确算术等独立期望验收，不调用被测 helper → 生产 C++ scalar（`src/`）与 `ref/` 逐位对照 → 将来的 SIMD/CUDA kernel 只对照同契约的生产 scalar。格式解码正确不证明归约顺序、移动或折叠 scale、提前 BF16 或整数点积改写等价；官方 GPU 的归约、融合、cast 与 FTZ 待设备仲裁（[QUANT §10](QUANT.md#10-待设备仲裁)），不由 CPU 契约推定。
+验证链每一级只对照上一级，不对照自身副本：官方参考实现 `third_party/reference/inference/` 给出布局与运算阶段 → Python FP32 参照 `ref/` 把官方阶段约束与本项目 `[CPU]` 选择（归约顺序、舍入、拒绝域）写成可执行规范，以 Fraction/Decimal 精确算术等独立期望验收，不调用被测 helper → 生产 C++ scalar（`src/`）与 `ref/` 逐位对照 → 下游加速路径直接对照已验证的默认 C++ scalar。格式解码正确不证明归约顺序、移动或折叠 scale、提前 BF16 或整数点积改写等价；官方 GPU 的归约、融合、cast 与 FTZ 待设备仲裁（[QUANT §10](QUANT.md#10-待设备仲裁)），不由 CPU 契约推定。
 
 真实 checkpoint 对照是集成验证，不新增数值参照：工具从同一快照按名称、shape、dtype 与字节区间绑定选定层的原始张量（`wo_a` 转换为 BF16 后全量核验），以人工输入从规范空状态逐步驱动 `ref/` 与 C++ 生产入口，逐位比较正式结果、跨步状态与必要接缝。它验证张量绑定与布局解释正确、两侧走同一计算路径；运行方法见 [BUILD §7](BUILD.md#7-测试清单)。
+
+[D0062](../plan/decisions/d0062-cpu-accel-verification-chain.md) 按数值影响面分流：
+
+- **上游**：默认 C++ scalar、量化格式或权重绑定改变时，以 Python `ref/` 对照并执行受影响的真实权重 spec。
+- **下游位精确（B1）**：保留原默认 scalar，以默认关闭的运行时开关直接比较 C++ 关/开。小尺寸逐位一致并核对调用线程与 worker 的 MXCSR、异常/失败路径及组级 ASan/UBSan；真实权重比较完整 logits 位模式、token 与解码文本。冻结提示词下 AB/BA 记录开关两侧性能。
+- **下游非位精确（B2）**：同样保留默认关闭的 scalar 回退；以 C++ 关为参照验证最大绝对/相对误差、余弦相似度与环境/安全。冻结语料上还比较 logits/top-1、贪心 token、NLL/困惑度、needle 检索及 DSML 可解析率，并按 AB/BA 留存性能与质量。阈值由对应 kernel 工作项锁定。
+- **零数值影响**：小尺寸 parity 与契约覆盖变更边界。B1、B2 和零数值影响均不重跑单线程 Python 真实权重参照或全模型推理。
 
 **覆盖矩阵**：「真实权重对照」列给出当前可复现的 spec（[BUILD §7.7](BUILD.md#77-真实-checkpoint-离线验证)）；P0071 之前的逐组件真实权重工具已删除，更细粒度的历史记录只保留在对应工作项中。契约所在页为 [QUANT](QUANT.md)（格式、激活量化、点积与线性层）、[FFN](FFN.md)（路由至 FFN 子层）、[ATTENTION](ATTENTION.md)（投影、RoPE 与各注意力组件）、[BLOCK](BLOCK.md)（mHC、残差子层、Block 与多层）。Python 列省略 `ref/` 与 `.py`，C++ 列省略命名空间 `df::quant` / `df::core` / `df::attn` / `df::block`；「N 步」指从空状态连续推进 N 个 token。
 
