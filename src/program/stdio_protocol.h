@@ -1,0 +1,1003 @@
+#pragma once
+
+#include "df/artifact/model.h"
+#include "df/attn/engram_lookup.h"
+#include "df/block/model_forward.h"
+
+#include "../profile.h"
+#include "sampler.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cerrno>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <map>
+#include <memory>
+#include <optional>
+#include <poll.h>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unistd.h>
+#include <utility>
+#include <variant>
+#include <vector>
+
+// Persistent NDJSON IPC loop (df_model_run.stdio/1) sharing ModelArtifact
+// across requests with non-blocking inter-step cancellation.
+namespace df::program::detail {
+
+namespace stdio_json {
+
+constexpr std::size_t kMaxLineBytes = 16u << 20;
+constexpr int kMaxDepth = 16;
+
+struct Value;
+using Array = std::vector<Value>;
+using Object = std::map<std::string, Value, std::less<>>;
+
+struct Value {
+  std::variant<std::nullptr_t, bool, std::int64_t, std::uint64_t, double,
+               std::string, Array, Object>
+      data = nullptr;
+};
+
+struct ParseError : std::invalid_argument {
+  using std::invalid_argument::invalid_argument;
+};
+
+class Parser {
+ public:
+  explicit Parser(std::string_view input) : input_(input) {}
+
+  Value parse() {
+    skip_ws();
+    Value value = parse_value(0);
+    skip_ws();
+    if (pos_ != input_.size()) throw ParseError("trailing characters");
+    return value;
+  }
+
+ private:
+  void skip_ws() noexcept {
+    while (pos_ != input_.size()) {
+      const char c = input_[pos_];
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        ++pos_;
+      } else {
+        break;
+      }
+    }
+  }
+
+  char peek() const {
+    if (pos_ == input_.size()) throw ParseError("unexpected end of JSON");
+    return input_[pos_];
+  }
+
+  void consume(std::string_view literal) {
+    if (input_.substr(pos_, literal.size()) != literal) {
+      throw ParseError("invalid JSON literal");
+    }
+    pos_ += literal.size();
+  }
+
+  Value parse_value(int depth) {
+    if (depth > kMaxDepth) throw ParseError("JSON nesting exceeds limit");
+    const char c = peek();
+    if (c == '{') return Value{parse_object(depth + 1)};
+    if (c == '[') return Value{parse_array(depth + 1)};
+    if (c == '"') return Value{parse_string()};
+    if (c == 't') {
+      consume("true");
+      return Value{true};
+    }
+    if (c == 'f') {
+      consume("false");
+      return Value{false};
+    }
+    if (c == 'n') {
+      consume("null");
+      return Value{nullptr};
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) return parse_number();
+    throw ParseError("unexpected JSON token");
+  }
+
+  Object parse_object(int depth) {
+    ++pos_;
+    skip_ws();
+    Object object;
+    if (peek() == '}') {
+      ++pos_;
+      return object;
+    }
+    while (true) {
+      if (peek() != '"') throw ParseError("expected object key");
+      std::string key = parse_string();
+      skip_ws();
+      if (peek() != ':') throw ParseError("expected ':'");
+      ++pos_;
+      skip_ws();
+      Value val = parse_value(depth);
+      if (!object.emplace(std::move(key), std::move(val)).second) {
+        throw ParseError("duplicate object key");
+      }
+      skip_ws();
+      const char next = peek();
+      if (next == '}') {
+        ++pos_;
+        return object;
+      }
+      if (next != ',') throw ParseError("expected ',' or '}'");
+      ++pos_;
+      skip_ws();
+    }
+  }
+
+  Array parse_array(int depth) {
+    ++pos_;
+    skip_ws();
+    Array array;
+    if (peek() == ']') {
+      ++pos_;
+      return array;
+    }
+    while (true) {
+      array.push_back(parse_value(depth));
+      skip_ws();
+      const char next = peek();
+      if (next == ']') {
+        ++pos_;
+        return array;
+      }
+      if (next != ',') throw ParseError("expected ',' or ']'");
+      ++pos_;
+      skip_ws();
+    }
+  }
+
+  static void append_utf8(std::string& out, std::uint32_t cp) {
+    if (cp <= 0x7Fu) {
+      out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FFu) {
+      out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+      out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else if (cp <= 0xFFFFu) {
+      out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+      out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+      out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else {
+      out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+      out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+      out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+      out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    }
+  }
+
+  std::uint32_t parse_hex4() {
+    if (pos_ + 4 > input_.size()) throw ParseError("truncated unicode escape");
+    std::uint32_t value = 0;
+    for (int i = 0; i != 4; ++i) {
+      const char c = input_[pos_++];
+      value <<= 4;
+      if (c >= '0' && c <= '9') value |= static_cast<std::uint32_t>(c - '0');
+      else if (c >= 'a' && c <= 'f') value |= static_cast<std::uint32_t>(c - 'a' + 10);
+      else if (c >= 'A' && c <= 'F') value |= static_cast<std::uint32_t>(c - 'A' + 10);
+      else throw ParseError("invalid hex escape");
+    }
+    return value;
+  }
+
+  std::string parse_string() {
+    ++pos_;
+    std::string out;
+    while (pos_ != input_.size()) {
+      const unsigned char c = static_cast<unsigned char>(input_[pos_++]);
+      if (c == '"') return out;
+      if (c < 0x20u) throw ParseError("unescaped control character");
+      if (c != '\\') {
+        out.push_back(static_cast<char>(c));
+        continue;
+      }
+      if (pos_ == input_.size()) throw ParseError("truncated string escape");
+      switch (input_[pos_++]) {
+        case '"': out.push_back('"'); break;
+        case '\\': out.push_back('\\'); break;
+        case '/': out.push_back('/'); break;
+        case 'b': out.push_back('\b'); break;
+        case 'f': out.push_back('\f'); break;
+        case 'n': out.push_back('\n'); break;
+        case 'r': out.push_back('\r'); break;
+        case 't': out.push_back('\t'); break;
+        case 'u': {
+          std::uint32_t cp = parse_hex4();
+          if (cp >= 0xD800u && cp <= 0xDBFFu) {
+            if (pos_ + 2 > input_.size() || input_[pos_] != '\\' ||
+                input_[pos_ + 1] != 'u') {
+              throw ParseError("missing low surrogate");
+            }
+            pos_ += 2;
+            const std::uint32_t low = parse_hex4();
+            if (low < 0xDC00u || low > 0xDFFFu) {
+              throw ParseError("invalid low surrogate");
+            }
+            cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+          } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+            throw ParseError("unpaired low surrogate");
+          }
+          append_utf8(out, cp);
+          break;
+        }
+        default: throw ParseError("unknown string escape");
+      }
+    }
+    throw ParseError("unterminated string");
+  }
+
+  Value parse_number() {
+    const std::size_t start = pos_;
+    const bool neg = input_[pos_] == '-';
+    if (neg) ++pos_;
+    if (pos_ == input_.size()) throw ParseError("invalid number");
+    if (input_[pos_] == '0') {
+      ++pos_;
+    } else if (input_[pos_] >= '1' && input_[pos_] <= '9') {
+      while (pos_ != input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9') {
+        ++pos_;
+      }
+    } else {
+      throw ParseError("invalid number");
+    }
+    bool is_float = false;
+    if (pos_ != input_.size() && input_[pos_] == '.') {
+      is_float = true;
+      ++pos_;
+      if (pos_ == input_.size() || input_[pos_] < '0' || input_[pos_] > '9') {
+        throw ParseError("invalid fraction");
+      }
+      while (pos_ != input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9') {
+        ++pos_;
+      }
+    }
+    if (pos_ != input_.size() && (input_[pos_] == 'e' || input_[pos_] == 'E')) {
+      is_float = true;
+      ++pos_;
+      if (pos_ != input_.size() && (input_[pos_] == '+' || input_[pos_] == '-')) {
+        ++pos_;
+      }
+      if (pos_ == input_.size() || input_[pos_] < '0' || input_[pos_] > '9') {
+        throw ParseError("invalid exponent");
+      }
+      while (pos_ != input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9') {
+        ++pos_;
+      }
+    }
+
+    const std::string_view token = input_.substr(start, pos_ - start);
+    if (!is_float) {
+      if (!neg) {
+        std::uint64_t u = 0;
+        const auto res = std::from_chars(token.data(), token.data() + token.size(), u, 10);
+        if (res.ec == std::errc{} && res.ptr == token.data() + token.size()) {
+          return Value{u};
+        }
+      } else {
+        std::int64_t s = 0;
+        const auto res = std::from_chars(token.data(), token.data() + token.size(), s, 10);
+        if (res.ec == std::errc{} && res.ptr == token.data() + token.size()) {
+          return Value{s};
+        }
+      }
+    }
+    double d = 0.0;
+    const auto res = std::from_chars(token.data(), token.data() + token.size(), d);
+    if (res.ec != std::errc{} || res.ptr != token.data() + token.size() ||
+        !std::isfinite(d)) {
+      throw ParseError("number out of range");
+    }
+    return Value{d};
+  }
+
+  std::string_view input_;
+  std::size_t pos_ = 0;
+};
+
+inline std::string quote(std::string_view text) {
+  std::string out;
+  out.reserve(text.size() + 2);
+  out.push_back('"');
+  for (const unsigned char c : text) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20u) {
+          static constexpr char kHex[] = "0123456789abcdef";
+          out += "\\u00";
+          out.push_back(kHex[c >> 4]);
+          out.push_back(kHex[c & 0x0Fu]);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+inline std::string format_id(const Value& id) {
+  if (const auto* s = std::get_if<std::string>(&id.data)) return quote(*s);
+  if (const auto* u = std::get_if<std::uint64_t>(&id.data)) {
+    return std::to_string(*u);
+  }
+  throw std::invalid_argument("request id must be a string or unsigned integer");
+}
+
+inline bool as_bool(const Value& v, std::string_view field) {
+  if (const auto* b = std::get_if<bool>(&v.data)) return *b;
+  throw std::invalid_argument(std::string(field) + " must be a boolean");
+}
+
+inline std::uint64_t as_u64(const Value& v, std::string_view field) {
+  if (const auto* u = std::get_if<std::uint64_t>(&v.data)) return *u;
+  throw std::invalid_argument(std::string(field) + " must be an unsigned integer");
+}
+
+inline std::uint32_t as_u32(const Value& v, std::string_view field) {
+  const std::uint64_t u = as_u64(v, field);
+  if (u > std::numeric_limits<std::uint32_t>::max()) {
+    throw std::invalid_argument(std::string(field) + " exceeds uint32");
+  }
+  return static_cast<std::uint32_t>(u);
+}
+
+inline double as_double(const Value& v, std::string_view field) {
+  if (const auto* d = std::get_if<double>(&v.data)) return *d;
+  if (const auto* u = std::get_if<std::uint64_t>(&v.data)) {
+    return static_cast<double>(*u);
+  }
+  if (const auto* s = std::get_if<std::int64_t>(&v.data)) {
+    return static_cast<double>(*s);
+  }
+  throw std::invalid_argument(std::string(field) + " must be a finite number");
+}
+
+inline std::string_view as_string(const Value& v, std::string_view field) {
+  if (const auto* s = std::get_if<std::string>(&v.data)) return *s;
+  throw std::invalid_argument(std::string(field) + " must be a string");
+}
+
+inline const Array& as_array(const Value& v, std::string_view field) {
+  if (const auto* a = std::get_if<Array>(&v.data)) return *a;
+  throw std::invalid_argument(std::string(field) + " must be an array");
+}
+
+inline const Object& as_object(const Value& v, std::string_view field) {
+  if (const auto* o = std::get_if<Object>(&v.data)) return *o;
+  throw std::invalid_argument(std::string(field) + " must be an object");
+}
+
+}  // namespace stdio_json
+
+// Buffered fd reader keeping poll() and line framing coherent without stdio
+// buffer desynchronization.
+class FdLineReader {
+ public:
+  explicit FdLineReader(int fd) : fd_(fd) {}
+
+  enum class Status { ok, eof, line_too_long };
+
+  Status next_line(std::string& out) {
+    if (!queued_.empty()) {
+      out = std::move(queued_.front());
+      queued_.pop_front();
+      return Status::ok;
+    }
+    while (true) {
+      if (extract_line(out)) return Status::ok;
+      if (buf_.size() > stdio_json::kMaxLineBytes) {
+        discard_until_newline();
+        return Status::line_too_long;
+      }
+      if (eof_) {
+        if (buf_.empty()) return Status::eof;
+        out = std::move(buf_);
+        buf_.clear();
+        return Status::ok;
+      }
+      read_chunk();
+    }
+  }
+
+  bool try_read_line(std::string& out) {
+    if (extract_line(out)) return true;
+    while (!eof_) {
+      struct pollfd pfd {fd_, POLLIN, 0};
+      const int ready = ::poll(&pfd, 1, 0);
+      if (ready < 0) {
+        if (errno == EINTR) continue;
+        throw std::system_error(errno, std::generic_category(), "poll stdin");
+      }
+      if (ready == 0) return false;
+      read_chunk();
+      if (extract_line(out)) return true;
+      if (buf_.size() > stdio_json::kMaxLineBytes) return false;
+    }
+    if (!buf_.empty()) {
+      out = std::move(buf_);
+      buf_.clear();
+      return true;
+    }
+    return false;
+  }
+
+  bool eof() const noexcept { return eof_; }
+
+  void push_back(std::string line) { queued_.push_back(std::move(line)); }
+
+  template <class Pred>
+  bool consume_queued(Pred&& pred) {
+    for (auto it = queued_.begin(); it != queued_.end(); ++it) {
+      if (pred(*it)) {
+        queued_.erase(it);
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  bool extract_line(std::string& out) {
+    const std::size_t nl = buf_.find('\n');
+    if (nl == std::string::npos) return false;
+    out.assign(buf_.data(), nl);
+    if (!out.empty() && out.back() == '\r') out.pop_back();
+    buf_.erase(0, nl + 1);
+    return true;
+  }
+
+  void read_chunk() {
+    char tmp[4096];
+    while (true) {
+      const ssize_t n = ::read(fd_, tmp, sizeof(tmp));
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        throw std::system_error(errno, std::generic_category(), "read stdin");
+      }
+      if (n == 0) {
+        eof_ = true;
+        return;
+      }
+      buf_.append(tmp, static_cast<std::size_t>(n));
+      return;
+    }
+  }
+
+  void discard_until_newline() {
+    buf_.clear();
+    while (!eof_) {
+      read_chunk();
+      const std::size_t nl = buf_.find('\n');
+      if (nl != std::string::npos) {
+        buf_.erase(0, nl + 1);
+        return;
+      }
+      buf_.clear();
+    }
+  }
+
+  int fd_;
+  bool eof_ = false;
+  std::string buf_;
+  std::deque<std::string> queued_;
+};
+
+inline void emit_ndjson(const std::string& line) {
+  std::cout << line << '\n' << std::flush;
+  if (!std::cout) throw std::runtime_error("stdout write failed");
+}
+
+inline void emit_ipc_error(std::string_view id_json, std::string_view code,
+                           std::string_view message, bool session_valid) {
+  std::ostringstream out;
+  out << "{\"id\":" << id_json << ",\"type\":\"error\",\"code\":"
+      << stdio_json::quote(code) << ",\"message\":" << stdio_json::quote(message)
+      << ",\"session_valid\":" << (session_valid ? "true" : "false") << '}';
+  emit_ndjson(out.str());
+}
+
+inline void append_profile_components(std::ostringstream& out,
+                                      const profile::Capture& capture);
+
+struct StdioRequestError {
+  std::string code;
+  std::string message;
+};
+
+template <class Factory>
+int run_serve_stdio(const std::filesystem::path& checkpoint,
+                    const std::filesystem::path& engram_tables,
+                    std::uint32_t default_capacity) {
+  LoadTiming load;
+  PhaseTimer phase(true);
+  std::unique_ptr<df::artifact::ModelArtifact> artifact =
+      Factory::create_artifact(checkpoint);
+  load.artifact_seconds = phase.stop();
+
+  phase.restart();
+  auto lookup = std::make_unique<df::attn::EngramLookup>(
+      engram_tables, artifact->engram_sources());
+  load.lookup_init_seconds = phase.stop();
+
+  phase.restart();
+  auto session = Factory::create_session(artifact->weights(), default_capacity);
+  load.session_init_seconds = phase.stop();
+  std::uint32_t current_capacity = default_capacity;
+
+  // Single seam for session reset; preserves resident ModelArtifact and skips
+  // redundant reconstruction when the session is already clean at position 0.
+  auto reset_session = [&](std::uint32_t capacity) -> double {
+    if (session && session->valid() && session->next_position() == 0 &&
+        current_capacity == capacity && lookup && lookup->next_position() == 0) {
+      return 0.0;
+    }
+    PhaseTimer timer(true);
+    auto next_lookup = std::make_unique<df::attn::EngramLookup>(
+        engram_tables, artifact->engram_sources());
+    auto next_session = Factory::create_session(artifact->weights(), capacity);
+    session.swap(next_session);
+    lookup.swap(next_lookup);
+    current_capacity = capacity;
+    return timer.stop();
+  };
+
+  {
+    std::ostringstream ready;
+    ready.imbue(std::locale::classic());
+    ready << std::fixed << std::setprecision(9);
+    ready << "{\"type\":\"ready\",\"protocol\":\"df_model_run.stdio/1\""
+          << ",\"engine_version\":" << stdio_json::quote(Factory::version_string)
+          << ",\"git_sha\":" << stdio_json::quote(Factory::git_sha)
+          << ",\"dirty\":" << (Factory::git_dirty ? "true" : "false")
+          << ",\"vocabulary\":" << Factory::vocabulary
+          << ",\"capacity\":" << current_capacity
+          << ",\"load\":{\"artifact_seconds\":" << load.artifact_seconds
+          << ",\"lookup_init_seconds\":" << load.lookup_init_seconds
+          << ",\"session_init_seconds\":" << load.session_init_seconds
+          << ",\"load_seconds\":" << load.total_seconds() << '}'
+          << ",\"capabilities\":{\"sampling\":[\"greedy\",\"temperature\","
+             "\"top_p\",\"top_k\",\"seed\"],\"stop_token_ids\":true,"
+             "\"session_continue\":true,\"session_reset\":true,"
+             "\"cancel\":true,\"profile\":true,\"trace_hooks\":[]}}";
+    emit_ndjson(ready.str());
+  }
+
+  FdLineReader reader(STDIN_FILENO);
+  std::string line;
+  while (true) {
+    const auto status = reader.next_line(line);
+    if (status == FdLineReader::Status::eof) {
+      emit_ndjson("{\"id\":null,\"type\":\"bye\"}");
+      return 0;
+    }
+    if (status == FdLineReader::Status::line_too_long ||
+        line.size() > stdio_json::kMaxLineBytes) {
+      emit_ipc_error("null", "invalid_request", "request line exceeds 16 MiB",
+                     session && session->valid());
+      continue;
+    }
+    if (line.empty()) continue;
+
+    stdio_json::Value root;
+    try {
+      root = stdio_json::Parser(line).parse();
+    } catch (const std::exception& error) {
+      emit_ipc_error("null", "invalid_json", error.what(),
+                     session && session->valid());
+      continue;
+    }
+
+    const auto* obj = std::get_if<stdio_json::Object>(&root.data);
+    if (!obj) {
+      emit_ipc_error("null", "invalid_request", "request must be a JSON object",
+                     session && session->valid());
+      continue;
+    }
+
+    std::string id_json = "null";
+    try {
+      const auto id_it = obj->find("id");
+      if (id_it == obj->end()) {
+        throw StdioRequestError{"invalid_request", "missing request id"};
+      }
+      id_json = stdio_json::format_id(id_it->second);
+      const auto op_it = obj->find("op");
+      if (op_it == obj->end()) {
+        throw StdioRequestError{"invalid_request", "missing op"};
+      }
+      const std::string_view op = stdio_json::as_string(op_it->second, "op");
+
+      if (op == "ping") {
+        if (obj->size() != 2) {
+          throw StdioRequestError{"invalid_request", "unexpected fields in ping"};
+        }
+        std::ostringstream out;
+        out << "{\"id\":" << id_json << ",\"type\":\"pong\",\"position\":"
+            << (session ? session->next_position() : 0u)
+            << ",\"capacity\":" << current_capacity << ",\"session_valid\":"
+            << ((session && session->valid()) ? "true" : "false")
+            << ",\"peak_rss_kib\":" << peak_rss_kib() << '}';
+        emit_ndjson(out.str());
+        continue;
+      }
+
+      if (op == "shutdown") {
+        if (obj->size() != 2) {
+          throw StdioRequestError{"invalid_request", "unexpected fields in shutdown"};
+        }
+        emit_ndjson("{\"id\":" + id_json + ",\"type\":\"bye\"}");
+        return 0;
+      }
+
+      if (op == "cancel") {
+        if (obj->size() != 2) {
+          throw StdioRequestError{"invalid_request", "unexpected fields in cancel"};
+        }
+        emit_ndjson("{\"id\":" + id_json +
+                    ",\"type\":\"ok\",\"cancelled\":false}");
+        continue;
+      }
+
+      if (op == "reset") {
+        std::uint32_t capacity = default_capacity;
+        for (const auto& [k, v] : *obj) {
+          if (k == "id" || k == "op") continue;
+          if (k == "capacity") {
+            capacity = stdio_json::as_u32(v, "capacity");
+            if (capacity == 0) {
+              throw StdioRequestError{"invalid_request", "capacity must be >= 1"};
+            }
+          } else {
+            throw StdioRequestError{"invalid_request",
+                                    "unknown field in reset: " + k};
+          }
+        }
+        const double reset_s = reset_session(capacity);
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::fixed << std::setprecision(9);
+        out << "{\"id\":" << id_json << ",\"type\":\"ok\",\"position\":0"
+            << ",\"capacity\":" << current_capacity
+            << ",\"reset_seconds\":" << reset_s << '}';
+        emit_ndjson(out.str());
+        continue;
+      }
+
+      if (op != "generate") {
+        throw StdioRequestError{"invalid_request",
+                                "unknown op: " + std::string(op)};
+      }
+
+      bool do_reset = true;
+      std::optional<std::uint32_t> req_capacity;
+      std::vector<std::uint32_t> tokens;
+      bool tokens_set = false;
+      std::uint32_t max_new_tokens = 0;
+      bool max_new_set = false;
+      SamplingConfig sampling{};
+      std::vector<std::uint32_t> stop_ids;
+      bool include_prompt_steps = false;
+      bool want_profile = false;
+
+      for (const auto& [k, v] : *obj) {
+        if (k == "id" || k == "op") continue;
+        if (k == "reset") {
+          do_reset = stdio_json::as_bool(v, "reset");
+        } else if (k == "capacity") {
+          const std::uint32_t cap = stdio_json::as_u32(v, "capacity");
+          if (cap == 0) {
+            throw StdioRequestError{"invalid_request", "capacity must be >= 1"};
+          }
+          req_capacity = cap;
+        } else if (k == "tokens") {
+          const auto& arr = stdio_json::as_array(v, "tokens");
+          if (arr.empty()) {
+            throw StdioRequestError{"invalid_request", "tokens must not be empty"};
+          }
+          tokens.reserve(arr.size());
+          for (const auto& item : arr) {
+            const std::uint32_t tid = stdio_json::as_u32(item, "tokens[]");
+            if (tid >= Factory::vocabulary) {
+              throw StdioRequestError{"invalid_request",
+                                      "token id " + std::to_string(tid) +
+                                          " is outside the vocabulary"};
+            }
+            tokens.push_back(tid);
+          }
+          tokens_set = true;
+        } else if (k == "max_new_tokens") {
+          max_new_tokens = stdio_json::as_u32(v, "max_new_tokens");
+          max_new_set = true;
+        } else if (k == "sampling") {
+          const auto& s = stdio_json::as_object(v, "sampling");
+          for (const auto& [sk, sv] : s) {
+            if (sk == "temperature") sampling.temperature = stdio_json::as_double(sv, "temperature");
+            else if (sk == "top_p") sampling.top_p = stdio_json::as_double(sv, "top_p");
+            else if (sk == "top_k") sampling.top_k = stdio_json::as_u32(sv, "top_k");
+            else if (sk == "seed") sampling.seed = stdio_json::as_u64(sv, "seed");
+            else throw StdioRequestError{"invalid_request", "unknown sampling field: " + sk};
+          }
+        } else if (k == "stop_token_ids") {
+          const auto& arr = stdio_json::as_array(v, "stop_token_ids");
+          stop_ids.reserve(arr.size());
+          for (const auto& item : arr) {
+            const std::uint32_t tid = stdio_json::as_u32(item, "stop_token_ids[]");
+            if (tid >= Factory::vocabulary) {
+              throw StdioRequestError{"invalid_request",
+                                      "stop token id outside vocabulary"};
+            }
+            stop_ids.push_back(tid);
+          }
+        } else if (k == "include_prompt_steps") {
+          include_prompt_steps = stdio_json::as_bool(v, "include_prompt_steps");
+        } else if (k == "profile") {
+          want_profile = stdio_json::as_bool(v, "profile");
+        } else if (k == "extensions") {
+          const auto& ext = stdio_json::as_object(v, "extensions");
+          if (!ext.empty()) {
+            throw StdioRequestError{"unsupported_extension",
+                                    "unsupported extension: " + ext.begin()->first};
+          }
+        } else {
+          throw StdioRequestError{"invalid_request",
+                                  "unknown field in generate: " + k};
+        }
+      }
+
+      if (!tokens_set) {
+        throw StdioRequestError{"invalid_request", "missing tokens"};
+      }
+      if (!max_new_set) {
+        throw StdioRequestError{"invalid_request", "missing max_new_tokens"};
+      }
+      validate_sampling(sampling);
+
+      if (!do_reset) {
+        if (req_capacity && *req_capacity != current_capacity) {
+          throw StdioRequestError{"invalid_request",
+                                  "cannot change capacity with reset=false"};
+        }
+        if (!session || !session->valid()) {
+          throw StdioRequestError{"session_invalid",
+                                  "session is invalid; reset required"};
+        }
+        const std::uint64_t needed =
+            static_cast<std::uint64_t>(session->next_position()) + tokens.size();
+        if (needed > current_capacity) {
+          throw StdioRequestError{"capacity_exceeded",
+                                  "prompt tokens exceed remaining session capacity"};
+        }
+      } else {
+        const std::uint32_t cap = req_capacity.value_or(default_capacity);
+        if (tokens.size() > cap) {
+          throw StdioRequestError{"capacity_exceeded",
+                                  "prompt tokens exceed session capacity"};
+        }
+      }
+
+      const double reset_s =
+          do_reset ? reset_session(req_capacity.value_or(default_capacity)) : 0.0;
+
+      Sampler sampler(sampling);
+      auto is_stop = [&](std::uint32_t tid) noexcept {
+        return std::find(stop_ids.begin(), stop_ids.end(), tid) != stop_ids.end();
+      };
+
+      auto is_cancel_for_id = [&](std::string_view candidate) -> bool {
+        if (candidate.empty()) return false;
+        try {
+          const auto parsed = stdio_json::Parser(candidate).parse();
+          if (const auto* po = std::get_if<stdio_json::Object>(&parsed.data)) {
+            const auto pit = po->find("op");
+            const auto pid = po->find("id");
+            if (pit != po->end() && pid != po->end()) {
+              if (const auto* s = std::get_if<std::string>(&pit->second.data);
+                  s && *s == "cancel" && po->size() == 2 &&
+                  stdio_json::format_id(pid->second) == id_json) {
+                return true;
+              }
+            }
+          }
+        } catch (...) {
+        }
+        return false;
+      };
+
+      auto poll_cancelled = [&]() -> bool {
+        if (reader.consume_queued(is_cancel_for_id)) return true;
+        std::string incoming;
+        while (reader.try_read_line(incoming)) {
+          if (incoming.empty()) continue;
+          if (is_cancel_for_id(incoming)) return true;
+          reader.push_back(std::move(incoming));
+        }
+        return reader.eof();
+      };
+
+      std::vector<StepTiming> profile_steps;
+      double prompt_seconds = 0.0, generation_seconds = 0.0;
+      double lookup_total = 0.0, model_total = 0.0, sampling_total = 0.0;
+      std::uint32_t completion_tokens = 0;
+      std::uint32_t next_token = 0;
+      std::string finish_reason = "length";
+      std::optional<std::uint32_t> stop_token_id;
+
+      auto run_one_step = [&](std::uint32_t input_token, bool is_generation,
+                              bool produce_output, std::uint32_t gen_idx) -> bool {
+        StepTiming timing;
+        timing.generation = is_generation;
+
+        PhaseTimer t_lookup(true);
+        const auto rows = lookup->step(input_token);
+        timing.lookup_seconds = t_lookup.stop();
+
+        if (want_profile) timing.profile = std::make_unique<profile::Capture>();
+        PhaseTimer t_model(true);
+        df::block::ModelStepResult result{};
+        {
+          profile::Activation activation(timing.profile.get());
+          result = session->step({input_token, rows[0], rows[1]});
+        }
+        timing.model_seconds = t_model.stop();
+
+        double sample_s = 0.0;
+        std::uint32_t out_token = result.greedy_token;
+        bool sampled = false;
+        if (produce_output) {
+          PhaseTimer t_sample(true);
+          out_token = sampler.select(result.logits_bits, result.greedy_token);
+          sample_s = t_sample.stop();
+          sampled = sampler.active();
+        }
+        const bool stop_hit = produce_output && is_stop(out_token);
+        const std::uint32_t pos = session->next_position();
+
+        PhaseTimer t_out(true);
+        if (produce_output || include_prompt_steps) {
+          std::ostringstream ev;
+          ev.imbue(std::locale::classic());
+          ev << std::fixed << std::setprecision(9);
+          ev << "{\"id\":" << id_json << ",\"type\":\"token\",\"position\":"
+             << pos << ",\"phase\":\""
+             << (is_generation ? "generation" : "prompt") << '"';
+          if (produce_output) ev << ",\"generated_index\":" << gen_idx;
+          ev << ",\"input_token_id\":" << input_token
+             << ",\"output_token_id\":" << out_token
+             << ",\"greedy_token\":" << result.greedy_token
+             << ",\"sampled\":" << (sampled ? "true" : "false")
+             << ",\"is_stop\":" << (stop_hit ? "true" : "false")
+             << ",\"lookup_seconds\":" << timing.lookup_seconds
+             << ",\"model_seconds\":" << timing.model_seconds
+             << ",\"sampling_seconds\":" << sample_s;
+          timing.output_seconds = t_out.stop();
+          ev << ",\"output_seconds\":" << timing.output_seconds << '}';
+          emit_ndjson(ev.str());
+        } else {
+          timing.output_seconds = t_out.stop();
+        }
+
+        const double step_total =
+            timing.lookup_seconds + timing.model_seconds + sample_s +
+            timing.output_seconds;
+        (is_generation ? generation_seconds : prompt_seconds) += step_total;
+        lookup_total += timing.lookup_seconds;
+        model_total += timing.model_seconds;
+        sampling_total += sample_s;
+
+        if (want_profile) {
+          timing.position = pos;
+          profile_steps.push_back(std::move(timing));
+        }
+        next_token = out_token;
+        if (produce_output) ++completion_tokens;
+        if (stop_hit) {
+          finish_reason = "stop";
+          stop_token_id = out_token;
+          return false;
+        }
+        return true;
+      };
+
+      bool keep_going = true;
+      for (std::size_t i = 0; i != tokens.size(); ++i) {
+        if (i != 0 && poll_cancelled()) {
+          finish_reason = "cancelled";
+          keep_going = false;
+          break;
+        }
+        const bool last_prompt = (i + 1 == tokens.size());
+        keep_going = run_one_step(tokens[i], false,
+                                  last_prompt && max_new_tokens > 0, 0);
+        if (!keep_going) break;
+      }
+
+      if (keep_going && max_new_tokens > 1) {
+        for (std::uint32_t k = 1; k != max_new_tokens; ++k) {
+          if (session->next_position() == current_capacity) {
+            finish_reason = "capacity";
+            break;
+          }
+          if (poll_cancelled()) {
+            finish_reason = "cancelled";
+            break;
+          }
+          if (!run_one_step(next_token, true, true, k)) break;
+        }
+      }
+
+      std::ostringstream done;
+      done.imbue(std::locale::classic());
+      done << std::fixed << std::setprecision(9);
+      done << "{\"id\":" << id_json << ",\"type\":\"done\",\"finish_reason\":"
+           << stdio_json::quote(finish_reason) << ",\"stop_token_id\":";
+      if (stop_token_id) done << *stop_token_id;
+      else done << "null";
+      done << ",\"prompt_tokens\":" << tokens.size()
+           << ",\"completion_tokens\":" << completion_tokens
+           << ",\"position\":" << session->next_position()
+           << ",\"metrics\":{\"reset_seconds\":" << reset_s
+           << ",\"prompt_seconds\":" << prompt_seconds
+           << ",\"generation_seconds\":" << generation_seconds
+           << ",\"lookup_seconds\":" << lookup_total
+           << ",\"model_seconds\":" << model_total
+           << ",\"sampling_seconds\":" << sampling_total
+           << ",\"peak_rss_kib\":" << peak_rss_kib();
+      if (want_profile) {
+        done << ",\"steps\":[";
+        for (std::size_t idx = 0; idx != profile_steps.size(); ++idx) {
+          const auto& st = profile_steps[idx];
+          if (idx != 0) done << ',';
+          done << "{\"position\":" << st.position << ",\"phase\":\""
+               << (st.generation ? "generation" : "prompt")
+               << "\",\"lookup_seconds\":" << st.lookup_seconds
+               << ",\"model_seconds\":" << st.model_seconds
+               << ",\"output_seconds\":" << st.output_seconds;
+          if (st.profile) append_profile_components(done, *st.profile);
+          done << '}';
+        }
+        done << ']';
+      }
+      done << "}}";
+      emit_ndjson(done.str());
+    } catch (const StdioRequestError& error) {
+      emit_ipc_error(id_json, error.code, error.message,
+                     session && session->valid());
+    } catch (const std::invalid_argument& error) {
+      emit_ipc_error(id_json, "invalid_request", error.what(),
+                     session && session->valid());
+    } catch (const std::exception& error) {
+      emit_ipc_error(id_json, "runtime_error", error.what(),
+                     session && session->valid());
+    }
+  }
+}
+
+}  // namespace df::program::detail

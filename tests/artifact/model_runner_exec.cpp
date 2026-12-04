@@ -1,8 +1,6 @@
-// P0085 test-only fixed-model runner. It drives the same artifact, automatic
-// Engram supply and ModelSession path as df_model_run, but binds the small test
-// shape through the internal access seams. The command line, stdout JSON, logits
-// file and metrics schema match the production CLI byte for byte.
+// Reduced-shape model runner sharing the production CLI and stdio protocol.
 #include "artifact_test_shape.h"
+#include "df/version_info.h"
 #include "model_detail.h"
 
 #include "model_runner.h"
@@ -19,6 +17,9 @@ namespace block = df::block;
 
 struct TestFactory {
   static constexpr std::string_view name = "df_model_runner_exec";
+  static constexpr std::string_view version_string = DF_VERSION_STRING;
+  static constexpr std::string_view git_sha = DF_GIT_SHA;
+  static constexpr bool git_dirty = DF_GIT_DIRTY != 0;
   static constexpr std::uint32_t vocabulary = df::test::artifact::kVocabulary;
 
   static std::unique_ptr<artifact::ModelArtifact> create_artifact(

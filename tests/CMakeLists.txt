@@ -124,3 +124,4 @@ df_add_python_test(tools.text_codec "${PROJECT_SOURCE_DIR}/tests/tools/test_text
 
 df_add_python_test(tools.bench_prompts "${PROJECT_SOURCE_DIR}/tests/tools/test_bench_prompts.py")
 df_add_python_test(tools.ref_cache "${PROJECT_SOURCE_DIR}/tests/tools/test_ref_cache.py")
+df_add_python_test(serve.unit "${PROJECT_SOURCE_DIR}/serve/test_serve.py")

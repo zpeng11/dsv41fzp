@@ -1,5 +1,5 @@
-// P0085 fixed-model CLI entry. The shared runner owns argument handling, the
-// step protocol, logits and metrics; this factory binds the production shape.
+// Production fixed-model CLI and stdio runner entry binding the full model shape.
+#include "df/version_info.h"
 #include "model_runner.h"
 
 #include <cstdint>
@@ -11,6 +11,9 @@ namespace {
 
 struct ProductionFactory {
   static constexpr std::string_view name = "df_model_run";
+  static constexpr std::string_view version_string = DF_VERSION_STRING;
+  static constexpr std::string_view git_sha = DF_GIT_SHA;
+  static constexpr bool git_dirty = DF_GIT_DIRTY != 0;
   static constexpr std::uint32_t vocabulary = 129280;
 
   static std::unique_ptr<df::artifact::ModelArtifact> create_artifact(
