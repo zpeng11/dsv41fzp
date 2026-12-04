@@ -20,10 +20,10 @@
 - CPU 常驻线程池与多核扩展：`df_platform` 常驻池、sysfs 物理核/NUMA 亲和及 `head`/`attention_body`/`shared_expert`/`engram` 默认关闭行/头并行已交付；全开关 C++ scalar 逐位对照、ASan 零泄漏及 ENV-A 58 核 4.77× 收益通过（[P0087](p0087-cpu-threadpool-parallel.md)，[测量](../bench/results/2026-12-03-p0087-cpu-threadpool/README.md)）。
 
 - 常驻模型与服务闭环：`df_model_run --serve-stdio` 复用模型加载，支持会话重置/续跑、确定性采样、EOS/文本 stop 与取消；纯标准库 HTTP/SSE 提供 OpenAI 文本聊天、reasoning/DSML 工具调用及健康/指标入口。Debug/Release 各 307 项与 artifact ASan 6 项通过（[P0088](p0088-runner-serving-loop.md)），契约与入口见 [BUILD §3.1](../docs/BUILD.md#31-token-id-模型运行器)、[§7.5](../docs/BUILD.md#75-按领域)。
+- CPU AVX-512F 微核：`DF_CPU_SIMD=1` 加速 FP4/FP8，58 核模型降 16.40% 且 logits 逐位一致（[P0090](p0090-cpu-avx512-bitexact.md)）。
 
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
-| [P0090 — CPU AVX-512F 位精确微核](p0090-cpu-avx512-bitexact.md) | active | W1 实现与 Tier B1 验证中 |
