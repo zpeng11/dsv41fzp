@@ -28,6 +28,9 @@ class MetricsStore:
 
         self._prompt_tokens_total = 0
         self._completion_tokens_total = 0
+        self._prefix_cache_hits = 0
+        self._prefix_cache_misses = 0
+        self._prefix_cache_tokens_reused = 0
         self._ttft_last = 0.0
         self._tpot_last = 0.0
         self._prompt_seconds = 0.0
@@ -65,6 +68,14 @@ class MetricsStore:
             self._active += 1
             if self._state == "ready":
                 self._state = "busy"
+
+    def on_prefix_cache(self, *, hit: bool, tokens_reused: int = 0) -> None:
+        with self._lock:
+            if hit:
+                self._prefix_cache_hits += 1
+                self._prefix_cache_tokens_reused += tokens_reused
+            else:
+                self._prefix_cache_misses += 1
 
     def on_finish(self, *, ok: bool, cancelled: bool = False,
                   prompt_tokens: int = 0, completion_tokens: int = 0,
@@ -142,6 +153,11 @@ class MetricsStore:
                     "prompt_total": self._prompt_tokens_total,
                     "completion_total": self._completion_tokens_total,
                 },
+                "prefix_cache": {
+                    "hits": self._prefix_cache_hits,
+                    "misses": self._prefix_cache_misses,
+                    "tokens_reused": self._prefix_cache_tokens_reused,
+                },
                 "latency": {
                     "ttft_seconds_last": self._ttft_last,
                     "tpot_seconds_last": self._tpot_last,
@@ -159,6 +175,7 @@ class MetricsStore:
         snap = self.json_snapshot(peak_rss_kib=peak_rss_kib)
         req = snap["requests"]
         tok = snap["tokens"]
+        pc = snap["prefix_cache"]
         lat = snap["latency"]
         lines = [
             f'df_serve_uptime_seconds {snap["uptime_seconds"]}',
@@ -172,6 +189,9 @@ class MetricsStore:
             f'df_serve_requests_queued {req["queued"]}',
             f'df_serve_prompt_tokens_total {tok["prompt_total"]}',
             f'df_serve_completion_tokens_total {tok["completion_total"]}',
+            f'df_serve_prefix_cache_hits_total {pc["hits"]}',
+            f'df_serve_prefix_cache_misses_total {pc["misses"]}',
+            f'df_serve_prefix_cache_tokens_reused_total {pc["tokens_reused"]}',
             f'df_serve_ttft_seconds_last {lat["ttft_seconds_last"]}',
             f'df_serve_tpot_seconds_last {lat["tpot_seconds_last"]}',
             f'df_serve_prompt_seconds_total {lat["prompt_seconds_total"]}',

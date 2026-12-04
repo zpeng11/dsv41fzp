@@ -81,7 +81,7 @@ def _parse_stop(value) -> list[str]:
 class _Generation:
     """Owns a sent request until its terminal event; only the owner reads stdout."""
 
-    def __init__(self, runner, req_id, spec, eos_ids):
+    def __init__(self, runner, req_id, tokens, spec, eos_ids, *, reset: bool):
         self.runner = runner
         self.req_id = req_id
         self.done = None
@@ -89,8 +89,8 @@ class _Generation:
         self.cancelled = False
         self._lock = threading.Lock()
         self.events = runner.generate_stream(
-            req_id, spec["prompt_ids"], spec["max_new_tokens"],
-            sampling=spec["sampling"], stop_token_ids=eos_ids, reset=True)
+            req_id, tokens, spec["max_new_tokens"],
+            sampling=spec["sampling"], stop_token_ids=eos_ids, reset=reset)
 
     def cancel(self):
         with self._lock:
@@ -125,6 +125,38 @@ class _Generation:
                 raise RunnerError("runner_protocol", "generation has no terminal event")
 
 
+class _OpenAIStreamAdapter:
+    """Formats ChatService stream events as OpenAI chat.completion.chunk SSE."""
+
+    def __init__(self, chat: "ChatService", *, include_usage: bool):
+        self._chat = chat
+        self._include_usage = include_usage
+
+    def on_start(self, req_id: str, created: int, input_tokens: int,
+                 reused_tokens: int) -> list[bytes]:
+        return [self._chat._chunk_sse(req_id, created, {"role": "assistant"})]
+
+    def on_delta(self, req_id: str, created: int, delta: dict) -> list[bytes]:
+        return [self._chat._chunk_sse(req_id, created, delta)]
+
+    def on_finish(self, req_id: str, created: int, finish_reason: str,
+                  matched_stop: str | None, input_tokens: int,
+                  output_tokens: int, reused_tokens: int) -> list[bytes]:
+        chunks = [self._chat._chunk_sse(req_id, created, {},
+                                        finish_reason=finish_reason)]
+        if self._include_usage:
+            chunks.append(self._chat._chunk_sse(
+                req_id, created, {},
+                usage={
+                    "prompt_tokens": input_tokens,
+                    "completion_tokens": output_tokens,
+                    "total_tokens": input_tokens + output_tokens,
+                },
+            ))
+        chunks.append(b"data: [DONE]\n\n")
+        return chunks
+
+
 class ChatService:
     """Serializes chat completion requests onto a single persistent runner."""
 
@@ -137,9 +169,30 @@ class ChatService:
         self._default_max_tokens = default_max_tokens
         self._queue_slots = threading.BoundedSemaphore(max_queue + 1)
         self._infer_lock = threading.Lock()
+        self._session_tokens: list[int] = []
         self._vocab = int(runner.ready["vocabulary"])
         eos_id = tokenizer.token_to_id(codec.EOS_TOKEN)
         self._eos_ids = [eos_id] if eos_id is not None and 0 <= eos_id < self._vocab else []
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @property
+    def tokenizer(self):
+        return self._tokenizer
+
+    @property
+    def default_max_tokens(self) -> int:
+        return self._default_max_tokens
+
+    @property
+    def vocab_size(self) -> int:
+        return self._vocab
+
+    @property
+    def capacity(self) -> int:
+        return self._runner.capacity
 
     def models_payload(self) -> dict:
         return {
@@ -276,9 +329,95 @@ class ChatService:
             payload["usage"] = usage
         return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8")
 
+    def _prepare_runner_input(self, spec: dict) -> tuple[bool, list[int], int]:
+        """Reuse KV state via reset=False when prompt strictly extends cached tokens."""
+        prompt_ids = spec["prompt_ids"]
+        max_new_tokens = spec["max_new_tokens"]
+        cached = self._session_tokens
+        if (cached
+                and getattr(self._runner, "session_valid", True)
+                and self._runner.position == len(cached)
+                and len(prompt_ids) > len(cached)
+                and prompt_ids[:len(cached)] == cached
+                and len(prompt_ids) + max_new_tokens <= self._runner.capacity):
+            reused = len(cached)
+            self._metrics.on_prefix_cache(hit=True, tokens_reused=reused)
+            return False, prompt_ids[reused:], reused
+        self._session_tokens = []
+        self._metrics.on_prefix_cache(hit=False, tokens_reused=0)
+        return True, prompt_ids, 0
+
+    def _update_session_tokens(self, prompt_ids: list[int],
+                               generated_ids: list[int],
+                               done_event: dict | None,
+                               *, clean: bool) -> None:
+        if (not clean or done_event is None
+                or not getattr(self._runner, "session_valid", True)):
+            self._session_tokens = []
+            return
+        committed = list(prompt_ids) + (generated_ids[:-1] if generated_ids else [])
+        if len(committed) == int(done_event["position"]):
+            self._session_tokens = committed
+        else:
+            self._session_tokens = []
+
+    def _matched_stop_string(self, generated_ids: list[int], spec: dict) -> str | None:
+        stop_strings = spec.get("stop_strings") or []
+        if not stop_strings or not generated_ids:
+            return None
+        raw = codec.decode_ids(self._tokenizer, generated_ids,
+                               skip_special_tokens=False)
+        if raw.endswith(codec.EOS_TOKEN):
+            raw = raw[:-len(codec.EOS_TOKEN)]
+        if spec["thinking_mode"] == "thinking":
+            _, sep, body = raw.partition(codec.THINKING_END_TOKEN)
+            if not sep:
+                return None
+        else:
+            body = raw
+        best_idx = -1
+        best_stop = None
+        for stop in stop_strings:
+            idx = body.find(stop)
+            if idx >= 0 and (best_idx < 0 or idx < best_idx):
+                best_idx = idx
+                best_stop = stop
+        dsml_idx = body.find("\n\n" + codec.DSML_CALLS)
+        if best_idx >= 0 and (dsml_idx < 0 or best_idx < dsml_idx):
+            return best_stop
+        return None
+
     def complete(self, spec: dict) -> dict:
+        result = self.execute_blocking(spec, req_id_prefix="chatcmpl")
+        message: dict = {
+            "role": "assistant",
+            "content": result["content"],
+            "reasoning_content": result["reasoning_content"],
+        }
+        if result["tool_calls"]:
+            message["tool_calls"] = result["tool_calls"]
+        pt = result["prompt_tokens"]
+        ct = result["completion_tokens"]
+        return {
+            "id": result["id"],
+            "object": "chat.completion",
+            "created": result["created"],
+            "model": self._model_name,
+            "choices": [{
+                "index": 0,
+                "message": message,
+                "finish_reason": result["finish_reason"],
+            }],
+            "usage": {
+                "prompt_tokens": pt,
+                "completion_tokens": ct,
+                "total_tokens": pt + ct,
+            },
+        }
+
+    def execute_blocking(self, spec: dict, *, req_id_prefix: str = "chatcmpl") -> dict:
         self._acquire_slot()
-        req_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
+        req_id = f"{req_id_prefix}-{uuid.uuid4().hex[:16]}"
         created = int(time.time())
         try:
             with self._infer_lock:
@@ -288,19 +427,22 @@ class ChatService:
             self._queue_slots.release()
 
     @contextmanager
-    def _generation(self, req_id, spec):
+    def _generation(self, req_id, tokens, spec, *, reset: bool):
         generation = None
         try:
             if not self._runner.is_alive():
                 raise RunnerError("runner_unavailable", "model runner is unavailable",
                                   status_code=503)
-            generation = _Generation(self._runner, req_id, spec, self._eos_ids)
+            generation = _Generation(
+                self._runner, req_id, tokens, spec, self._eos_ids, reset=reset,
+            )
             yield generation
         finally:
             try:
                 if generation is not None:
                     generation.drain()
             except Exception as error:
+                self._session_tokens = []
                 self._metrics.set_unhealthy()
                 self._runner.close()
                 raise ApiError(503, "server_error", "runner_unavailable",
@@ -318,13 +460,18 @@ class ChatService:
         done_event: dict | None = None
         ok = False
         generation = None
+        generated_ids: list[int] = []
+        reused_tokens = 0
         try:
-            with self._generation(req_id, spec) as generation:
+            reset, runner_tokens, reused_tokens = self._prepare_runner_input(spec)
+            with self._generation(req_id, runner_tokens, spec, reset=reset) as generation:
                 for event in generation:
                     if event["type"] == "token":
                         if first_token_at is None:
                             first_token_at = time.monotonic()
-                        deltas, stop_hit = parser.feed(int(event["output_token_id"]))
+                        tid = int(event["output_token_id"])
+                        generated_ids.append(tid)
+                        deltas, stop_hit = parser.feed(tid)
                         for d in deltas:
                             if "reasoning_content" in d:
                                 reasoning_parts.append(d["reasoning_content"])
@@ -342,55 +489,63 @@ class ChatService:
                     reasoning_parts.append(d["reasoning_content"])
                 if "content" in d:
                     content_parts.append(d["content"])
+            matched_stop = (
+                self._matched_stop_string(generated_ids, spec)
+                if finish_reason == "stop" and spec["stop_strings"] else None
+            )
             ok = True
         except RunnerError as error:
+            self._session_tokens = []
             if not self._runner.is_alive():
                 self._metrics.set_unhealthy()
             raise ApiError(error.status_code, "server_error", error.code,
                            error.message) from error
         finally:
-            self._record_metrics(generation.done if generation else done_event,
-                                 t0, first_token_at, ok=ok, cancelled=False)
+            final_done = generation.done if generation else done_event
+            clean = ok and not (generation is not None and generation.cancelled)
+            self._update_session_tokens(
+                spec["prompt_ids"], generated_ids, final_done, clean=clean,
+            )
+            self._record_metrics(
+                final_done, t0, first_token_at, ok=ok, cancelled=False,
+                prompt_tokens=len(spec["prompt_ids"]) if final_done is not None else 0,
+            )
 
-        prompt_toks = int(done_event["prompt_tokens"])
-        comp_toks = int(done_event["completion_tokens"])
-        message: dict = {
-            "role": "assistant",
-            "content": "".join(content_parts),
-            "reasoning_content": "".join(reasoning_parts),
-        }
-        if tool_calls:
-            message["tool_calls"] = tool_calls
         return {
             "id": req_id,
-            "object": "chat.completion",
             "created": created,
-            "model": self._model_name,
-            "choices": [{
-                "index": 0,
-                "message": message,
-                "finish_reason": finish_reason,
-            }],
-            "usage": {
-                "prompt_tokens": prompt_toks,
-                "completion_tokens": comp_toks,
-                "total_tokens": prompt_toks + comp_toks,
-            },
+            "content": "".join(content_parts),
+            "reasoning_content": "".join(reasoning_parts),
+            "tool_calls": tool_calls,
+            "finish_reason": finish_reason,
+            "matched_stop": matched_stop,
+            "prompt_tokens": len(spec["prompt_ids"]),
+            "completion_tokens": int(done_event["completion_tokens"]),
+            "reused_tokens": reused_tokens,
         }
 
     def stream(self, spec: dict, start_sse, write_chunk, monitor=None) -> None:
+        self.execute_stream(
+            spec, start_sse, write_chunk,
+            _OpenAIStreamAdapter(self, include_usage=spec["include_usage"]),
+            monitor=monitor, req_id_prefix="chatcmpl",
+        )
+
+    def execute_stream(self, spec: dict, start_sse, write_chunk, adapter,
+                       monitor=None, *, req_id_prefix: str = "chatcmpl") -> None:
         self._acquire_slot()
-        req_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
+        req_id = f"{req_id_prefix}-{uuid.uuid4().hex[:16]}"
         created = int(time.time())
         try:
             with self._infer_lock:
                 self._metrics.on_dequeue_start()
-                self._run_streaming(req_id, created, spec, start_sse, write_chunk, monitor)
+                self._run_streaming(req_id, created, spec, start_sse, write_chunk,
+                                    adapter, monitor)
         finally:
             self._queue_slots.release()
 
     def _run_streaming(self, req_id: str, created: int, spec: dict,
-                       start_sse, write_chunk, monitor=None) -> None:
+                       start_sse, write_chunk, adapter, monitor=None) -> None:
         parser = StreamParser(
             self._tokenizer, thinking_mode=spec["thinking_mode"],
             stop_strings=spec["stop_strings"],
@@ -401,10 +556,16 @@ class ChatService:
         disconnected = threading.Event()
         ok = False
         generation = None
+        generated_ids: list[int] = []
+        reused_tokens = 0
         try:
             start_sse()
-            write_chunk(self._chunk_sse(req_id, created, {"role": "assistant"}))
-            with self._generation(req_id, spec) as generation:
+            reset, runner_tokens, reused_tokens = self._prepare_runner_input(spec)
+            for chunk in adapter.on_start(
+                req_id, created, len(spec["prompt_ids"]), reused_tokens
+            ):
+                write_chunk(chunk)
+            with self._generation(req_id, runner_tokens, spec, reset=reset) as generation:
                 def on_disconnect():
                     disconnected.set()
                     generation.cancel()
@@ -416,11 +577,14 @@ class ChatService:
                         if event["type"] == "token":
                             if first_token_at is None:
                                 first_token_at = time.monotonic()
+                            tid = int(event["output_token_id"])
+                            generated_ids.append(tid)
                             if disconnected.is_set():
                                 continue
-                            deltas, stop_hit = parser.feed(int(event["output_token_id"]))
+                            deltas, stop_hit = parser.feed(tid)
                             for d in deltas:
-                                write_chunk(self._chunk_sse(req_id, created, d))
+                                for chunk in adapter.on_delta(req_id, created, d):
+                                    write_chunk(chunk)
                             if stop_hit:
                                 generation.cancel()
                         else:
@@ -432,40 +596,50 @@ class ChatService:
             if not disconnected.is_set() and done_event is not None:
                 final_deltas, finish_reason, _ = parser.finalize(
                     str(done_event["finish_reason"]))
+                matched_stop = (
+                    self._matched_stop_string(generated_ids, spec)
+                    if finish_reason == "stop" and spec["stop_strings"] else None
+                )
                 try:
                     for d in final_deltas:
-                        write_chunk(self._chunk_sse(req_id, created, d))
-                    write_chunk(self._chunk_sse(req_id, created, {},
-                                                finish_reason=finish_reason))
-                    if spec["include_usage"]:
-                        pt = int(done_event["prompt_tokens"])
-                        ct = int(done_event["completion_tokens"])
-                        write_chunk(self._chunk_sse(
-                            req_id, created, {},
-                            usage={"prompt_tokens": pt, "completion_tokens": ct,
-                                   "total_tokens": pt + ct},
-                        ))
-                    write_chunk(b"data: [DONE]\n\n")
+                        for chunk in adapter.on_delta(req_id, created, d):
+                            write_chunk(chunk)
+                    for chunk in adapter.on_finish(
+                        req_id, created, finish_reason, matched_stop,
+                        len(spec["prompt_ids"]),
+                        int(done_event["completion_tokens"]),
+                        reused_tokens,
+                    ):
+                        write_chunk(chunk)
                 except OSError:
                     disconnected.set()
             ok = not disconnected.is_set()
         except OSError:
             disconnected.set()
         except RunnerError as error:
+            self._session_tokens = []
             if not self._runner.is_alive():
                 self._metrics.set_unhealthy()
             raise ApiError(error.status_code, "server_error", error.code,
                            error.message) from error
         finally:
-            self._record_metrics(generation.done if generation else done_event,
-                                 t0, first_token_at, ok=ok,
-                                 cancelled=disconnected.is_set())
+            final_done = generation.done if generation else done_event
+            cancelled = disconnected.is_set()
+            clean = (ok and not cancelled
+                     and not (generation is not None and generation.cancelled))
+            self._update_session_tokens(
+                spec["prompt_ids"], generated_ids, final_done, clean=clean,
+            )
+            self._record_metrics(
+                final_done, t0, first_token_at, ok=ok, cancelled=cancelled,
+                prompt_tokens=len(spec["prompt_ids"]) if final_done is not None else 0,
+            )
 
     def _record_metrics(self, done_event: dict | None, t0: float,
                         first_token_at: float | None, *, ok: bool,
-                        cancelled: bool) -> None:
+                        cancelled: bool, prompt_tokens: int = 0) -> None:
         end = time.monotonic()
-        pt = int(done_event["prompt_tokens"]) if done_event else 0
+        pt = prompt_tokens if done_event else 0
         ct = int(done_event["completion_tokens"]) if done_event else 0
         ttft = (first_token_at - t0) if first_token_at is not None else 0.0
         tpot = ((end - first_token_at) / (ct - 1)
