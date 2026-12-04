@@ -51,7 +51,7 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 
 ### 3.1 token-id 模型运行器
 
-`df_model_run` 读取固定模型 checkpoint 与 §7.6 生成的 Engram 三表；加载对象持有只读映射和 `wo_a` 的 BF16 转换缓冲，生命周期覆盖模型会话。专家保持压缩格式，Engram 逐 token 读取两层选中行。[代码]
+`df_model_run` 读取固定模型 checkpoint 与 §7.6 生成的 Engram 三表；加载对象持有只读映射和 `wo_a` 的 BF16 转换缓冲，生命周期覆盖模型会话。专家保持压缩格式，Engram 逐 token 读取两层选中行。`DF_ARTIFACT_LOAD_PARALLEL=1` 且 `DF_CPU_THREADPOOL=1` 时通过常驻线程池按 32 行块并行转换 40 层 `wo_a`（默认关闭保持串行，[P0093 测量](../bench/results/2026-12-04-p0093-artifact-load-parallel/README.md)）。[代码]
 
 ```bash
 cmake --build --preset cpu-release --target df_model_run

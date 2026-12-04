@@ -72,3 +72,14 @@ df_add_python_test(artifact.serve_stdio.protocol
 df_add_python_test(artifact.serve_stdio.cancel_cli
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_serve_stdio.py"
   --exe "${_artifact_df_model_runner_exec}" --suite cancel_cli)
+
+set(_artifact_parallel_extra)
+if(DF_SANITIZE)
+  list(APPEND _artifact_parallel_extra --asan-preload "${_artifact_asan_library}")
+endif()
+df_add_python_test(artifact.load.parallel
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_artifact_load_parallel.py"
+  --exe "$<TARGET_FILE:df_model_runner_exec>" ${_artifact_parallel_extra})
+set_tests_properties(artifact.load.parallel PROPERTIES
+  PROCESSORS 8
+  FAIL_REGULAR_EXPRESSION "False leaks are possible;LeakSanitizer has encountered a fatal error")

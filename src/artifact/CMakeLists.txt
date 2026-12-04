@@ -2,4 +2,4 @@ add_library(df_artifact STATIC model.cpp model_detail.h safetensors.cpp safetens
 target_include_directories(df_artifact PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(df_artifact PUBLIC cxx_std_20)
 target_link_libraries(df_artifact PUBLIC df_block df_attn df_quant)
-target_link_libraries(df_artifact PRIVATE df_cxx_baseline df_strict_fp df_sanitize)
+target_link_libraries(df_artifact PRIVATE df_platform df_cxx_baseline df_strict_fp df_sanitize)
