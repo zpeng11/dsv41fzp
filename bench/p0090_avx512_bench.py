@@ -91,13 +91,22 @@ def collect_sources():
     return sources
 
 
-def make_manifest(mode, output, sources, python_info, logits_bytes):
+def capture_git_info():
     dirty = bool(capture(['git', '-C', str(ROOT), 'status', '--porcelain']))
     version = (ROOT / 'VERSION').read_text().strip() + ('+dirty' if dirty else '')
     sha = capture(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'])
     metadata = (ROOT / 'build/cpu-release/generated/df/version_info.h').read_text()
     assert f'#define DF_VERSION_STRING "{version}"' in metadata
     assert f'#define DF_GIT_SHA "{sha}"' in metadata
+    return {
+        'version': version,
+        'git_sha': sha,
+        'dirty': dirty,
+        'git_status': capture(['git', '-C', str(ROOT), 'status', '--short']),
+    }
+
+
+def make_manifest(mode, output, sources, python_info, logits_bytes, git_info):
     whitelist = (
         'PATH', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONNOUSERSITE', 'LD_PRELOAD',
         'LD_LIBRARY_PATH', 'OMP_NUM_THREADS', 'OMP_PROC_BIND', 'OMP_PLACES',
@@ -113,10 +122,10 @@ def make_manifest(mode, output, sources, python_info, logits_bytes):
         'plan': 'P0090',
         'mode': mode,
         'workers': 58,
-        'version': version,
-        'git_sha': sha,
-        'dirty': dirty,
-        'git_status': capture(['git', '-C', str(ROOT), 'status', '--short']),
+        'version': git_info['version'],
+        'git_sha': git_info['git_sha'],
+        'dirty': git_info['dirty'],
+        'git_status': git_info['git_status'],
         'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'locks': list(LOCKS),
         'lock_pid': os.getpid(),
@@ -232,6 +241,7 @@ def aggregate_profile(metrics):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mode', choices=('all', 'abba', 'profile'), default='all')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--workdir', type=Path, required=True)
     args = parser.parse_args()
@@ -242,69 +252,75 @@ def main():
         fcntl.flock(handle, fcntl.LOCK_EX)
         locks.append(handle)
 
+    git_info = capture_git_info()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     workdir = args.workdir.resolve()
-    workdir.mkdir(parents=True, exist_ok=False)
+    workdir.mkdir(parents=True, exist_ok=True)
 
     sources = collect_sources()
     python_info = python_fingerprint()
     logits_bytes = expected_logits_bytes()
+    manifests_to_verify = []
 
     # 1. AB/BA run
-    abba_manifest = make_manifest('abba', output, sources, python_info, logits_bytes)
-    save(output / 'abba58-manifest.json', abba_manifest)
-    order = [('off1', False), ('on1', True), ('on2', True), ('off2', False)]
-    decoded = []
-    shas = []
-    for label, enabled in order:
-        run, raw, sha = run_once(label, enabled, False, workdir, logits_bytes)
-        abba_manifest['runs'].append(run)
-        if run['returncode'] != 0:
-            abba_manifest['status'] = 'run-failed'
-            save(output / 'abba58-manifest.json', abba_manifest)
-            return run['returncode']
-        decoded.append(raw)
-        shas.append(sha)
+    if args.mode in ('all', 'abba'):
+        abba_manifest = make_manifest('abba', output, sources, python_info, logits_bytes, git_info)
         save(output / 'abba58-manifest.json', abba_manifest)
+        order = [('off1', False), ('on1', True), ('on2', True), ('off2', False)]
+        decoded = []
+        shas = []
+        for label, enabled in order:
+            run, raw, sha = run_once(label, enabled, False, workdir, logits_bytes)
+            abba_manifest['runs'].append(run)
+            if run['returncode'] != 0:
+                abba_manifest['status'] = 'run-failed'
+                save(output / 'abba58-manifest.json', abba_manifest)
+                return run['returncode']
+            decoded.append(raw)
+            shas.append(sha)
+            save(output / 'abba58-manifest.json', abba_manifest)
 
-    abba_manifest['raw_logits_equal'] = all(s == BASELINE_LOGITS_SHA256 for s in shas)
-    abba_manifest['tokens_text_steps_equal'] = all(
-        raw[key] == decoded[0][key]
-        for raw in decoded[1:]
-        for key in ('prompt_token_ids', 'generated_token_ids', 'generated_text', 'steps')
-    ) and decoded[0]['generated_token_ids'] == BASELINE_TOKENS
-    timing = {}
-    for state in (False, True):
-        runs = [r for r in abba_manifest['runs'] if r['enabled'] == state]
-        timing['on' if state else 'off'] = {
-            key: statistics.median(r[key] for r in runs)
-            for key in ('wall_seconds', 'model_seconds')
-        }
-    abba_manifest['timing'] = timing
-    abba_manifest['strict_improvement'] = all(
-        timing['on'][k] < timing['off'][k] for k in ('wall_seconds', 'model_seconds')
-    )
-    abba_manifest['status'] = 'passed' if all(
-        abba_manifest[k] for k in ('raw_logits_equal', 'tokens_text_steps_equal', 'strict_improvement')
-    ) else 'failed'
+        abba_manifest['raw_logits_equal'] = all(s == BASELINE_LOGITS_SHA256 for s in shas)
+        abba_manifest['tokens_text_steps_equal'] = all(
+            raw[key] == decoded[0][key]
+            for raw in decoded[1:]
+            for key in ('prompt_token_ids', 'generated_token_ids', 'generated_text', 'steps')
+        ) and decoded[0]['generated_token_ids'] == BASELINE_TOKENS
+        timing = {}
+        for state in (False, True):
+            runs = [r for r in abba_manifest['runs'] if r['enabled'] == state]
+            timing['on' if state else 'off'] = {
+                key: statistics.median(r[key] for r in runs)
+                for key in ('wall_seconds', 'model_seconds')
+            }
+        abba_manifest['timing'] = timing
+        abba_manifest['strict_improvement'] = all(
+            timing['on'][k] < timing['off'][k] for k in ('wall_seconds', 'model_seconds')
+        )
+        abba_manifest['status'] = 'passed' if all(
+            abba_manifest[k] for k in ('raw_logits_equal', 'tokens_text_steps_equal', 'strict_improvement')
+        ) else 'failed'
+        manifests_to_verify.append((abba_manifest, 'abba58-manifest.json'))
 
     # 2. Profile run
-    prof_manifest = make_manifest('profile', output, sources, python_info, logits_bytes)
-    run_p, raw_p, sha_p = run_once('profile', True, True, workdir, logits_bytes)
-    prof_manifest['runs'].append(run_p)
-    if run_p['returncode'] != 0:
-        prof_manifest['status'] = 'run-failed'
-        save(output / 'profile58-manifest.json', prof_manifest)
-        return run_p['returncode']
-    prof_manifest['raw_logits_equal'] = (sha_p == BASELINE_LOGITS_SHA256)
-    prof_manifest['tokens_match_baseline'] = (raw_p['generated_token_ids'] == BASELINE_TOKENS)
-    prof_manifest['component_breakdown'] = aggregate_profile(run_p['metrics'])
-    prof_manifest['status'] = 'passed' if (
-        prof_manifest['raw_logits_equal'] and prof_manifest['tokens_match_baseline']
-    ) else 'failed'
+    if args.mode in ('all', 'profile'):
+        prof_manifest = make_manifest('profile', output, sources, python_info, logits_bytes, git_info)
+        run_p, raw_p, sha_p = run_once('profile', True, True, workdir, logits_bytes)
+        prof_manifest['runs'].append(run_p)
+        if run_p['returncode'] != 0:
+            prof_manifest['status'] = 'run-failed'
+            save(output / 'profile58-manifest.json', prof_manifest)
+            return run_p['returncode']
+        prof_manifest['raw_logits_equal'] = (sha_p == BASELINE_LOGITS_SHA256)
+        prof_manifest['tokens_match_baseline'] = (raw_p['generated_token_ids'] == BASELINE_TOKENS)
+        prof_manifest['component_breakdown'] = aggregate_profile(run_p['metrics'])
+        prof_manifest['status'] = 'passed' if (
+            prof_manifest['raw_logits_equal'] and prof_manifest['tokens_match_baseline']
+        ) else 'failed'
+        manifests_to_verify.append((prof_manifest, 'profile58-manifest.json'))
 
-    for manifest, name in ((abba_manifest, 'abba58-manifest.json'), (prof_manifest, 'profile58-manifest.json')):
+    for manifest, name in manifests_to_verify:
         assert manifest['runner_sha256'] == digest(RUNNER)
         assert sources == collect_sources()
         assert python_info == python_fingerprint()
@@ -316,7 +332,7 @@ def main():
         manifest['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         save(output / name, manifest)
 
-    return 0 if (abba_manifest['status'] == 'passed' and prof_manifest['status'] == 'passed') else 1
+    return 0 if all(m['status'] == 'passed' for m, _ in manifests_to_verify) else 1
 
 
 if __name__ == '__main__':
