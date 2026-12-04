@@ -61,6 +61,7 @@ def check_entry(entry, profile):
     source, target, flags = compilation(entry)
     if not source.parts or source.parts[0] not in ("src", "tests"):
         raise ValueError(f"unknown source category: {source}")
+    in_cpu_kernels = len(source.parts) >= 3 and source.parts[:3] == ("src", "kernels", "cpu")
     probe = target if source.parent == Path("tests/cpu/build_baseline") else ""
     strict = source.parts[0] == "src" or probe in ("bb_fp_env", "bb_contract_strict")
     contraction = probe in ("bb_contract_strict", "bb_contract_fast")
@@ -81,6 +82,7 @@ def check_entry(entry, profile):
     missing = [flag for flag in present if flag not in flags]
     unexpected = [flag for flag in flags if flag in absent or flag in FORBIDDEN_EVERYWHERE
                   or flag.startswith("-march=")
+                  or (not in_cpu_kernels and flag.startswith("-mavx512"))
                   or (profile == "default" and flag.startswith("-fsanitize"))]
     if last_option(flags, "-std=") != "-std=c++20":
         missing.append("-std=c++20 as the effective language standard")

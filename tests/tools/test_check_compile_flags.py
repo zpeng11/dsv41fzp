@@ -101,6 +101,32 @@ class CompileFlagsTests(unittest.TestCase):
         self.assert_rejected([entry("deploy/new.cpp", STRICT)], "unknown source category")
         self.assert_rejected([entry("../outside.cpp", STRICT)], "FAIL entry")
 
+    def test_avx512_flags_allowed_only_in_src_kernels_cpu(self):
+        avx512_flags = ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl"]
+        ok_entry = entry("src/kernels/cpu/avx512_quant.cpp", [*STRICT, *avx512_flags],
+                         "df_kernels_cpu")
+        result = self.check([ok_entry])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        san_entry = entry("src/kernels/cpu/avx512_quant.cpp",
+                          [*STRICT, *avx512_flags, *SANITIZE], "df_kernels_cpu")
+        for profile in ("quant-sanitize", "core-sanitize"):
+            result = self.check([san_entry], profile)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for bad_flag in ("-march=native", "-mfma", "-ffast-math", "-ffp-contract=fast"):
+            self.assert_rejected([entry("src/kernels/cpu/avx512_quant.cpp",
+                                        [*STRICT, *avx512_flags, bad_flag], "df_kernels_cpu")],
+                                 "unexpected=")
+        self.assert_rejected([entry("src/kernels/cpu/avx512_quant.cpp", avx512_flags,
+                                    "df_kernels_cpu")], "missing=")
+        for leaked_src, target in (("src/quant/expert.cpp", "df_quant"),
+                                   ("src/core/moe.cpp", "df_core"),
+                                   ("tests/kernels/test_avx512.cpp", "df_kernels_test"),
+                                   ("tests/quant/quant_exec.cpp", "df_quant_exec")):
+            for flag in (*avx512_flags, "-mavx512vnni"):
+                flags = [*STRICT, flag] if leaked_src.startswith("src/") else [flag]
+                with self.subTest(src=leaked_src, flag=flag):
+                    self.assert_rejected([entry(leaked_src, flags, target)], "unexpected=")
+
     def test_empty_malformed_and_unparseable_entries(self):
         for rows in ([], {}, [None], [{}]):
             with self.subTest(rows=rows):

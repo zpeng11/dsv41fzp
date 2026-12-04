@@ -26,3 +26,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0090 — CPU AVX-512F 位精确微核](p0090-cpu-avx512-bitexact.md) | active | W1 实现与 Tier B1 验证中 |

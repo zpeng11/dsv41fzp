@@ -1,5 +1,6 @@
 #include "df/quant/fp8_linear.h"
 
+#include "../kernels/cpu/avx512_quant.h"
 #include "df/quant/act_quant.h"
 #include "fp8_linear_detail.h"
 #include "row_parallel.h"
@@ -203,13 +204,22 @@ void evaluate(std::span<const std::uint16_t> input, Fp8Matrix matrix, Fp8LinearW
   const auto input_scales = work.input_scales.first(counts.groups);
   act_quant(input, input_codes, input_scales);
 
-  const std::size_t scale_stride = counts.groups;
-  detail::project_rows(counts.n, "DF_PROJECTION_ROW_PARALLEL", [&](std::size_t row) {
-    const std::uint32_t bits = detail::fp8_grouped_dot_core(
-        input_codes, matrix.w_codes.subspan(row * counts.k, counts.k), input_scales,
-        matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride));
-    out[row] = detail::bf16_rne(bits);
-  });
+  if (trace == nullptr && detail::avx512_simd_enabled()) {
+    detail::project_row_ranges(
+        counts.n, 16, "DF_PROJECTION_ROW_PARALLEL", [&](df::platform::ParallelRange range) {
+          df::kernels::cpu::fp8_linear_rows_avx512(
+              input_codes, input_scales, matrix.w_codes.data(), matrix.scale_b.data(),
+              range.begin, range.end, counts.k, out.data());
+        });
+  } else {
+    const std::size_t scale_stride = counts.groups;
+    detail::project_rows(counts.n, "DF_PROJECTION_ROW_PARALLEL", [&](std::size_t row) {
+      const std::uint32_t bits = detail::fp8_grouped_dot_core(
+          input_codes, matrix.w_codes.subspan(row * counts.k, counts.k), input_scales,
+          matrix.scale_b.subspan((row / kGroup) * scale_stride, scale_stride));
+      out[row] = detail::bf16_rne(bits);
+    });
+  }
   if (trace != nullptr) {
     std::copy(input_codes.begin(), input_codes.end(), trace->input_codes.begin());
     std::copy(input_scales.begin(), input_scales.end(), trace->input_scales.begin());

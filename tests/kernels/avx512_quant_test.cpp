@@ -1,0 +1,478 @@
+#include "avx512_quant.h"
+
+#include "detail.h"
+#include "df/quant/act_quant.h"
+#include "df/quant/codec.h"
+#include "df/quant/compute.h"
+#include "df/quant/expert.h"
+#include "df/quant/fp8_linear.h"
+#include "df/quant/shared_expert.h"
+#include "fp8_linear_detail.h"
+#include "row_parallel.h"
+
+#include <xmmintrin.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr std::size_t kGroup = 32;
+constexpr unsigned kMxcsrRoundingMask = 0x6000u;
+constexpr unsigned kMxcsrRoundUp = 0x4000u;
+constexpr unsigned kMxcsrRoundDown = 0x2000u;
+constexpr unsigned kMxcsrRoundZero = 0x6000u;
+constexpr unsigned kMxcsrFtz = 0x8000u;
+constexpr unsigned kMxcsrDaz = 0x0040u;
+constexpr unsigned kMxcsrStatusFlags = 0x003Fu;
+constexpr unsigned kMxcsrOverflowMask = 0x0400u;
+
+struct EnvGuard {
+  std::string name;
+  bool had_old = false;
+  std::string old_val;
+
+  explicit EnvGuard(const char* var) : name(var) {
+    if (const char* cur = std::getenv(var)) {
+      had_old = true;
+      old_val = cur;
+    }
+  }
+  void set(const char* val) const {
+    if (val == nullptr) {
+      ::unsetenv(name.c_str());
+    } else {
+      ::setenv(name.c_str(), val, 1);
+    }
+  }
+  ~EnvGuard() {
+    set(had_old ? old_val.c_str() : nullptr);
+  }
+};
+
+struct MxcsrRestore {
+  unsigned saved;
+  MxcsrRestore() noexcept : saved(_mm_getcsr()) {}
+  ~MxcsrRestore() noexcept { _mm_setcsr(saved); }
+};
+
+std::array<unsigned, 16> all_16_mxcsr_states() noexcept {
+  const unsigned base = 0x1F80u;
+  const std::array<unsigned, 8> modes{
+      base,
+      (base & ~kMxcsrRoundingMask) | kMxcsrRoundUp,
+      (base & ~kMxcsrRoundingMask) | kMxcsrRoundDown,
+      (base & ~kMxcsrRoundingMask) | kMxcsrRoundZero,
+      base | kMxcsrFtz,
+      base | kMxcsrDaz,
+      base | kMxcsrFtz | kMxcsrDaz,
+      base & ~kMxcsrOverflowMask,
+  };
+  std::array<unsigned, 16> out{};
+  for (std::size_t i = 0; i < 8; ++i) {
+    out[2 * i] = modes[i];
+    out[2 * i + 1] = modes[i] | kMxcsrStatusFlags;
+  }
+  return out;
+}
+
+bool is_nan_bf16(std::uint16_t bits) noexcept {
+  return (bits & 0x7FFFu) > 0x7F80u;
+}
+
+void check_bf16_equal(std::span<const std::uint16_t> got,
+                      std::span<const std::uint16_t> expected,
+                      const char* label) {
+  if (got.size() != expected.size()) {
+    std::cerr << label << ": size mismatch\n";
+    std::exit(1);
+  }
+  for (std::size_t i = 0; i < got.size(); ++i) {
+    if (got[i] == expected[i]) {
+      continue;
+    }
+    if (is_nan_bf16(got[i]) && is_nan_bf16(expected[i])) {
+      continue;
+    }
+    std::cerr << label << ": mismatch at index " << i
+              << " got=0x" << std::hex << got[i]
+              << " expected=0x" << expected[i] << std::dec << '\n';
+    std::exit(1);
+  }
+}
+
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::cerr << "FAIL: " << msg << '\n';
+    std::exit(1);
+  }
+}
+
+std::vector<std::uint8_t> valid_e4m3_codes() {
+  std::vector<std::uint8_t> codes;
+  codes.reserve(254);
+  for (int c = 0; c < 256; ++c) {
+    if ((c & 0x7F) != 0x7F) {
+      codes.push_back(static_cast<std::uint8_t>(c));
+    }
+  }
+  return codes;
+}
+
+void test_dispatch_env() {
+  EnvGuard guard("DF_CPU_SIMD");
+  guard.set(nullptr);
+  require(!df::quant::detail::avx512_simd_enabled(), "unset DF_CPU_SIMD must disable");
+  guard.set("");
+  require(!df::quant::detail::avx512_simd_enabled(), "empty DF_CPU_SIMD must disable");
+  guard.set("0");
+  require(!df::quant::detail::avx512_simd_enabled(), "DF_CPU_SIMD=0 must disable");
+  guard.set("avx2");
+  require(!df::quant::detail::avx512_simd_enabled(), "DF_CPU_SIMD=avx2 must disable");
+  guard.set("AVX512");
+  require(!df::quant::detail::avx512_simd_enabled(), "DF_CPU_SIMD=AVX512 must disable");
+  guard.set("1");
+  require(df::quant::detail::avx512_simd_enabled() == df::quant::detail::cpu_supports_avx512_set(),
+          "DF_CPU_SIMD=1 must match CPUID");
+  guard.set("avx512");
+  require(df::quant::detail::avx512_simd_enabled() == df::quant::detail::cpu_supports_avx512_set(),
+          "DF_CPU_SIMD=avx512 must match CPUID");
+  require(df::quant::detail::cpu_supports_avx512_set(),
+          "ENV-A host must support AVX-512F/BW/DQ/VL");
+}
+
+void test_direct_fp4_kernels() {
+  const auto e4m3 = valid_e4m3_codes();
+  std::mt19937 rng(0x9001u);
+  const std::array<std::size_t, 11> ns{1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 47};
+  const std::array<std::size_t, 5> ks{32, 64, 96, 128, 256};
+
+  for (const std::size_t n : ns) {
+    for (const std::size_t k : ks) {
+      const std::size_t groups = k / kGroup;
+      std::vector<std::uint8_t> a_codes(k);
+      std::vector<std::uint8_t> scale_a(groups);
+      std::vector<std::uint8_t> w_packed(n * (k / 2));
+      std::vector<std::uint8_t> scale_b(n * groups);
+
+      for (std::size_t i = 0; i < k; ++i) {
+        a_codes[i] = e4m3[(i * 7 + n + k) % e4m3.size()];
+      }
+      for (std::size_t j = 0; j < groups; ++j) {
+        // Cover subnormal 0x00, normal 0x7F, and Inf-producing 0xFE.
+        constexpr std::uint8_t extremes[4]{0x00u, 0x01u, 0x7Fu, 0xFEu};
+        scale_a[j] = (j < 4) ? extremes[j] : static_cast<std::uint8_t>(100 + (rng() % 50));
+      }
+      for (std::size_t r = 0; r < n; ++r) {
+        for (std::size_t i = 0; i < k / 2; ++i) {
+          const std::uint8_t lo = static_cast<std::uint8_t>(rng() & 0xFu);
+          const std::uint8_t hi = static_cast<std::uint8_t>(rng() & 0xFu);
+          w_packed[r * (k / 2) + i] = static_cast<std::uint8_t>(lo | (hi << 4));
+        }
+        for (std::size_t j = 0; j < groups; ++j) {
+          constexpr std::uint8_t extremes[4]{0x00u, 0x7Fu, 0xFEu, 0x80u};
+          scale_b[r * groups + j] = (r + j < 4) ? extremes[(r + j) % 4]
+                                                : static_cast<std::uint8_t>(110 + (rng() % 30));
+        }
+      }
+      // Force signed-zero and exact-cancellation edge rows in row 0..min(n-1, 3).
+      if (n >= 1) {
+        for (std::size_t i = 0; i < k; ++i) a_codes[i] = (i % 2 == 0) ? 0x00u : 0x80u;
+        for (std::size_t i = 0; i < k / 2; ++i) w_packed[i] = 0x80u;  // +0 and -0
+      }
+      if (n >= 2) {
+        for (std::size_t i = 0; i < k; ++i) a_codes[i] = 0x7Eu;  // 448
+        for (std::size_t i = 0; i < k / 2; ++i) w_packed[(k / 2) + i] = (i == 0) ? 0xF7u : 0x80u;
+        scale_a[0] = 0x7Fu;
+        scale_b[groups] = 0x7Fu;
+      }
+
+      std::vector<std::uint16_t> ref_out(n, 0xA5A5u);
+      for (std::size_t r = 0; r < n; ++r) {
+        const std::uint32_t bits = df::quant::detail::expert_grouped_dot_core(
+            a_codes, std::span(w_packed).subspan(r * (k / 2), k / 2),
+            scale_a, std::span(scale_b).subspan(r * groups, groups));
+        ref_out[r] = df::quant::detail::bf16_rne(bits);
+      }
+
+      std::vector<std::uint16_t> simd_out(n + 32, 0xA5A5u);
+      df::kernels::cpu::fp4_linear_rows_avx512(
+          a_codes, scale_a, w_packed.data(), scale_b.data(), 0, n, k, simd_out.data());
+      check_bf16_equal(std::span(simd_out).first(n), ref_out, "fp4_linear_rows_avx512");
+      for (std::size_t tail = n; tail < simd_out.size(); ++tail) {
+        require(simd_out[tail] == 0xA5A5u, "fp4 kernel wrote past row_end");
+      }
+    }
+  }
+}
+
+void test_direct_fp8_kernels() {
+  const auto e4m3 = valid_e4m3_codes();
+  std::mt19937 rng(0x9002u);
+  const std::array<std::size_t, 11> ns{1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 47};
+  const std::array<std::size_t, 5> ks{32, 64, 96, 128, 256};
+
+  for (const std::size_t n : ns) {
+    for (const std::size_t k : ks) {
+      const std::size_t groups = k / kGroup;
+      const std::size_t scale_rows = (n + kGroup - 1) / kGroup;
+      std::vector<std::uint8_t> a_codes(k);
+      std::vector<std::uint8_t> scale_a(groups);
+      std::vector<std::uint8_t> w_codes(n * k);
+      std::vector<std::uint8_t> scale_b(scale_rows * groups);
+
+      for (std::size_t i = 0; i < k; ++i) {
+        a_codes[i] = e4m3[(i * 11 + n * 3 + k) % e4m3.size()];
+      }
+      for (std::size_t j = 0; j < groups; ++j) {
+        constexpr std::uint8_t extremes[4]{0x00u, 0x01u, 0x7Fu, 0xFEu};
+        scale_a[j] = (j < 4) ? extremes[j] : static_cast<std::uint8_t>(100 + (rng() % 50));
+      }
+      for (std::size_t r = 0; r < n; ++r) {
+        for (std::size_t i = 0; i < k; ++i) {
+          w_codes[r * k + i] = e4m3[(r * 29 + i * 13 + rng()) % e4m3.size()];
+        }
+      }
+      for (std::size_t sr = 0; sr < scale_rows; ++sr) {
+        for (std::size_t j = 0; j < groups; ++j) {
+          constexpr std::uint8_t extremes[4]{0x00u, 0x7Fu, 0xFEu, 0x80u};
+          scale_b[sr * groups + j] = ((sr + j) < 4) ? extremes[(sr + j) % 4]
+                                                    : static_cast<std::uint8_t>(110 + (rng() % 30));
+        }
+      }
+
+      std::vector<std::uint16_t> ref_out(n, 0xA5A5u);
+      for (std::size_t r = 0; r < n; ++r) {
+        const std::uint32_t bits = df::quant::detail::fp8_grouped_dot_core(
+            a_codes, std::span(w_codes).subspan(r * k, k),
+            scale_a, std::span(scale_b).subspan((r / kGroup) * groups, groups));
+        ref_out[r] = df::quant::detail::bf16_rne(bits);
+      }
+
+      std::vector<std::uint16_t> simd_out(n + 32, 0xA5A5u);
+      df::kernels::cpu::fp8_linear_rows_avx512(
+          a_codes, scale_a, w_codes.data(), scale_b.data(), 0, n, k, simd_out.data());
+      check_bf16_equal(std::span(simd_out).first(n), ref_out, "fp8_linear_rows_avx512");
+      for (std::size_t tail = n; tail < simd_out.size(); ++tail) {
+        require(simd_out[tail] == 0xA5A5u, "fp8 kernel wrote past row_end");
+      }
+
+      // Unaligned subrange crossing 32-row scale boundary when n > 24.
+      if (n > 24) {
+        std::vector<std::uint16_t> slice_out(n, 0xA5A5u);
+        df::kernels::cpu::fp8_linear_rows_avx512(
+            a_codes, scale_a, w_codes.data(), scale_b.data(), 24, n, k, slice_out.data());
+        check_bf16_equal(std::span(slice_out).subspan(24), std::span(ref_out).subspan(24),
+                         "fp8_linear_rows_avx512 unaligned cross-32");
+      }
+    }
+  }
+}
+
+void test_mxcsr_and_end_to_end() {
+  const MxcsrRestore mxcsr_restore;
+  const auto states = all_16_mxcsr_states();
+  const std::size_t d = 64;
+  const std::size_t h = 64;
+  const std::size_t d_groups = d / kGroup;
+  const std::size_t h_groups = h / kGroup;
+
+  std::mt19937 rng(0x9003u);
+  std::vector<std::uint16_t> input(d);
+  for (std::size_t i = 0; i < d; ++i) {
+    // Mix normal BF16, subnormals, and +-0.
+    constexpr std::uint16_t edge[6]{0x0000u, 0x8000u, 0x0001u, 0x807Fu, 0x3F80u, 0xC080u};
+    input[i] = i < 6 ? edge[i] : static_cast<std::uint16_t>(0x3C00u + (rng() % 0x0400u));
+  }
+
+  // Expert payloads (FP4).
+  std::vector<std::uint8_t> ew1(h * d / 2), ew2(d * h / 2), ew3(h * d / 2);
+  std::vector<std::uint8_t> es1(h * d_groups, 0x7Fu), es2(d * h_groups, 0x7Fu), es3(h * d_groups, 0x7Fu);
+  for (auto* vec : {&ew1, &ew2, &ew3}) {
+    for (auto& b : *vec) b = static_cast<std::uint8_t>(rng() & 0xFFu);
+  }
+  es1[0] = 0x00u;
+  es2[0] = 0xFEu;
+  es2[1] = 0x00u;
+  const df::quant::ExpertMatrix w1{h, d, ew1, es1};
+  const df::quant::ExpertMatrix w2{d, h, ew2, es2};
+  const df::quant::ExpertMatrix w3{h, d, ew3, es3};
+
+  std::vector<std::uint8_t> in_codes(d), in_scales(d_groups), hid_codes(h), hid_scales(h_groups);
+  std::vector<std::uint16_t> gate(h), up(h), hidden(h);
+  const df::quant::ExpertWorkspace ework{in_codes, in_scales, gate, up, hidden, hid_codes, hid_scales};
+
+  // FP8 linear & shared expert payloads.
+  const auto e4m3 = valid_e4m3_codes();
+  std::vector<std::uint8_t> fw1(h * d), fw2(d * h), fw3(h * d);
+  std::vector<std::uint8_t> fs1((h / kGroup) * d_groups, 0x7Fu),
+      fs2((d / kGroup) * h_groups, 0x7Fu), fs3((h / kGroup) * d_groups, 0x7Fu);
+  for (auto* vec : {&fw1, &fw2, &fw3}) {
+    for (auto& b : *vec) b = e4m3[rng() % e4m3.size()];
+  }
+  fs1[0] = 0x00u;
+  fs2[0] = 0xFEu;
+  fs2[1] = 0x00u;
+  std::vector<std::uint8_t> fs_inf = fs1;
+  fs_inf[0] = 0xFEu;
+  const df::quant::Fp8Matrix fp8_m{h, d, fw1, fs_inf};
+  const df::quant::Fp8LinearWorkspace fwork{in_codes, in_scales};
+  const df::quant::SharedExpertMatrix sw1{h, d, fw1, fs1};
+  const df::quant::SharedExpertMatrix sw2{d, h, fw2, fs2};
+  const df::quant::SharedExpertMatrix sw3{h, d, fw3, fs3};
+  const df::quant::SharedExpertWorkspace swork{in_codes, in_scales, gate, up, hidden, hid_codes, hid_scales};
+
+  std::vector<std::uint16_t> e_ref(d), e_bound_ref(d), f_ref(h), f_bound_ref(h), s_ref(d), s_bound_ref(d);
+  {
+    EnvGuard g_simd("DF_CPU_SIMD");
+    EnvGuard g_lut("DF_EXPERT_PRODUCT_LOOKUP");
+    g_simd.set("0");
+    g_lut.set("0");
+    df::quant::expert(input, w1, w2, w3, 0x3F800000u, ework, e_ref);
+    df::quant::detail::run_expert(input, w1, w2, w3, 0x3F800000u, ework, e_bound_ref);
+    df::quant::fp8_linear(input, fp8_m, fwork, f_ref);
+    df::quant::detail::run_fp8_linear(input, fp8_m, fwork, f_bound_ref);
+    df::quant::shared_expert(input, sw1, sw2, sw3, swork, s_ref);
+    df::quant::detail::run_shared_expert(input, sw1, sw2, sw3, swork, s_bound_ref);
+  }
+
+  EnvGuard g_simd("DF_CPU_SIMD");
+  EnvGuard g_lut("DF_EXPERT_PRODUCT_LOOKUP");
+  for (const char* simd_val : {"1", "avx512"}) {
+    g_simd.set(simd_val);
+    for (const char* lut_val : {"0", "1"}) {
+      g_lut.set(lut_val);
+      for (const unsigned mxcsr : states) {
+        std::vector<std::uint16_t> e_got(d), e_bound_got(d), f_got(h), f_bound_got(h),
+            s_got(d), s_bound_got(d);
+
+        _mm_setcsr(mxcsr);
+        df::quant::expert(input, w1, w2, w3, 0x3F800000u, ework, e_got);
+        require(_mm_getcsr() == mxcsr, "expert altered MXCSR");
+
+        _mm_setcsr(mxcsr);
+        df::quant::detail::run_expert(input, w1, w2, w3, 0x3F800000u, ework, e_bound_got);
+        require(_mm_getcsr() == mxcsr, "run_expert altered MXCSR");
+
+        _mm_setcsr(mxcsr);
+        df::quant::fp8_linear(input, fp8_m, fwork, f_got);
+        require(_mm_getcsr() == mxcsr, "fp8_linear altered MXCSR");
+
+        _mm_setcsr(mxcsr);
+        df::quant::detail::run_fp8_linear(input, fp8_m, fwork, f_bound_got);
+        require(_mm_getcsr() == mxcsr, "run_fp8_linear altered MXCSR");
+
+        _mm_setcsr(mxcsr);
+        df::quant::shared_expert(input, sw1, sw2, sw3, swork, s_got);
+        require(_mm_getcsr() == mxcsr, "shared_expert altered MXCSR");
+
+        _mm_setcsr(mxcsr);
+        df::quant::detail::run_shared_expert(input, sw1, sw2, sw3, swork, s_bound_got);
+        require(_mm_getcsr() == mxcsr, "run_shared_expert altered MXCSR");
+
+        check_bf16_equal(e_got, e_ref, "expert off vs on");
+        check_bf16_equal(e_bound_got, e_bound_ref, "run_expert off vs on");
+        check_bf16_equal(f_got, f_ref, "fp8_linear off vs on");
+        check_bf16_equal(f_bound_got, f_bound_ref, "run_fp8_linear off vs on");
+        check_bf16_equal(s_got, s_ref, "shared_expert off vs on");
+        check_bf16_equal(s_bound_got, s_bound_ref, "run_shared_expert off vs on");
+      }
+    }
+  }
+
+  // NaN input and NaN scale rejection before any writes + MXCSR preservation on exception.
+  g_simd.set("1");
+  {
+    std::vector<std::uint16_t> bad_input = input;
+    bad_input[0] = 0x7FC0u;
+    std::vector<std::uint16_t> e_out(d, 0x5A5Au), f_out(h, 0x5A5Au), s_out(d, 0x5A5Au);
+    for (const unsigned mxcsr : states) {
+      bool threw = false;
+      _mm_setcsr(mxcsr);
+      try {
+        df::quant::expert(bad_input, w1, w2, w3, 0x3F800000u, ework, e_out);
+      } catch (const std::invalid_argument&) {
+        threw = true;
+      }
+      require(threw && _mm_getcsr() == mxcsr, "expert NaN input must throw and preserve MXCSR");
+      require(std::all_of(e_out.begin(), e_out.end(), [](std::uint16_t v) { return v == 0x5A5Au; }),
+              "expert NaN input modified out");
+
+      threw = false;
+      _mm_setcsr(mxcsr);
+      try {
+        df::quant::fp8_linear(bad_input, fp8_m, fwork, f_out);
+      } catch (const std::invalid_argument&) {
+        threw = true;
+      }
+      require(threw && _mm_getcsr() == mxcsr, "fp8_linear NaN input must throw and preserve MXCSR");
+      require(std::all_of(f_out.begin(), f_out.end(), [](std::uint16_t v) { return v == 0x5A5Au; }),
+              "fp8_linear NaN input modified out");
+
+      threw = false;
+      _mm_setcsr(mxcsr);
+      try {
+        df::quant::shared_expert(bad_input, sw1, sw2, sw3, swork, s_out);
+      } catch (const std::invalid_argument&) {
+        threw = true;
+      }
+      require(threw && _mm_getcsr() == mxcsr, "shared_expert NaN input must throw and preserve MXCSR");
+      require(std::all_of(s_out.begin(), s_out.end(), [](std::uint16_t v) { return v == 0x5A5Au; }),
+              "shared_expert NaN input modified out");
+    }
+
+    // NaN scale_b rejection.
+    std::vector<std::uint8_t> bad_es1 = es1;
+    bad_es1[0] = 0xFFu;
+    const df::quant::ExpertMatrix bad_w1{h, d, ew1, bad_es1};
+    bool threw = false;
+    try {
+      df::quant::expert(input, bad_w1, w2, w3, 0x3F800000u, ework, e_out);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    require(threw && std::all_of(e_out.begin(), e_out.end(), [](std::uint16_t v) { return v == 0x5A5Au; }),
+            "expert NaN scale must throw before writes");
+
+    std::vector<std::uint8_t> bad_fs1 = fs1;
+    bad_fs1[0] = 0xFFu;
+    const df::quant::Fp8Matrix bad_fp8{h, d, fw1, bad_fs1};
+    threw = false;
+    try {
+      df::quant::fp8_linear(input, bad_fp8, fwork, f_out);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    require(threw && std::all_of(f_out.begin(), f_out.end(), [](std::uint16_t v) { return v == 0x5A5Au; }),
+            "fp8_linear NaN scale must throw before writes");
+
+    const df::quant::SharedExpertMatrix bad_sw1{h, d, fw1, bad_fs1};
+    threw = false;
+    try {
+      df::quant::shared_expert(input, bad_sw1, sw2, sw3, swork, s_out);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    require(threw && std::all_of(s_out.begin(), s_out.end(), [](std::uint16_t v) { return v == 0x5A5Au; }),
+            "shared_expert NaN scale must throw before writes");
+  }
+}
+
+}  // namespace
+
+int main() {
+  test_dispatch_env();
+  test_direct_fp4_kernels();
+  test_direct_fp8_kernels();
+  test_mxcsr_and_end_to_end();
+  std::cout << "kernels.avx512_quant: PASS\n";
+  return 0;
+}

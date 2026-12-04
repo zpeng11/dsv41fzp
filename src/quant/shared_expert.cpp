@@ -1,11 +1,12 @@
 #include "df/quant/shared_expert.h"
 
+#include "../kernels/cpu/avx512_quant.h"
 #include "df/quant/act_quant.h"
 #include "df/quant/compute.h"
 #include "df/quant/swiglu.h"
 #include "detail.h"
 #include "fp8_linear_detail.h"
-#include "../platform/cpu_thread_pool.h"
+#include "row_parallel.h"
 
 #include <array>
 #include <cassert>
@@ -133,7 +134,16 @@ detail::SharedExpertCounts bound_counts(std::span<const std::uint16_t> input,
 
 // Each output row keeps the public BF16 dot boundary and reuses its 32-row scale block.
 void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
-            SharedExpertMatrix matrix, std::span<std::uint16_t> out) {
+            SharedExpertMatrix matrix, std::span<std::uint16_t> out, bool allow_simd) {
+  if (allow_simd && detail::avx512_simd_enabled()) {
+    df::platform::parallel_for_domain(
+        "DF_SHARED_EXPERT_PARALLEL", matrix.n, 16, [&](df::platform::ParallelRange range) {
+          df::kernels::cpu::fp8_linear_rows_avx512(
+              codes, scales, matrix.w_codes.data(), matrix.scale_b.data(),
+              range.begin, range.end, matrix.k, out.data());
+        });
+    return;
+  }
   const std::size_t scale_stride = matrix.k / kGroup;
   df::platform::parallel_for_domain("DF_SHARED_EXPERT_PARALLEL", matrix.n, 1,
                                     [&](df::platform::ParallelRange range) {
@@ -147,7 +157,17 @@ void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> s
 
 // Construction-bound projection through the unchecked FP8 row core.
 void linear_core(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
-                 SharedExpertMatrix matrix, std::span<std::uint16_t> out) noexcept {
+                 SharedExpertMatrix matrix, std::span<std::uint16_t> out,
+                 bool allow_simd) noexcept {
+  if (allow_simd && detail::avx512_simd_enabled()) {
+    df::platform::parallel_for_domain(
+        "DF_SHARED_EXPERT_PARALLEL", matrix.n, 16, [&](df::platform::ParallelRange range) {
+          df::kernels::cpu::fp8_linear_rows_avx512(
+              codes, scales, matrix.w_codes.data(), matrix.scale_b.data(),
+              range.begin, range.end, matrix.k, out.data());
+        });
+    return;
+  }
   const std::size_t scale_stride = matrix.k / kGroup;
   df::platform::parallel_for_domain("DF_SHARED_EXPERT_PARALLEL", matrix.n, 1,
                                     [&](df::platform::ParallelRange range) {
@@ -188,14 +208,15 @@ void evaluate(std::span<const std::uint16_t> input, SharedExpertMatrix w1,
   const auto hidden = work.hidden.first(w1.n);
   const auto hidden_codes = work.hidden_codes.first(w1.n);
   const auto hidden_scales = work.hidden_scales.first(counts.hidden_groups);
-  const auto project = [parameters_bound](std::span<const std::uint8_t> codes,
-                                          std::span<const std::uint8_t> scales,
-                                          SharedExpertMatrix matrix,
-                                          std::span<std::uint16_t> target) {
+  const bool allow_simd = trace == nullptr;
+  const auto project = [parameters_bound, allow_simd](std::span<const std::uint8_t> codes,
+                                                      std::span<const std::uint8_t> scales,
+                                                      SharedExpertMatrix matrix,
+                                                      std::span<std::uint16_t> target) {
     if (parameters_bound) {
-      linear_core(codes, scales, matrix, target);
+      linear_core(codes, scales, matrix, target, allow_simd);
     } else {
-      linear(codes, scales, matrix, target);
+      linear(codes, scales, matrix, target, allow_simd);
     }
   };
   act_quant(input, input_codes, input_scales);
