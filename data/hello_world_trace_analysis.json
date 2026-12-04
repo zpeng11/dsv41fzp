@@ -1,0 +1,3238 @@
+{
+  "schema": "df_trace_analysis/1", 
+  "trace_headers": [
+    {
+      "schema": "df_model_run.trace/1", 
+      "version": "0.1.89+dirty", 
+      "git_sha": "82c9f9866d55e6c29e3513671717294377a12423", 
+      "dirty": true, 
+      "layers": 40, 
+      "topk": 6, 
+      "engram_layers": [
+        1, 
+        14
+      ], 
+      "engram_columns": 24
+    }
+  ], 
+  "steps": {
+    "total": 4, 
+    "prompt": 2, 
+    "generation": 2, 
+    "with_routing": 4, 
+    "with_engram": 4
+  }, 
+  "routing": {
+    "layers": 40, 
+    "experts_per_layer": 384, 
+    "total_experts": 15360, 
+    "active_layers": 40, 
+    "total_selections": 960, 
+    "unique_layer_experts": 773, 
+    "mean_zipf_alpha": 0.3404036871507175, 
+    "median_zipf_alpha": 0.35082566257989356, 
+    "global_gini": 0.9579185655381945, 
+    "mean_topk_coverage": {
+      "1": 0.1145833333333333, 
+      "6": 0.4447916666666666, 
+      "16": 0.8614583333333334, 
+      "32": 1.0, 
+      "64": 1.0, 
+      "128": 1.0, 
+      "192": 1.0, 
+      "256": 1.0
+    }, 
+    "per_layer": [
+      {
+        "layer": 0, 
+        "selections": 24, 
+        "unique_experts": 22, 
+        "active_fraction": 0.057291666666666664, 
+        "zipf_alpha": 0.1813231119364133, 
+        "zipf_r2": 0.5342606886221473, 
+        "gini": 0.9470486111111109, 
+        "normalized_entropy": 0.5146552281018516, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.3333333333333333, 
+          "16": 0.75, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 35, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 242, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 2, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 16, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 33, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 46, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 79, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 144, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 155, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 158, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 1, 
+        "selections": 24, 
+        "unique_experts": 20, 
+        "active_fraction": 0.052083333333333336, 
+        "zipf_alpha": 0.32017511157972606, 
+        "zipf_r2": 0.6919841847346445, 
+        "gini": 0.9555121527777777, 
+        "normalized_entropy": 0.4915776302004628, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4166666666666667, 
+          "16": 0.8333333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 132, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 66, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 217, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 8, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 23, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 41, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 80, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 91, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 92, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 101, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 2, 
+        "selections": 24, 
+        "unique_experts": 21, 
+        "active_fraction": 0.0546875, 
+        "zipf_alpha": 0.24321732998426934, 
+        "zipf_r2": 0.6401340118296986, 
+        "gini": 0.951171875, 
+        "normalized_entropy": 0.5049483326638887, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.375, 
+          "16": 0.7916666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 11, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 274, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 329, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 2, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 20, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 25, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 36, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 55, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 88, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 107, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 3, 
+        "selections": 24, 
+        "unique_experts": 20, 
+        "active_fraction": 0.052083333333333336, 
+        "zipf_alpha": 0.2921305624772688, 
+        "zipf_r2": 0.6965957592556341, 
+        "gini": 0.9548611111111109, 
+        "normalized_entropy": 0.4952414372259258, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4166666666666667, 
+          "16": 0.8333333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 132, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 161, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 242, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 311, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 0, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 13, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 42, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 89, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 98, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 124, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 4, 
+        "selections": 24, 
+        "unique_experts": 18, 
+        "active_fraction": 0.046875, 
+        "zipf_alpha": 0.4125295164415786, 
+        "zipf_r2": 0.8100798242604966, 
+        "gini": 0.9620225694444444, 
+        "normalized_entropy": 0.4721638393245369, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5, 
+          "16": 0.9166666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 112, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 67, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 127, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 229, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 337, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 1, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 5, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 44, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 97, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 102, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 5, 
+        "selections": 24, 
+        "unique_experts": 17, 
+        "active_fraction": 0.044270833333333336, 
+        "zipf_alpha": 0.4766577143251914, 
+        "zipf_r2": 0.8282209908653987, 
+        "gini": 0.9654947916666665, 
+        "normalized_entropy": 0.4587931368611111, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5416666666666666, 
+          "16": 0.9583333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 160, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 176, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 44, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 171, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 323, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 37, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 49, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 50, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 69, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 191, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 6, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3286753745348464, 
+        "zipf_r2": 0.7162604469755639, 
+        "gini": 0.9581163194444444, 
+        "normalized_entropy": 0.48553454178796285, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 48, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 82, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 274, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 333, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 346, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 4, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 17, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 42, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 62, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 171, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 7, 
+        "selections": 24, 
+        "unique_experts": 18, 
+        "active_fraction": 0.046875, 
+        "zipf_alpha": 0.4125295164415786, 
+        "zipf_r2": 0.8100798242604966, 
+        "gini": 0.9620225694444444, 
+        "normalized_entropy": 0.4721638393245369, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5, 
+          "16": 0.9166666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 152, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 4, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 85, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 247, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 357, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 15, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 43, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 67, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 73, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 191, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 8, 
+        "selections": 24, 
+        "unique_experts": 21, 
+        "active_fraction": 0.0546875, 
+        "zipf_alpha": 0.25367646417505435, 
+        "zipf_r2": 0.5606520896726456, 
+        "gini": 0.9516059027777777, 
+        "normalized_entropy": 0.5012845256384258, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.375, 
+          "16": 0.7916666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 350, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 171, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 10, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 13, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 23, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 30, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 71, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 74, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 82, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 148, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 9, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3286753745348464, 
+        "zipf_r2": 0.7162604469755639, 
+        "gini": 0.9581163194444444, 
+        "normalized_entropy": 0.48553454178796285, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 66, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 93, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 224, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 234, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 340, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 23, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 28, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 30, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 36, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 46, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 10, 
+        "selections": 24, 
+        "unique_experts": 16, 
+        "active_fraction": 0.041666666666666664, 
+        "zipf_alpha": 0.5015903376090083, 
+        "zipf_r2": 0.8417841275406276, 
+        "gini": 0.9678819444444444, 
+        "normalized_entropy": 0.4490862414231481, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5833333333333334, 
+          "16": 1.0, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 292, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 353, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 9, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 269, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 352, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 363, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 31, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 144, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 162, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 196, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 11, 
+        "selections": 24, 
+        "unique_experts": 17, 
+        "active_fraction": 0.044270833333333336, 
+        "zipf_alpha": 0.4868376344342354, 
+        "zipf_r2": 0.7586380237885778, 
+        "gini": 0.9659288194444444, 
+        "normalized_entropy": 0.4551293298356482, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5416666666666666, 
+          "16": 0.9583333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 31, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 130, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 150, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 14, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 32, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 154, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 165, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 211, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 213, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 219, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 12, 
+        "selections": 24, 
+        "unique_experts": 21, 
+        "active_fraction": 0.0546875, 
+        "zipf_alpha": 0.25367646417505435, 
+        "zipf_r2": 0.5606520896726456, 
+        "gini": 0.9516059027777777, 
+        "normalized_entropy": 0.5012845256384258, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.375, 
+          "16": 0.7916666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 55, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 17, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 38, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 45, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 59, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 83, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 90, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 122, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 132, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 133, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 13, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3801508975064756, 
+        "zipf_r2": 0.6909614534973991, 
+        "gini": 0.9594184027777777, 
+        "normalized_entropy": 0.478206927737037, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 127, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 210, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 31, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 17, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 61, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 70, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 75, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 88, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 113, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 197, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 14, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.4818707347625, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 210, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 98, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 244, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 379, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 26, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 36, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 62, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 88, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 92, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 96, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 15, 
+        "selections": 24, 
+        "unique_experts": 23, 
+        "active_fraction": 0.059895833333333336, 
+        "zipf_alpha": 0.1035025762734548, 
+        "zipf_r2": 0.3502748061160824, 
+        "gini": 0.9424913194444444, 
+        "normalized_entropy": 0.5243621235398147, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.2916666666666667, 
+          "16": 0.7083333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 229, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 12, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 31, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 39, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 43, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 52, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 84, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 95, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 108, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 115, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 16, 
+        "selections": 24, 
+        "unique_experts": 17, 
+        "active_fraction": 0.044270833333333336, 
+        "zipf_alpha": 0.4868376344342354, 
+        "zipf_r2": 0.7586380237885778, 
+        "gini": 0.9659288194444444, 
+        "normalized_entropy": 0.45512932983564813, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5416666666666666, 
+          "16": 0.9583333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 3, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 52, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 265, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 160, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 99, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 118, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 166, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 175, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 178, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 181, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 17, 
+        "selections": 24, 
+        "unique_experts": 17, 
+        "active_fraction": 0.044270833333333336, 
+        "zipf_alpha": 0.5078916006631619, 
+        "zipf_r2": 0.8146515232951138, 
+        "gini": 0.9663628472222221, 
+        "normalized_entropy": 0.452750048448611, 
+        "topk_coverage": {
+          "1": 0.16666666666666666, 
+          "6": 0.5416666666666666, 
+          "16": 0.9583333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 78, 
+            "count": 4, 
+            "fraction": 0.16666666666666666
+          }, 
+          {
+            "expert": 274, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 212, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 240, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 49, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 108, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 143, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 177, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 178, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 213, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 18, 
+        "selections": 24, 
+        "unique_experts": 20, 
+        "active_fraction": 0.052083333333333336, 
+        "zipf_alpha": 0.31246321373239666, 
+        "zipf_r2": 0.5604839859805866, 
+        "gini": 0.9559461805555556, 
+        "normalized_entropy": 0.48553454178796285, 
+        "topk_coverage": {
+          "1": 0.16666666666666666, 
+          "6": 0.4166666666666667, 
+          "16": 0.8333333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 147, 
+            "count": 4, 
+            "fraction": 0.16666666666666666
+          }, 
+          {
+            "expert": 119, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 0, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 2, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 45, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 54, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 85, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 150, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 164, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 172, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 19, 
+        "selections": 24, 
+        "unique_experts": 20, 
+        "active_fraction": 0.052083333333333336, 
+        "zipf_alpha": 0.32017511157972606, 
+        "zipf_r2": 0.6919841847346445, 
+        "gini": 0.9555121527777777, 
+        "normalized_entropy": 0.4915776302004629, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4166666666666667, 
+          "16": 0.8333333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 147, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 200, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 367, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 74, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 96, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 104, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 129, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 130, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 134, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 136, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 20, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.4818707347625, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 278, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 13, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 32, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 351, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 16, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 122, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 134, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 149, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 182, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 185, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 21, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3801508975064756, 
+        "zipf_r2": 0.6909614534973991, 
+        "gini": 0.9594184027777777, 
+        "normalized_entropy": 0.478206927737037, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 29, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 193, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 91, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 23, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 43, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 61, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 69, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 73, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 96, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 158, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 22, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.48187073476249986, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 121, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 317, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 321, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 344, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 44, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 116, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 117, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 131, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 139, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 142, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 23, 
+        "selections": 24, 
+        "unique_experts": 23, 
+        "active_fraction": 0.059895833333333336, 
+        "zipf_alpha": 0.1035025762734548, 
+        "zipf_r2": 0.3502748061160824, 
+        "gini": 0.9424913194444444, 
+        "normalized_entropy": 0.5243621235398147, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.2916666666666667, 
+          "16": 0.7083333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 188, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 11, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 50, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 102, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 131, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 160, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 182, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 210, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 224, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 232, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 24, 
+        "selections": 24, 
+        "unique_experts": 22, 
+        "active_fraction": 0.057291666666666664, 
+        "zipf_alpha": 0.17051800861067185, 
+        "zipf_r2": 0.3582532256450591, 
+        "gini": 0.947265625, 
+        "normalized_entropy": 0.5109914210763887, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.3333333333333333, 
+          "16": 0.75, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 60, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 28, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 37, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 42, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 52, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 73, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 83, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 86, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 106, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 143, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 25, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.48187073476249986, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 244, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 130, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 208, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 290, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 27, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 55, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 56, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 83, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 90, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 106, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 26, 
+        "selections": 24, 
+        "unique_experts": 18, 
+        "active_fraction": 0.046875, 
+        "zipf_alpha": 0.4125295164415786, 
+        "zipf_r2": 0.8100798242604966, 
+        "gini": 0.9620225694444444, 
+        "normalized_entropy": 0.4721638393245369, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5, 
+          "16": 0.9166666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 357, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 39, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 82, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 139, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 290, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 20, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 31, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 40, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 93, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 113, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 27, 
+        "selections": 24, 
+        "unique_experts": 21, 
+        "active_fraction": 0.0546875, 
+        "zipf_alpha": 0.24321732998426934, 
+        "zipf_r2": 0.6401340118296986, 
+        "gini": 0.951171875, 
+        "normalized_entropy": 0.5049483326638887, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.375, 
+          "16": 0.7916666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 54, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 171, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 371, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 22, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 47, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 49, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 79, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 95, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 101, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 114, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 28, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.48187073476249986, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 46, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 86, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 207, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 315, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 16, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 28, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 88, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 93, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 98, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 107, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 29, 
+        "selections": 24, 
+        "unique_experts": 17, 
+        "active_fraction": 0.044270833333333336, 
+        "zipf_alpha": 0.43777793578442664, 
+        "zipf_r2": 0.8145774837852667, 
+        "gini": 0.9646267361111109, 
+        "normalized_entropy": 0.462456943886574, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5416666666666666, 
+          "16": 0.9583333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 35, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 45, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 66, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 210, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 319, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 330, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 73, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 133, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 153, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 178, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 30, 
+        "selections": 24, 
+        "unique_experts": 18, 
+        "active_fraction": 0.046875, 
+        "zipf_alpha": 0.4395867103550812, 
+        "zipf_r2": 0.7834580565220266, 
+        "gini": 0.962890625, 
+        "normalized_entropy": 0.46612075091203686, 
+        "topk_coverage": {
+          "1": 0.16666666666666666, 
+          "6": 0.5, 
+          "16": 0.9166666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 50, 
+            "count": 4, 
+            "fraction": 0.16666666666666666
+          }, 
+          {
+            "expert": 78, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 165, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 236, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 14, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 17, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 55, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 86, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 94, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 153, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 31, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.4818707347625, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 217, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 42, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 208, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 262, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 4, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 11, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 39, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 55, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 105, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 133, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 32, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3286753745348464, 
+        "zipf_r2": 0.7162604469755639, 
+        "gini": 0.9581163194444444, 
+        "normalized_entropy": 0.48553454178796285, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 37, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 41, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 65, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 70, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 139, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 15, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 74, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 101, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 157, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 166, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 33, 
+        "selections": 24, 
+        "unique_experts": 20, 
+        "active_fraction": 0.052083333333333336, 
+        "zipf_alpha": 0.32017511157972606, 
+        "zipf_r2": 0.6919841847346445, 
+        "gini": 0.9555121527777777, 
+        "normalized_entropy": 0.4915776302004628, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4166666666666667, 
+          "16": 0.8333333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 368, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 79, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 85, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 7, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 19, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 44, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 45, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 48, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 100, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 119, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 34, 
+        "selections": 24, 
+        "unique_experts": 18, 
+        "active_fraction": 0.046875, 
+        "zipf_alpha": 0.43566240026168745, 
+        "zipf_r2": 0.779506057530461, 
+        "gini": 0.9626736111111109, 
+        "normalized_entropy": 0.468500032299074, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.5, 
+          "16": 0.9166666666666666, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 107, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 262, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 16, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 345, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 112, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 146, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 173, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 177, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 192, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 196, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 35, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3286753745348464, 
+        "zipf_r2": 0.7162604469755639, 
+        "gini": 0.9581163194444444, 
+        "normalized_entropy": 0.48553454178796285, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 88, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 101, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 199, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 215, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 333, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 11, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 16, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 44, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 51, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 54, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 36, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.37297595062494066, 
+        "zipf_r2": 0.7713094775356888, 
+        "gini": 0.958984375, 
+        "normalized_entropy": 0.4818707347625, 
+        "topk_coverage": {
+          "1": 0.125, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 43, 
+            "count": 3, 
+            "fraction": 0.125
+          }, 
+          {
+            "expert": 0, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 58, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 171, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 7, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 12, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 41, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 93, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 94, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 114, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 37, 
+        "selections": 24, 
+        "unique_experts": 19, 
+        "active_fraction": 0.049479166666666664, 
+        "zipf_alpha": 0.3286753745348464, 
+        "zipf_r2": 0.7162604469755639, 
+        "gini": 0.9581163194444444, 
+        "normalized_entropy": 0.48553454178796285, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4583333333333333, 
+          "16": 0.875, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 8, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 131, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 161, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 174, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 185, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 10, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 26, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 78, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 85, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 107, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 38, 
+        "selections": 24, 
+        "unique_experts": 20, 
+        "active_fraction": 0.052083333333333336, 
+        "zipf_alpha": 0.2921305624772688, 
+        "zipf_r2": 0.6965957592556341, 
+        "gini": 0.9548611111111109, 
+        "normalized_entropy": 0.4952414372259258, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.4166666666666667, 
+          "16": 0.8333333333333334, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 154, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 212, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 265, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 368, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 24, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 60, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 63, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 67, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 73, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 75, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }, 
+      {
+        "layer": 39, 
+        "selections": 24, 
+        "unique_experts": 22, 
+        "active_fraction": 0.057291666666666664, 
+        "zipf_alpha": 0.1813231119364133, 
+        "zipf_r2": 0.5342606886221473, 
+        "gini": 0.9470486111111109, 
+        "normalized_entropy": 0.5146552281018516, 
+        "topk_coverage": {
+          "1": 0.08333333333333333, 
+          "6": 0.3333333333333333, 
+          "16": 0.75, 
+          "32": 1.0, 
+          "64": 1.0, 
+          "128": 1.0, 
+          "192": 1.0, 
+          "256": 1.0
+        }, 
+        "top_experts": [
+          {
+            "expert": 30, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 120, 
+            "count": 2, 
+            "fraction": 0.08333333333333333
+          }, 
+          {
+            "expert": 14, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 19, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 20, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 26, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 48, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 58, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 91, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }, 
+          {
+            "expert": 111, 
+            "count": 1, 
+            "fraction": 0.041666666666666664
+          }
+        ]
+      }
+    ]
+  }, 
+  "placement": [
+    {
+      "vram_gb": 160, 
+      "non_expert_gb": 12.0, 
+      "numa_ram_gb": [
+        240.0, 
+        240.0
+      ], 
+      "expert_bytes": 18800640, 
+      "vram_capacity_experts": 7872, 
+      "numa0_capacity_experts": 12765, 
+      "numa1_capacity_experts": 12765, 
+      "total_experts": 15360, 
+      "observed_unique_experts": 773, 
+      "total_accesses": 960, 
+      "vram_placed": 773, 
+      "numa0_placed": 0, 
+      "numa1_placed": 0, 
+      "nvme_placed": 0, 
+      "vram_hits": 960, 
+      "numa0_hits": 0, 
+      "numa1_hits": 0, 
+      "ram_hits": 0, 
+      "nvme_hits": 0, 
+      "vram_hit_rate": 1.0, 
+      "numa0_hit_rate": 0.0, 
+      "numa1_hit_rate": 0.0, 
+      "ram_hit_rate": 0.0, 
+      "nvme_hit_rate": 0.0, 
+      "dram_or_vram_hit_rate": 1.0, 
+      "numa_balance_ratio": 1.0
+    }, 
+    {
+      "vram_gb": 192, 
+      "non_expert_gb": 12.0, 
+      "numa_ram_gb": [
+        240.0, 
+        240.0
+      ], 
+      "expert_bytes": 18800640, 
+      "vram_capacity_experts": 9574, 
+      "numa0_capacity_experts": 12765, 
+      "numa1_capacity_experts": 12765, 
+      "total_experts": 15360, 
+      "observed_unique_experts": 773, 
+      "total_accesses": 960, 
+      "vram_placed": 773, 
+      "numa0_placed": 0, 
+      "numa1_placed": 0, 
+      "nvme_placed": 0, 
+      "vram_hits": 960, 
+      "numa0_hits": 0, 
+      "numa1_hits": 0, 
+      "ram_hits": 0, 
+      "nvme_hits": 0, 
+      "vram_hit_rate": 1.0, 
+      "numa0_hit_rate": 0.0, 
+      "numa1_hit_rate": 0.0, 
+      "ram_hit_rate": 0.0, 
+      "nvme_hit_rate": 0.0, 
+      "dram_or_vram_hit_rate": 1.0, 
+      "numa_balance_ratio": 1.0
+    }, 
+    {
+      "vram_gb": 320, 
+      "non_expert_gb": 12.0, 
+      "numa_ram_gb": [
+        240.0, 
+        240.0
+      ], 
+      "expert_bytes": 18800640, 
+      "vram_capacity_experts": 15360, 
+      "numa0_capacity_experts": 12765, 
+      "numa1_capacity_experts": 12765, 
+      "total_experts": 15360, 
+      "observed_unique_experts": 773, 
+      "total_accesses": 960, 
+      "vram_placed": 773, 
+      "numa0_placed": 0, 
+      "numa1_placed": 0, 
+      "nvme_placed": 0, 
+      "vram_hits": 960, 
+      "numa0_hits": 0, 
+      "numa1_hits": 0, 
+      "ram_hits": 0, 
+      "nvme_hits": 0, 
+      "vram_hit_rate": 1.0, 
+      "numa0_hit_rate": 0.0, 
+      "numa1_hit_rate": 0.0, 
+      "ram_hit_rate": 0.0, 
+      "nvme_hit_rate": 0.0, 
+      "dram_or_vram_hit_rate": 1.0, 
+      "numa_balance_ratio": 1.0
+    }, 
+    {
+      "vram_gb": 384, 
+      "non_expert_gb": 12.0, 
+      "numa_ram_gb": [
+        240.0, 
+        240.0
+      ], 
+      "expert_bytes": 18800640, 
+      "vram_capacity_experts": 15360, 
+      "numa0_capacity_experts": 12765, 
+      "numa1_capacity_experts": 12765, 
+      "total_experts": 15360, 
+      "observed_unique_experts": 773, 
+      "total_accesses": 960, 
+      "vram_placed": 773, 
+      "numa0_placed": 0, 
+      "numa1_placed": 0, 
+      "nvme_placed": 0, 
+      "vram_hits": 960, 
+      "numa0_hits": 0, 
+      "numa1_hits": 0, 
+      "ram_hits": 0, 
+      "nvme_hits": 0, 
+      "vram_hit_rate": 1.0, 
+      "numa0_hit_rate": 0.0, 
+      "numa1_hit_rate": 0.0, 
+      "ram_hit_rate": 0.0, 
+      "nvme_hit_rate": 0.0, 
+      "dram_or_vram_hit_rate": 1.0, 
+      "numa_balance_ratio": 1.0
+    }
+  ], 
+  "engram_cache": {
+    "row_bytes": 264, 
+    "total_accesses": 192, 
+    "unique_rows": 192, 
+    "compulsory_miss_ceiling_hit_rate": 0.0, 
+    "per_layer_unique_rows": {
+      "1": 96, 
+      "14": 96
+    }, 
+    "budgets": [
+      {
+        "capacity_rows": 3787878, 
+        "capacity_bytes": 999999792, 
+        "lru": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "lfu": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "capacity_gb": 1.0
+      }, 
+      {
+        "capacity_rows": 15151515, 
+        "capacity_bytes": 3999999960, 
+        "lru": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "lfu": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "capacity_gb": 4.0
+      }, 
+      {
+        "capacity_rows": 60606060, 
+        "capacity_bytes": 15999999840, 
+        "lru": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "lfu": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "capacity_gb": 16.0
+      }, 
+      {
+        "capacity_rows": 242424242, 
+        "capacity_bytes": 63999999888, 
+        "lru": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "lfu": {
+          "hits": 0, 
+          "misses": 192, 
+          "hit_rate": 0.0, 
+          "per_layer": {
+            "1": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }, 
+            "14": {
+              "accesses": 96, 
+              "hits": 0, 
+              "misses": 96, 
+              "hit_rate": 0.0
+            }
+          }
+        }, 
+        "capacity_gb": 64.0
+      }
+    ]
+  }
+}
