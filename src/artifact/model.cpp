@@ -1,6 +1,7 @@
 #include "model_detail.h"
 
 #include "safetensors.h"
+#include "../platform/cpu_thread_pool.h"
 
 #include "df/quant/dequant.h"
 
@@ -9,6 +10,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -106,6 +109,68 @@ Dims make_dims(const attn::detail::Ratio1AttentionShape& shape) {
           shape.index_head_dim};
 }
 
+constexpr std::size_t kWoAChunkRows = 32;
+
+struct PendingWoA {
+  quant::Fp8Matrix matrix;
+  std::span<std::uint16_t> out;
+};
+
+bool artifact_load_parallel_enabled() noexcept {
+  const char* enabled = std::getenv("DF_ARTIFACT_LOAD_PARALLEL");
+  return enabled != nullptr && std::strcmp(enabled, "1") == 0;
+}
+
+// Dequantizes collected wo_a matrices in 32-row scale-aligned chunks via the
+// shared CPU thread pool so each chunk matches the serial FP8->BF16 output.
+void dequantize_wo_a_parallel(std::span<const PendingWoA> items) {
+  std::vector<std::size_t> chunk_offsets;
+  chunk_offsets.reserve(items.size() + 1);
+  std::size_t total_chunks = 0;
+  for (const PendingWoA& item : items) {
+    chunk_offsets.push_back(total_chunks);
+    assert(item.matrix.n % kWoAChunkRows == 0);
+    assert(item.matrix.k % kWoAChunkRows == 0);
+    total_chunks += item.matrix.n / kWoAChunkRows;
+  }
+  chunk_offsets.push_back(total_chunks);
+  if (total_chunks == 0) {
+    return;
+  }
+
+  df::platform::parallel_for_domain(
+      "DF_ARTIFACT_LOAD_PARALLEL", total_chunks, 1,
+      [&](df::platform::ParallelRange range) {
+        if (range.begin >= range.end) {
+          return;
+        }
+        auto upper = std::upper_bound(chunk_offsets.begin() + 1,
+                                      chunk_offsets.end(), range.begin);
+        std::size_t item_index =
+            static_cast<std::size_t>((upper - chunk_offsets.begin()) - 1);
+        std::size_t row_block = range.begin - chunk_offsets[item_index];
+        for (std::size_t chunk = range.begin; chunk < range.end; ++chunk) {
+          while (chunk >= chunk_offsets[item_index + 1]) {
+            ++item_index;
+            row_block = 0;
+          }
+          const PendingWoA& item = items[item_index];
+          const std::size_t k = item.matrix.k;
+          const std::size_t chunk_elems = kWoAChunkRows * k;
+          const std::size_t scale_cols = k / kWoAChunkRows;
+          const std::array<std::size_t, 2> data_shape{kWoAChunkRows, k};
+          const std::array<std::size_t, 2> scale_shape{1, scale_cols};
+          quant::dequantize_fp8_weights(
+              item.matrix.w_codes.subspan(row_block * chunk_elems, chunk_elems),
+              data_shape,
+              item.matrix.scale_b.subspan(row_block * scale_cols, scale_cols),
+              scale_shape,
+              item.out.subspan(row_block * chunk_elems, chunk_elems));
+          ++row_block;
+        }
+      });
+}
+
 }  // namespace
 
 struct ModelArtifact::Impl {
@@ -117,6 +182,7 @@ struct ModelArtifact::Impl {
   std::vector<std::vector<std::uint16_t>> owned_bf16;
   std::array<std::vector<core::RoutedExpert>, kEncoderLayers + kDecoderLayers>
       expert_store;
+  std::vector<PendingWoA>* pending_wo_a = nullptr;
 
   block::EncoderGroupWeights encoder_weights{};
   block::DecoderGroupWeights decoder_weights{};
@@ -164,6 +230,17 @@ ModelArtifact::Impl::Impl(const std::filesystem::path& path,
 }
 
 void ModelArtifact::Impl::build() {
+  std::vector<PendingWoA> deferred_wo_a;
+  struct PendingGuard {
+    std::vector<PendingWoA>*& slot;
+    ~PendingGuard() noexcept { slot = nullptr; }
+  } pending_guard{pending_wo_a};
+  if (artifact_load_parallel_enabled() && df::platform::threadpool_enabled()) {
+    owned_bf16.reserve(kEncoderLayers + kDecoderLayers);
+    deferred_wo_a.reserve(kEncoderLayers + kDecoderLayers);
+    pending_wo_a = &deferred_wo_a;
+  }
+
   const std::size_t d = shape.decoder.d;
   embedding_bf16 =
       bf16_tensor("embed.weight", {shape.vocabulary, d});
@@ -214,6 +291,10 @@ void ModelArtifact::Impl::build() {
     if (weight.path != scale.path) fail(base, "Engram codes and scales must share a shard");
     sources[index] = {weight.path, weight.offset, scale.offset};
   }
+
+  if (!deferred_wo_a.empty()) {
+    dequantize_wo_a_parallel(deferred_wo_a);
+  }
 }
 
 quant::Fp8Matrix ModelArtifact::Impl::fp8(const std::string& base,
@@ -241,12 +322,18 @@ std::span<const std::uint16_t> ModelArtifact::Impl::convert_wo_a(
     const std::string& base, std::size_t n, std::size_t k) {
   const quant::Fp8Matrix matrix = fp8(base, n, k);
   std::vector<std::uint16_t> converted(n * k);
-  const std::array<std::size_t, 2> data_shape{n, k};
-  const std::array<std::size_t, 2> scale_shape{n / 32, k / 32};
-  quant::dequantize_fp8_weights(matrix.w_codes, data_shape, matrix.scale_b,
-                                scale_shape, converted);
+  if (pending_wo_a == nullptr) {
+    const std::array<std::size_t, 2> data_shape{n, k};
+    const std::array<std::size_t, 2> scale_shape{n / 32, k / 32};
+    quant::dequantize_fp8_weights(matrix.w_codes, data_shape, matrix.scale_b,
+                                  scale_shape, converted);
+    owned_bf16.push_back(std::move(converted));
+    return owned_bf16.back();
+  }
   owned_bf16.push_back(std::move(converted));
-  return owned_bf16.back();
+  const std::span<std::uint16_t> out(owned_bf16.back());
+  pending_wo_a->push_back({matrix, out});
+  return out;
 }
 
 std::span<const std::uint16_t> ModelArtifact::Impl::bf16_tensor(

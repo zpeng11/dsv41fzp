@@ -26,3 +26,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0093 — ModelArtifact 并行冷加载](p0093-parallel-artifact-load.md) | active | W4 实现与 Tier B1 验证中 |
