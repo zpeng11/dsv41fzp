@@ -72,3 +72,10 @@ df_add_python_test(artifact.serve_stdio.protocol
 df_add_python_test(artifact.serve_stdio.cancel_cli
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_serve_stdio.py"
   --exe "${_artifact_df_model_runner_exec}" --suite cancel_cli)
+df_add_python_test(artifact.model_trace
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_model_trace.py"
+  --exe "${_artifact_df_model_runner_exec}")
+set_property(TEST artifact.model_trace APPEND PROPERTY ENVIRONMENT
+  "DF_TEST_REF_CACHE_DIR=${CMAKE_BINARY_DIR}/test_cache")
+df_golden(artifact.model_trace 400)
+set_tests_properties(artifact.model_trace PROPERTIES PROCESSORS 5)

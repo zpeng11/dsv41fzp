@@ -5,6 +5,7 @@
 #include "df/block/model_forward.h"
 
 #include "../profile.h"
+#include "../trace.h"
 #include "sampler.h"
 
 #include <algorithm>
@@ -42,12 +43,19 @@
 namespace df::program {
 namespace detail {
 
+struct TraceFields {
+  bool routing = true;
+  bool engram = true;
+};
+
 struct Options {
   bool serve_stdio = false;
   std::filesystem::path checkpoint;
   std::filesystem::path engram_tables;
   std::optional<std::filesystem::path> logits;
   std::optional<std::filesystem::path> metrics;
+  std::optional<std::filesystem::path> trace;
+  TraceFields trace_fields{};
   std::vector<std::uint32_t> tokens;
   std::vector<std::uint32_t> stop_token_ids;
   std::uint32_t capacity = 0;
@@ -61,7 +69,9 @@ std::string usage_text() {
   out << "Usage:\n  " << Factory::name
       << " --checkpoint DIR --engram-tables FILE\n"
          "    --tokens ID[,ID...] --capacity N --generate N\n"
-         "    [--logits FILE] [--metrics FILE] [--stop-token-id ID[,ID...]]\n"
+         "    [--logits FILE] [--metrics FILE]\n"
+         "    [--trace FILE] [--trace-fields routing,engram]\n"
+         "    [--stop-token-id ID[,ID...]]\n"
          "    [--temperature F] [--top-p F] [--top-k N] [--seed N]\n  "
       << Factory::name
       << " --serve-stdio --checkpoint DIR --engram-tables FILE --capacity N\n"
@@ -69,8 +79,9 @@ std::string usage_text() {
          "One-shot mode runs from empty state, stepping each prompt token then\n"
          "appending up to --generate feedback steps. stdout emits one JSON line\n"
          "per step: {\"position\":P,\"token_id\":T,\"greedy_token\":G} (plus\n"
-         "\"sampled_token\":S when sampling is active). --logits and --metrics\n"
-         "create new files exclusively; metrics follow df_model_run.metrics/1.\n"
+         "\"sampled_token\":S when sampling is active). --logits, --metrics\n"
+         "and --trace create new files exclusively; metrics follow\n"
+         "df_model_run.metrics/1 and trace follows df_model_run.trace/1.\n"
          "--serve-stdio loads the artifact once and serves NDJSON requests on\n"
          "stdin/stdout under protocol df_model_run.stdio/1.\n";
   return out.str();
@@ -134,13 +145,42 @@ std::vector<std::uint32_t> parse_token_list(std::string_view text,
   return tokens;
 }
 
+inline TraceFields parse_trace_fields(std::string_view text) {
+  TraceFields fields{false, false};
+  while (true) {
+    const auto comma = text.find(',');
+    const std::string_view item = text.substr(0, comma);
+    if (item.empty()) usage_error("empty field in --trace-fields");
+    if (item == "routing") {
+      if (fields.routing) {
+        usage_error("duplicate field routing in --trace-fields");
+      }
+      fields.routing = true;
+    } else if (item == "engram") {
+      if (fields.engram) {
+        usage_error("duplicate field engram in --trace-fields");
+      }
+      fields.engram = true;
+    } else {
+      usage_error("unknown field in --trace-fields: " + std::string(item));
+    }
+    if (comma == std::string_view::npos) break;
+    text.remove_prefix(comma + 1);
+  }
+  if (!fields.routing && !fields.engram) {
+    usage_error("--trace-fields must select at least one field");
+  }
+  return fields;
+}
+
 template <class Factory>
 Options parse_options(int argc, char** argv) {
   Options options;
   bool checkpoint_set = false, engram_set = false, tokens_set = false,
        capacity_set = false, generate_set = false, logits_set = false,
-       metrics_set = false, stop_set = false, temp_set = false,
-       top_p_set = false, top_k_set = false, seed_set = false;
+       metrics_set = false, trace_set = false, trace_fields_set = false,
+       stop_set = false, temp_set = false, top_p_set = false,
+       top_k_set = false, seed_set = false;
   for (int index = 1; index < argc; ++index) {
     const std::string_view option(argv[index]);
     if (option == "--serve-stdio") {
@@ -189,6 +229,16 @@ Options parse_options(int argc, char** argv) {
       options.metrics =
           std::filesystem::path(value_after(argc, argv, index, option));
       metrics_set = true;
+    } else if (option == "--trace") {
+      if (trace_set) usage_error("duplicate --trace");
+      options.trace =
+          std::filesystem::path(value_after(argc, argv, index, option));
+      trace_set = true;
+    } else if (option == "--trace-fields") {
+      if (trace_fields_set) usage_error("duplicate --trace-fields");
+      options.trace_fields =
+          parse_trace_fields(value_after(argc, argv, index, option));
+      trace_fields_set = true;
     } else if (option == "--temperature") {
       if (temp_set) usage_error("duplicate --temperature");
       options.sampling.temperature =
@@ -222,13 +272,17 @@ Options parse_options(int argc, char** argv) {
   if (!capacity_set) usage_error("missing --capacity");
 
   if (options.serve_stdio) {
-    if (tokens_set || generate_set || logits_set || metrics_set || stop_set ||
-        temp_set || top_p_set || top_k_set || seed_set) {
+    if (tokens_set || generate_set || logits_set || metrics_set || trace_set ||
+        trace_fields_set || stop_set || temp_set || top_p_set || top_k_set ||
+        seed_set) {
       usage_error("--serve-stdio cannot be combined with one-shot options");
     }
     return options;
   }
 
+  if (trace_fields_set && !trace_set) {
+    usage_error("--trace-fields requires --trace");
+  }
   if (!tokens_set) usage_error("missing --tokens");
   if (!generate_set) usage_error("missing --generate");
   validate_sampling(options.sampling);
@@ -281,6 +335,10 @@ class OutputFile {
 
   void write(std::span<const char> bytes) { write(bytes.data(), bytes.size()); }
 
+  void write_str(std::string_view text) { write(text.data(), text.size()); }
+
+  std::uint64_t bytes_written() const noexcept { return bytes_written_; }
+
  private:
   void write(const char* data, std::size_t bytes) {
     std::size_t written = 0;
@@ -296,10 +354,12 @@ class OutputFile {
       }
       written += static_cast<std::size_t>(count);
     }
+    bytes_written_ += written;
   }
 
   const char* what_;
   int fd_ = -1;
+  std::uint64_t bytes_written_ = 0;
 };
 
 struct StepTiming {
@@ -431,6 +491,139 @@ inline std::string metrics_json(const LoadTiming& load,
   return out.str();
 }
 
+inline std::string json_quote(std::string_view text) {
+  std::string out;
+  out.reserve(text.size() + 2);
+  out.push_back('"');
+  for (const unsigned char c : text) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20u) {
+          static constexpr char kHex[] = "0123456789abcdef";
+          out += "\\u00";
+          out.push_back(kHex[c >> 4]);
+          out.push_back(kHex[c & 0x0Fu]);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+template <class Factory>
+inline std::string trace_header_json() {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << "{\"schema\":\"df_model_run.trace/1\""
+      << ",\"version\":" << json_quote(Factory::version_string)
+      << ",\"git_sha\":" << json_quote(Factory::git_sha)
+      << ",\"dirty\":" << (Factory::git_dirty ? "true" : "false")
+      << ",\"layers\":" << trace::kLayers
+      << ",\"topk\":" << trace::kTopK
+      << ",\"engram_layers\":[1,14]"
+      << ",\"engram_columns\":24}\n";
+  return out.str();
+}
+
+inline void append_hex_u32(std::string& out, std::uint32_t value) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  for (int shift = 28; shift >= 0; shift -= 4) {
+    out.push_back(kHex[(value >> shift) & 0x0Fu]);
+  }
+}
+
+inline std::string trace_fields_array_json(TraceFields fields) {
+  std::string out = "[";
+  bool first = true;
+  if (fields.routing) {
+    out += "\"routing\"";
+    first = false;
+  }
+  if (fields.engram) {
+    if (!first) out.push_back(',');
+    out += "\"engram\"";
+  }
+  out.push_back(']');
+  return out;
+}
+
+inline std::string trace_step_json(
+    std::uint32_t position, bool is_generation, std::uint32_t token_id,
+    TraceFields fields, const trace::Capture* capture,
+    const std::array<df::attn::EngramRows, 2>& rows) {
+  std::string out;
+  out.reserve(fields.routing ? 4096 : 512);
+  out += "{\"position\":";
+  out += std::to_string(position);
+  out += ",\"phase\":\"";
+  out += (is_generation ? "generation" : "prompt");
+  out += "\",\"token_id\":";
+  out += std::to_string(token_id);
+
+  if (fields.routing) {
+    if (capture == nullptr) {
+      throw std::runtime_error("missing routing trace capture");
+    }
+    out += ",\"routing\":[";
+    for (std::size_t layer = 0; layer < trace::kLayers; ++layer) {
+      const trace::RoutingEntry& entry = capture->routing(layer);
+      if (!entry.recorded) {
+        throw std::runtime_error("missing routing trace for layer " +
+                                 std::to_string(layer));
+      }
+      if (layer != 0) out.push_back(',');
+      out += "{\"layer\":";
+      out += std::to_string(layer);
+      out += ",\"experts\":[";
+      for (std::size_t slot = 0; slot < trace::kTopK; ++slot) {
+        if (slot != 0) out.push_back(',');
+        out += std::to_string(entry.experts[slot]);
+      }
+      out += "],\"weights_hex\":[";
+      for (std::size_t slot = 0; slot < trace::kTopK; ++slot) {
+        if (slot != 0) out.push_back(',');
+        out.push_back('"');
+        append_hex_u32(out, entry.weights_bits[slot]);
+        out.push_back('"');
+      }
+      out += "]}";
+    }
+    out.push_back(']');
+  }
+
+  if (fields.engram) {
+    static constexpr std::array<const char*, 2> kEngramKeys{"1", "14"};
+    out += ",\"engram\":{";
+    for (std::size_t table = 0; table < 2; ++table) {
+      if (rows[table].hash_ids.size() != 24) {
+        throw std::runtime_error("unexpected Engram hash_ids column count");
+      }
+      if (table != 0) out.push_back(',');
+      out.push_back('"');
+      out += kEngramKeys[table];
+      out += "\":[";
+      for (std::size_t col = 0; col < 24; ++col) {
+        if (col != 0) out.push_back(',');
+        out += std::to_string(rows[table].hash_ids[col]);
+      }
+      out.push_back(']');
+    }
+    out.push_back('}');
+  }
+
+  out += "}\n";
+  return out;
+}
+
 inline void emit_step(std::uint32_t position, std::uint32_t token,
                       std::uint32_t greedy,
                       std::optional<std::uint32_t> sampled) {
@@ -475,9 +668,18 @@ int run_main(int argc, char** argv) {
     if (options.metrics) {
       metrics = std::make_unique<OutputFile>(*options.metrics, "metrics file");
     }
+    std::unique_ptr<OutputFile> trace_file;
+    if (options.trace) {
+      trace_file = std::make_unique<OutputFile>(*options.trace, "trace file");
+      trace_file->write_str(trace_header_json<Factory>());
+    }
 
     const bool measure = metrics != nullptr;
     const bool profile_enabled = measure && profile_requested();
+    std::unique_ptr<trace::Capture> trace_capture;
+    if (trace_file && options.trace_fields.routing) {
+      trace_capture = std::make_unique<trace::Capture>();
+    }
     LoadTiming load;
     PhaseTimer phase(measure);
     std::unique_ptr<df::artifact::ModelArtifact> artifact =
@@ -509,10 +711,12 @@ int run_main(int argc, char** argv) {
       timing.lookup_seconds = lookup_timer.stop();
 
       if (profile_enabled) timing.profile = std::make_unique<profile::Capture>();
+      if (trace_capture) trace_capture->reset();
       PhaseTimer model_timer(measure);
       df::block::ModelStepResult result{};
       {
         profile::Activation activation(timing.profile.get());
+        trace::Activation trace_activation(trace_capture.get());
         result = session->step({token, rows[0], rows[1]});
       }
       timing.model_seconds = model_timer.stop();
@@ -530,6 +734,11 @@ int run_main(int argc, char** argv) {
       const std::uint32_t position = session->next_position();
       emit_step(position, token, result.greedy_token, sampled);
       if (logits) logits->write(result.logits_bits);
+      if (trace_file) {
+        trace_file->write_str(trace_step_json(
+            position, timing.generation, token, options.trace_fields,
+            trace_capture.get(), rows));
+      }
       timing.output_seconds = output_timer.stop();
 
       if (measure) {
@@ -548,6 +757,7 @@ int run_main(int argc, char** argv) {
       metrics->finish();
     }
     if (logits) logits->finish();
+    if (trace_file) trace_file->finish();
   } catch (const std::exception& error) {
     std::cerr << Factory::name << ": " << error.what() << '\n';
     return 1;

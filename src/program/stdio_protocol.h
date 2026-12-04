@@ -5,6 +5,7 @@
 #include "df/block/model_forward.h"
 
 #include "../profile.h"
+#include "../trace.h"
 #include "sampler.h"
 
 #include <algorithm>
@@ -586,7 +587,9 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
           << ",\"capabilities\":{\"sampling\":[\"greedy\",\"temperature\","
              "\"top_p\",\"top_k\",\"seed\"],\"stop_token_ids\":true,"
              "\"session_continue\":true,\"session_reset\":true,"
-             "\"cancel\":true,\"profile\":true,\"trace_hooks\":[]}}";
+             "\"cancel\":true,\"profile\":true,"
+             "\"trace_hooks\":[\"routing\",\"engram\"],"
+             "\"extensions\":[\"trace\",\"logits\"]}}";
     emit_ndjson(ready.str());
   }
 
@@ -706,6 +709,15 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
       std::vector<std::uint32_t> stop_ids;
       bool include_prompt_steps = false;
       bool want_profile = false;
+      struct TraceExtensionRequest {
+        std::filesystem::path path;
+        TraceFields fields{};
+      };
+      struct LogitsExtensionRequest {
+        std::filesystem::path path;
+      };
+      std::optional<TraceExtensionRequest> trace_req;
+      std::optional<LogitsExtensionRequest> logits_req;
 
       for (const auto& [k, v] : *obj) {
         if (k == "id" || k == "op") continue;
@@ -762,9 +774,92 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
           want_profile = stdio_json::as_bool(v, "profile");
         } else if (k == "extensions") {
           const auto& ext = stdio_json::as_object(v, "extensions");
-          if (!ext.empty()) {
-            throw StdioRequestError{"unsupported_extension",
-                                    "unsupported extension: " + ext.begin()->first};
+          for (const auto& [ek, ev] : ext) {
+            if (ek == "trace") {
+              const auto& cfg = stdio_json::as_object(ev, "extensions.trace");
+              std::optional<std::filesystem::path> path;
+              TraceFields fields{};
+              for (const auto& [tk, tv] : cfg) {
+                if (tk == "path") {
+                  const std::string_view p =
+                      stdio_json::as_string(tv, "extensions.trace.path");
+                  if (p.empty()) {
+                    throw StdioRequestError{
+                        "invalid_request",
+                        "extensions.trace.path must not be empty"};
+                  }
+                  path = std::filesystem::path(p);
+                } else if (tk == "fields") {
+                  const auto& arr =
+                      stdio_json::as_array(tv, "extensions.trace.fields");
+                  if (arr.empty()) {
+                    throw StdioRequestError{
+                        "invalid_request",
+                        "extensions.trace.fields must not be empty"};
+                  }
+                  fields = TraceFields{false, false};
+                  for (const auto& item : arr) {
+                    const std::string_view fname =
+                        stdio_json::as_string(item, "extensions.trace.fields[]");
+                    if (fname == "routing") {
+                      if (fields.routing) {
+                        throw StdioRequestError{
+                            "invalid_request",
+                            "duplicate field routing in extensions.trace.fields"};
+                      }
+                      fields.routing = true;
+                    } else if (fname == "engram") {
+                      if (fields.engram) {
+                        throw StdioRequestError{
+                            "invalid_request",
+                            "duplicate field engram in extensions.trace.fields"};
+                      }
+                      fields.engram = true;
+                    } else {
+                      throw StdioRequestError{
+                          "invalid_request",
+                          "unknown trace field: " + std::string(fname)};
+                    }
+                  }
+                } else {
+                  throw StdioRequestError{
+                      "invalid_request",
+                      "unknown field in extensions.trace: " + tk};
+                }
+              }
+              if (!path) {
+                throw StdioRequestError{"invalid_request",
+                                        "missing extensions.trace.path"};
+              }
+              trace_req = TraceExtensionRequest{*path, fields};
+            } else if (ek == "logits") {
+              const auto& cfg = stdio_json::as_object(ev, "extensions.logits");
+              std::optional<std::filesystem::path> path;
+              for (const auto& [lk, lv] : cfg) {
+                if (lk == "path") {
+                  const std::string_view p =
+                      stdio_json::as_string(lv, "extensions.logits.path");
+                  if (p.empty()) {
+                    throw StdioRequestError{
+                        "invalid_request",
+                        "extensions.logits.path must not be empty"};
+                  }
+                  path = std::filesystem::path(p);
+                } else {
+                  throw StdioRequestError{
+                      "invalid_request",
+                      "unknown field in extensions.logits: " + lk};
+                }
+              }
+              if (!path) {
+                throw StdioRequestError{"invalid_request",
+                                        "missing extensions.logits.path"};
+              }
+              logits_req = LogitsExtensionRequest{*path};
+            } else {
+              throw StdioRequestError{"unsupported_extension",
+                                      "unsupported extension: " + ek};
+            }
           }
         } else {
           throw StdioRequestError{"invalid_request",
@@ -803,8 +898,42 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
         }
       }
 
+      std::unique_ptr<OutputFile> trace_file;
+      std::unique_ptr<OutputFile> logits_file;
+      if (trace_req) {
+        try {
+          trace_file =
+              std::make_unique<OutputFile>(trace_req->path, "trace file");
+        } catch (const std::system_error& err) {
+          throw StdioRequestError{"invalid_request", err.what()};
+        }
+      }
+      if (logits_req) {
+        try {
+          logits_file =
+              std::make_unique<OutputFile>(logits_req->path, "logits file");
+        } catch (const std::system_error& err) {
+          if (trace_file) {
+            trace_file.reset();
+            std::error_code ec;
+            std::filesystem::remove(trace_req->path, ec);
+          }
+          throw StdioRequestError{"invalid_request", err.what()};
+        }
+      }
+
       const double reset_s =
           do_reset ? reset_session(req_capacity.value_or(default_capacity)) : 0.0;
+
+      if (trace_file) {
+        trace_file->write_str(trace_header_json<Factory>());
+      }
+      std::unique_ptr<trace::Capture> trace_capture;
+      if (trace_file && trace_req->fields.routing) {
+        trace_capture = std::make_unique<trace::Capture>();
+      }
+      std::uint64_t trace_steps = 0;
+      std::uint64_t logits_steps = 0;
 
       Sampler sampler(sampling);
       auto is_stop = [&](std::uint32_t tid) noexcept {
@@ -860,10 +989,12 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
         timing.lookup_seconds = t_lookup.stop();
 
         if (want_profile) timing.profile = std::make_unique<profile::Capture>();
+        if (trace_capture) trace_capture->reset();
         PhaseTimer t_model(true);
         df::block::ModelStepResult result{};
         {
           profile::Activation activation(timing.profile.get());
+          trace::Activation trace_activation(trace_capture.get());
           result = session->step({input_token, rows[0], rows[1]});
         }
         timing.model_seconds = t_model.stop();
@@ -881,6 +1012,16 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
         const std::uint32_t pos = session->next_position();
 
         PhaseTimer t_out(true);
+        if (trace_file) {
+          trace_file->write_str(trace_step_json(
+              pos, is_generation, input_token, trace_req->fields,
+              trace_capture.get(), rows));
+          ++trace_steps;
+        }
+        if (logits_file) {
+          logits_file->write(result.logits_bits);
+          ++logits_steps;
+        }
         if (produce_output || include_prompt_steps) {
           std::ostringstream ev;
           ev.imbue(std::locale::classic());
@@ -953,6 +1094,9 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
         }
       }
 
+      if (trace_file) trace_file->finish();
+      if (logits_file) logits_file->finish();
+
       std::ostringstream done;
       done.imbue(std::locale::classic());
       done << std::fixed << std::setprecision(9);
@@ -970,6 +1114,26 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
            << ",\"model_seconds\":" << model_total
            << ",\"sampling_seconds\":" << sampling_total
            << ",\"peak_rss_kib\":" << peak_rss_kib();
+      if (trace_file || logits_file) {
+        done << ",\"extensions\":{";
+        bool first_ext = true;
+        if (trace_file) {
+          done << "\"trace\":{\"path\":"
+               << stdio_json::quote(trace_req->path.string())
+               << ",\"fields\":" << trace_fields_array_json(trace_req->fields)
+               << ",\"steps\":" << trace_steps
+               << ",\"bytes\":" << trace_file->bytes_written() << '}';
+          first_ext = false;
+        }
+        if (logits_file) {
+          if (!first_ext) done << ',';
+          done << "\"logits\":{\"path\":"
+               << stdio_json::quote(logits_req->path.string())
+               << ",\"steps\":" << logits_steps
+               << ",\"bytes\":" << logits_file->bytes_written() << '}';
+        }
+        done << '}';
+      }
       if (want_profile) {
         done << ",\"steps\":[";
         for (std::size_t idx = 0; idx != profile_steps.size(); ++idx) {
