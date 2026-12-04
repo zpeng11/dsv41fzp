@@ -15,6 +15,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 
 add_subdirectory(src/platform)
+add_subdirectory(src/kernels/cpu)
 add_subdirectory(src/quant)
 if(NOT DF_TEST_SCOPE STREQUAL "quant")
   add_subdirectory(src/core)

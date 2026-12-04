@@ -1,5 +1,6 @@
 #include "df/quant/expert.h"
 
+#include "../kernels/cpu/avx512_quant.h"
 #include "df/quant/act_quant.h"
 #include "df/quant/compute.h"
 #include "df/quant/swiglu.h"
@@ -129,7 +130,16 @@ detail::ExpertCounts bound_counts(std::span<const std::uint16_t> input, ExpertMa
 }
 
 void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
-            ExpertMatrix matrix, std::span<std::uint16_t> out) {
+            ExpertMatrix matrix, std::span<std::uint16_t> out, bool allow_simd) {
+  if (allow_simd && detail::avx512_simd_enabled()) {
+    detail::project_row_ranges(
+        matrix.n, 16, "DF_EXPERT_ROW_PARALLEL", [&](df::platform::ParallelRange range) {
+          df::kernels::cpu::fp4_linear_rows_avx512(
+              codes, scales, matrix.w_packed.data(), matrix.scale_b.data(),
+              range.begin, range.end, matrix.k, out.data());
+        });
+    return;
+  }
   const std::size_t weight_stride = matrix.k / 2;
   const std::size_t scale_stride = matrix.k / kGroup;
   detail::project_rows(matrix.n, "DF_EXPERT_ROW_PARALLEL", [&](std::size_t row) {
@@ -142,7 +152,16 @@ void linear(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> s
 // Construction-bound projection: the same row core without the fixed-payload rescans
 // of the public dot entry.
 void linear_core(std::span<const std::uint8_t> codes, std::span<const std::uint8_t> scales,
-                 ExpertMatrix matrix, std::span<std::uint16_t> out) noexcept {
+                 ExpertMatrix matrix, std::span<std::uint16_t> out, bool allow_simd) noexcept {
+  if (allow_simd && detail::avx512_simd_enabled()) {
+    detail::project_row_ranges(
+        matrix.n, 16, "DF_EXPERT_ROW_PARALLEL", [&](df::platform::ParallelRange range) {
+          df::kernels::cpu::fp4_linear_rows_avx512(
+              codes, scales, matrix.w_packed.data(), matrix.scale_b.data(),
+              range.begin, range.end, matrix.k, out.data());
+        });
+    return;
+  }
   const std::size_t weight_stride = matrix.k / 2;
   const std::size_t scale_stride = matrix.k / kGroup;
   detail::project_rows(matrix.n, "DF_EXPERT_ROW_PARALLEL", [&](std::size_t row) {
@@ -184,13 +203,14 @@ void evaluate(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatri
   const auto hidden = work.hidden.first(w1.n);
   const auto hidden_codes = work.hidden_codes.first(w1.n);
   const auto hidden_scales = work.hidden_scales.first(counts.hidden_groups);
-  const auto project = [parameters_bound](std::span<const std::uint8_t> codes,
-                                          std::span<const std::uint8_t> scales,
-                                          ExpertMatrix matrix, std::span<std::uint16_t> target) {
+  const bool allow_simd = trace == nullptr;
+  const auto project = [parameters_bound, allow_simd](std::span<const std::uint8_t> codes,
+                                                      std::span<const std::uint8_t> scales,
+                                                      ExpertMatrix matrix, std::span<std::uint16_t> target) {
     if (parameters_bound) {
-      linear_core(codes, scales, matrix, target);
+      linear_core(codes, scales, matrix, target, allow_simd);
     } else {
-      linear(codes, scales, matrix, target);
+      linear(codes, scales, matrix, target, allow_simd);
     }
   };
   act_quant(input, input_codes, input_scales);

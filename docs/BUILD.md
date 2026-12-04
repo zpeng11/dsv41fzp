@@ -141,6 +141,8 @@ ENV-A、`0.1.88+dirty` 整合版四步 `Hello world`（LUT 开、新进程、不
 
 最终屏障版历史双路 58 物理核（`physical`，`0.1.86+dirty`）模型中位数 807.868→169.293 s（4.77×）、墙钟 850.723→212.288 s，归因 `routed_experts` 占 63.18%。该结果保留历史版本口径；整合树的生产源码、文本执行链及规范化 Release 编译命令与其一致，MODEL 仅验证规则变化，复用核验见 [58 核执行链](../bench/results/2026-12-03-p0087-cpu-threadpool/integration-reuse58-manifest.json)。微基准与复现命令见 [P0087 记录](../bench/results/2026-12-03-p0087-cpu-threadpool/README.md)。[实测]
 
+`DF_CPU_SIMD=1`（或 `avx512`，默认关闭）启用 `df_kernels_cpu` 16 行 AVX-512F 位精确微核（CPUID 检测回退、RAII MXCSR `0x1F80u` 保护，契约见 [D0066](../plan/decisions/d0066-cpu-simd-kernel-contract.md)），并与 `DF_CPU_THREADPOOL=1` 16 行对齐分发组合；ENV-A 58 核四步模型中位数 185.847→155.362 s（-16.40%）、logits 逐位一致，见 [P0090 记录](../bench/results/2026-12-04-p0090-cpu-avx512-b1/README.md)。[D][代码][实测]
+
 ## 4. target 契约
 
 选项按 target 施加，不经全局 `CMAKE_CXX_FLAGS`、`include_directories` 或全仓 `-march` 传递；`CMAKE_CXX_EXTENSIONS` 关闭。[D][代码]
@@ -152,7 +154,8 @@ ENV-A、`0.1.88+dirty` 整合版四步 `Hello world`（LUT 开、新进程、不
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 platform/quant/core 生产库、对应执行器与公共消费者 |
 | `df_platform` | STATIC | 私有常驻 CPU 线程池与 Linux sysfs 亲和底座（`src/platform`，不进 `include/df/`）；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads`；全部 scope 构建 |
-| `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_platform`、`df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads` |
+| `df_kernels_cpu` | STATIC | 私有 CPU SIMD 微核（`src/kernels/cpu`），仅此 target 施加 `-mavx512f -mavx512bw -mavx512dq -mavx512vl`（禁 `-march=`/`-mfma`），私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize`；全部 scope 构建并由 `df_quant` 私有链接 |
+| `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_platform`、`df_kernels_cpu`、`df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads` |
 | `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
 | `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合、ratio-2 Compressor、主 KV/索引 K 双路压缩行、单 query Full Indexer、显式双路历史上的压缩注意力主体及单序列跨步编排 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
 | `df_block` | STATIC | layer.0 纯 SWA Block、layer.1 完整层、固定双层连续前向、固定二十层解码器 session、固定二十层编码器 session、token→logits 模型 session，以及 ratio-1/ratio-2 Full/Reuse Block scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；链接 `df_attn`、`df_core`、`df_quant`，私有链接 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
