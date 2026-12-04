@@ -127,3 +127,7 @@ df_add_python_test(tools.bench_prompts "${PROJECT_SOURCE_DIR}/tests/tools/test_b
 df_add_python_test(tools.ref_cache "${PROJECT_SOURCE_DIR}/tests/tools/test_ref_cache.py")
 df_add_python_test(serve.unit "${PROJECT_SOURCE_DIR}/serve/test_serve.py")
 df_add_python_test(tools.trace_analyze "${PROJECT_SOURCE_DIR}/tests/tools/test_trace_analyze.py")
+df_add_python_test(tools.quality_gate "${PROJECT_SOURCE_DIR}/tests/tools/test_quality_gate.py"
+  --exe $<TARGET_FILE:df_model_runner_exec>)
+df_add_python_test(serve.anthropic "${PROJECT_SOURCE_DIR}/serve/test_anthropic_api.py"
+  --exe $<TARGET_FILE:df_model_runner_exec>)

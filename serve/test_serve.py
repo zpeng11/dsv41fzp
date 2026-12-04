@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Unit and HTTP/SSE contract tests for serve/ using a lightweight fake runner."""
 
+import argparse
 from contextlib import contextmanager, redirect_stderr
 import http.client
 import io
 import json
+import os
 import socket
 import subprocess
 from pathlib import Path
@@ -17,12 +19,31 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for _entry in (ROOT, ROOT / "tests" / "artifact"):
+    if str(_entry) not in sys.path:
+        sys.path.insert(0, str(_entry))
 
 from tools import text_codec as codec  # noqa: E402
+from serve.runner_client import RunnerClient, RunnerError  # noqa: E402
 from serve.server import ServingApp, create_server  # noqa: E402
-from serve.runner_client import RunnerClient  # noqa: E402
+
+RUNNER_EXE: Path | None = None
+
+
+def discover_runner() -> Path | None:
+    if RUNNER_EXE is not None:
+        return RUNNER_EXE
+    env_exe = os.environ.get("DF_MODEL_RUNNER_EXEC")
+    if env_exe and Path(env_exe).is_file():
+        return Path(env_exe).resolve()
+    for candidate in (
+        Path.cwd() / "artifact" / "df_model_runner_exec",
+        ROOT / "build" / "cpu-release" / "tests" / "artifact" / "df_model_runner_exec",
+        ROOT / "build" / "cpu-debug" / "tests" / "artifact" / "df_model_runner_exec",
+    ):
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
 
 
 STDIO_FIXTURE = r'''
@@ -68,6 +89,7 @@ class FakeRunner:
         self._tokenizer = tokenizer
         self.capacity = capacity
         self.position = 0
+        self.session_valid = True
         self.peak_rss_kib = 123456
         self.alive = True
         self.ready = {
@@ -87,11 +109,13 @@ class FakeRunner:
         }
         self.next_text = "think</think>hello" + codec.EOS_TOKEN
         self.last_request: dict | None = None
+        self.requests: list[dict] = []
         self.cancelled_ids: list[str] = []
         self.gate: threading.Event | None = None
         self.entered = threading.Event()
         self.step_delay = 0.0
         self.drained_ids: list[str] = []
+        self.next_error: RunnerError | None = None
 
     def is_alive(self) -> bool:
         return self.alive
@@ -103,15 +127,26 @@ class FakeRunner:
         self.alive = False
 
     def generate_stream(self, req_id, tokens, max_new_tokens, *, sampling,
-                        stop_token_ids, reset=True, capacity=None, profile=False):
-        self.last_request = {
+                        stop_token_ids, reset=True, capacity=None, profile=False,
+                        include_prompt_steps=False, extensions=None):
+        req = {
             "id": req_id, "tokens": list(tokens),
             "max_new_tokens": max_new_tokens, "sampling": dict(sampling),
             "stop_token_ids": list(stop_token_ids), "reset": reset,
         }
+        self.last_request = req
+        self.requests.append(req)
         self.entered.set()
         if self.gate is not None:
             self.gate.wait(timeout=5)
+        if self.next_error is not None:
+            err = self.next_error
+            self.next_error = None
+            if err.terminal:
+                self.session_valid = False
+            raise err
+        base_pos = 0 if reset else self.position
+        self.position = base_pos
         out_ids = codec.encode_text(self._tokenizer, self.next_text)
         emitted = 0
         finish = "length"
@@ -123,7 +158,7 @@ class FakeRunner:
             if self.step_delay:
                 time.sleep(self.step_delay)
             emitted += 1
-            self.position = len(tokens) + idx
+            self.position = base_pos + len(tokens) + idx
             is_stop = tid in stop_token_ids
             yield {
                 "id": req_id, "type": "token", "position": self.position,
@@ -629,6 +664,184 @@ class ServeHttpTests(unittest.TestCase):
         t2.join(timeout=3)
         self.assertEqual(results, [200, 200])
 
+    def test_prefix_cache_hit_miss_capacity_error_and_metrics(self):
+        # Use thinking_mode="chat" so multi-turn prompt strictly extends prior turn.
+        self.runner.next_text = "hi" + codec.EOS_TOKEN
+        m1 = {"role": "user", "content": "one"}
+        status, _, _ = self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "temperature": 0,
+            "messages": [m1],
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(self.runner.requests[-1]["reset"])
+        chat = self.app.require_chat()
+        cached_len = len(chat._session_tokens)
+        self.assertGreater(cached_len, 0)
+
+        # Turn 2 extends Turn 1: should hit prefix cache and send reset=False with delta only.
+        self.runner.next_text = "two" + codec.EOS_TOKEN
+        m_a1 = {"role": "assistant", "content": "hi"}
+        m2 = {"role": "user", "content": "next"}
+        status, _, _ = self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "temperature": 0,
+            "messages": [m1, m_a1, m2],
+        })
+        self.assertEqual(status, 200)
+        req2 = self.runner.requests[-1]
+        self.assertFalse(req2["reset"])
+        full_turn2 = codec.encode_chat(
+            self.tokenizer,
+            codec.messages_from_json({"messages": [m1, m_a1, m2], "thinking_mode": "chat"})[0],
+            thinking_mode="chat",
+        )
+        self.assertEqual(req2["tokens"], full_turn2[cached_len:])
+
+        # Divergent prompt: prefix cache miss -> reset=True.
+        status, _, _ = self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "temperature": 0,
+            "messages": [{"role": "user", "content": "other"}],
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(self.runner.requests[-1]["reset"])
+
+        # Capacity overflow for continuation falls back to reset=True.
+        m_other_a = {"role": "assistant", "content": "two"}
+        status, _, _ = self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "temperature": 0,
+            "max_tokens": self.runner.capacity,
+            "messages": [{"role": "user", "content": "other"}, m_other_a, m2],
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(self.runner.requests[-1]["reset"])
+
+        # Cancellation clears prefix cache.
+        self.runner.next_text = "hello STOP tail" + codec.EOS_TOKEN
+        status, _, _ = self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "stop": ["STOP"],
+            "messages": [{"role": "user", "content": "cancel"}],
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(chat._session_tokens, [])
+
+        # Error clears prefix cache.
+        self.runner.next_text = "ok" + codec.EOS_TOKEN
+        self.assertEqual(self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "messages": [m1],
+        })[0], 200)
+        cached_len2 = len(chat._session_tokens)
+        self.assertGreater(cached_len2, 0)
+        self.runner.next_error = RunnerError("runtime_error", "boom", terminal=True)
+        self.assertEqual(self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat",
+            "messages": [m1, {"role": "assistant", "content": "ok"}, m2],
+        })[0], 502)
+        self.assertEqual(chat._session_tokens, [])
+
+        snap = json.loads(self._req("GET", "/metrics")[2])
+        self.assertEqual(snap["prefix_cache"]["hits"], 2)
+        self.assertEqual(snap["prefix_cache"]["misses"], 5)
+        self.assertEqual(snap["prefix_cache"]["tokens_reused"], cached_len + cached_len2)
+        prom = self._req("GET", "/metrics?format=prometheus")[2].decode("utf-8")
+        self.assertIn("df_serve_prefix_cache_hits_total 2", prom)
+        self.assertIn("df_serve_prefix_cache_misses_total 5", prom)
+        self.assertIn(f"df_serve_prefix_cache_tokens_reused_total {cached_len + cached_len2}", prom)
+
+
+class RealRunnerPrefixCacheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.runner_exe = discover_runner()
+        if cls.runner_exe is None:
+            raise RuntimeError("df_model_runner_exec not found")
+        import model_fixture as fixture
+        from test_model_serve_stdio import write_chat_tokenizer
+
+        cls.tmp = tempfile.TemporaryDirectory(prefix="df-serve-pc-real-")
+        cls.work = Path(cls.tmp.name)
+        cls.built = fixture.prepare(cls.work, fixture.TEST_SHAPE, steps=8)
+        cls.tok_path = write_chat_tokenizer(cls.work / "chat_tok.json")
+        cls.tokenizer = codec.load_tokenizer(cls.tok_path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_real_runner_prefix_continuation_matches_fresh_reset_bit_exact(self):
+        client = RunnerClient(
+            str(self.runner_exe), str(self.built["checkpoint"]),
+            str(self.built["tables"]), capacity=32,
+        )
+        try:
+            app = ServingApp(client, self.tokenizer, model_name="test-model",
+                             default_max_tokens=2, max_queue=2)
+            server = create_server(app, host="127.0.0.1", port=0)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def post(body):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
+                    try:
+                        conn.request("POST", "/v1/chat/completions",
+                                     body=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+                        resp = conn.getresponse()
+                        return resp.status, json.loads(resp.read())
+                    finally:
+                        conn.close()
+
+                # Turn 1: fresh reset=True on 1-token BOS prompt.
+                s1, _ = post({
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1, "messages": [],
+                })
+                self.assertEqual(s1, 200)
+
+                # Turn 2: prompt strictly extends [BOS] -> prefix-cache hit (reset=False).
+                turn2_body = {
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": ""}],
+                }
+                s2_cached, r2_cached = post(turn2_body)
+                self.assertEqual(s2_cached, 200)
+
+                # Turn 3: identical prompt length (not strictly longer) -> miss (reset=True).
+                s3_fresh, r3_fresh = post(turn2_body)
+                self.assertEqual(s3_fresh, 200)
+
+                self.assertEqual(
+                    r2_cached["choices"][0]["message"]["content"],
+                    r3_fresh["choices"][0]["message"]["content"],
+                )
+                self.assertEqual(
+                    r2_cached["choices"][0]["finish_reason"],
+                    r3_fresh["choices"][0]["finish_reason"],
+                )
+                self.assertEqual(r2_cached["usage"], r3_fresh["usage"])
+
+                snap = app.metrics.json_snapshot()
+                self.assertEqual(snap["prefix_cache"]["hits"], 1)
+                self.assertEqual(snap["prefix_cache"]["misses"], 2)
+                self.assertEqual(snap["prefix_cache"]["tokens_reused"], 1)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+        finally:
+            client.close()
+
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--exe", type=Path)
+    parsed, remaining = parser.parse_known_args()
+    if parsed.exe is not None:
+        RUNNER_EXE = parsed.exe.resolve()
+    unittest.main(argv=[sys.argv[0]] + remaining)

@@ -17,6 +17,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools import text_codec as codec  # noqa: E402
+from serve.anthropic_api import (  # noqa: E402
+    AnthropicApiError, AnthropicService, anthropic_error_from_api_error,
+)
 from serve.metrics import MetricsStore  # noqa: E402
 from serve.openai_api import ApiError, ChatService  # noqa: E402
 from serve.runner_client import RunnerClient  # noqa: E402
@@ -68,6 +71,7 @@ class ServingApp:
         self.metrics = MetricsStore(model_name)
         self._lock = threading.Lock()
         self._chat: ChatService | None = None
+        self._anthropic: AnthropicService | None = None
         self._startup: threading.Thread | None = None
 
         def publish_chat() -> None:
@@ -75,8 +79,10 @@ class ServingApp:
                 runner, tokenizer, self.metrics, model_name=model_name,
                 default_max_tokens=default_max_tokens, max_queue=max_queue,
             )
+            anthropic = AnthropicService(chat)
             with self._lock:
                 self._chat = chat
+                self._anthropic = anthropic
                 self.metrics.set_ready(runner.ready)
 
         def load() -> None:
@@ -99,6 +105,13 @@ class ServingApp:
                 raise ApiError(503, "server_error", "runner_unavailable",
                                "model runner is not ready")
             return self._chat
+
+    def require_anthropic(self) -> AnthropicService:
+        with self._lock:
+            if self._anthropic is None or not self.runner.is_alive():
+                raise AnthropicApiError(503, "overloaded_error",
+                                        "model runner is not ready")
+            return self._anthropic
 
     def health(self) -> tuple[int, dict]:
         with self._lock:
@@ -141,6 +154,25 @@ def make_handler(app: ServingApp):
         def _send_error(self, error: ApiError) -> None:
             self._send_json(error.status, error.to_payload())
 
+        def _send_anthropic_error(self, error: AnthropicApiError) -> None:
+            self._send_json(error.status, error.to_payload())
+
+        def _read_json_body(self) -> dict:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None or not raw_len.isdigit():
+                raise ApiError(400, "invalid_request_error", "invalid_length",
+                               "valid Content-Length header is required")
+            length = int(raw_len)
+            if length > MAX_BODY_BYTES:
+                raise ApiError(413, "invalid_request_error", "body_too_large",
+                               "request body exceeds 16 MiB")
+            raw = self.rfile.read(length)
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as error:
+                raise ApiError(400, "invalid_request_error", "invalid_json",
+                               f"invalid JSON body: {error}") from error
+
         def do_GET(self) -> None:
             parsed = urlsplit(self.path)
             if parsed.path == "/health":
@@ -170,55 +202,68 @@ def make_handler(app: ServingApp):
 
         def do_POST(self) -> None:
             parsed = urlsplit(self.path)
-            if parsed.path != "/v1/chat/completions":
+            if parsed.path not in ("/v1/chat/completions", "/v1/messages"):
                 self._send_error(ApiError(404, "invalid_request_error", "not_found",
                                           f"unknown endpoint {parsed.path}"))
                 return
+
+            is_anthropic = parsed.path == "/v1/messages"
             headers_sent = False
+
+            def start_sse() -> None:
+                nonlocal headers_sent
+                self.connection.settimeout(SSE_WRITE_TIMEOUT_SECONDS)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                headers_sent = True
+
+            def write_chunk(chunk: bytes) -> None:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+
             try:
-                raw_len = self.headers.get("Content-Length")
-                if raw_len is None or not raw_len.isdigit():
-                    raise ApiError(400, "invalid_request_error", "invalid_length",
-                                   "valid Content-Length header is required")
-                length = int(raw_len)
-                if length > MAX_BODY_BYTES:
-                    raise ApiError(413, "invalid_request_error", "body_too_large",
-                                   "request body exceeds 16 MiB")
-                raw = self.rfile.read(length)
-                try:
-                    body = json.loads(raw.decode("utf-8"))
-                except (UnicodeDecodeError, ValueError) as error:
-                    raise ApiError(400, "invalid_request_error", "invalid_json",
-                                   f"invalid JSON body: {error}") from error
-                chat = app.require_chat()
-                spec = chat.validate_chat_request(body)
-                if not spec["stream"]:
-                    self._send_json(200, chat.complete(spec))
-                    return
-
-                def start_sse() -> None:
-                    nonlocal headers_sent
-                    self.connection.settimeout(SSE_WRITE_TIMEOUT_SECONDS)
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                    self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    headers_sent = True
-
-                def write_chunk(chunk: bytes) -> None:
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
-
-                chat.stream(spec, start_sse, write_chunk,
-                            _DisconnectMonitor(self.connection))
+                body = self._read_json_body()
+                if is_anthropic:
+                    service = app.require_anthropic()
+                    spec = service.validate_messages_request(body)
+                    if not spec["stream"]:
+                        self._send_json(200, service.create_message(spec))
+                        return
+                    service.stream_message(
+                        spec, start_sse, write_chunk,
+                        _DisconnectMonitor(self.connection),
+                    )
+                else:
+                    chat = app.require_chat()
+                    spec = chat.validate_chat_request(body)
+                    if not spec["stream"]:
+                        self._send_json(200, chat.complete(spec))
+                        return
+                    chat.stream(
+                        spec, start_sse, write_chunk,
+                        _DisconnectMonitor(self.connection),
+                    )
+            except AnthropicApiError as error:
+                if not headers_sent:
+                    self._send_anthropic_error(error)
             except ApiError as error:
                 if not headers_sent:
-                    self._send_error(error)
+                    if is_anthropic:
+                        self._send_anthropic_error(anthropic_error_from_api_error(error))
+                    else:
+                        self._send_error(error)
             except Exception as error:
                 if not headers_sent:
-                    self._send_error(ApiError(500, "server_error", "internal_error",
-                                              str(error)))
+                    if is_anthropic:
+                        self._send_anthropic_error(
+                            AnthropicApiError(500, "api_error", str(error))
+                        )
+                    else:
+                        self._send_error(ApiError(500, "server_error", "internal_error",
+                                                  str(error)))
 
     return Handler
 

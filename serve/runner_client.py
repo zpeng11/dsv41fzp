@@ -22,7 +22,8 @@ class RunnerClient:
     """Owns one persistent `df_model_run --serve-stdio` child process."""
 
     def __init__(self, runner: str, checkpoint: str, engram_tables: str,
-                 capacity: int, *, wait_ready: bool = True):
+                 capacity: int, *, wait_ready: bool = True,
+                 env: dict[str, str] | None = None):
         cmd = [
             str(runner), "--serve-stdio",
             "--checkpoint", str(checkpoint),
@@ -32,6 +33,7 @@ class RunnerClient:
         self._proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,
+            env=env,
         )
         self._write_lock = threading.Lock()
         self._stderr_tail: collections.deque[str] = collections.deque(maxlen=32)
@@ -168,7 +170,9 @@ class RunnerClient:
     def generate_stream(self, req_id: str, tokens: list[int],
                         max_new_tokens: int, *, sampling: dict,
                         stop_token_ids: list[int], reset: bool = True,
-                        capacity: int | None = None, profile: bool = False):
+                        capacity: int | None = None, profile: bool = False,
+                        include_prompt_steps: bool = False,
+                        extensions: dict | None = None):
         payload: dict = {
             "id": req_id,
             "op": "generate",
@@ -177,11 +181,13 @@ class RunnerClient:
             "max_new_tokens": max_new_tokens,
             "sampling": sampling,
             "stop_token_ids": stop_token_ids,
-            "include_prompt_steps": False,
+            "include_prompt_steps": include_prompt_steps,
             "profile": profile,
         }
         if capacity is not None:
             payload["capacity"] = capacity
+        if extensions is not None:
+            payload["extensions"] = extensions
         self._send(payload)
         return self._generation_events(req_id)
 
