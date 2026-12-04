@@ -7,6 +7,7 @@
 #include "reindex_block.h"
 #include "../attn/compressed_attention_core.h"
 #include "../profile.h"
+#include "../trace.h"
 
 #include <algorithm>
 #include <array>
@@ -316,6 +317,7 @@ struct DecoderGroupSession::Impl {
     try {
       const auto first = [&] {
         profile::Layer guard(20);
+        trace::Layer trace_guard(20);
         return detail::run_ratio1_block_step(
             residual, incoming_pre, position, full.state(), weights.full,
             full_work(), full_out(), nullptr, shape, intermediate, expert_count,
@@ -332,6 +334,7 @@ struct DecoderGroupSession::Impl {
       const auto dual = full.reindex_shared_history(rows);
       for (std::size_t layer = 1; layer < layer_count; ++layer) {
         profile::Layer guard(20 + static_cast<int>(layer));
+        trace::Layer trace_guard(20 + static_cast<int>(layer));
         if (is_reindex(layer)) {
           selection = run_reindex(layer, dual, first.selection.pool);
         } else {

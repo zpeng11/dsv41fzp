@@ -26,3 +26,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0091 — Trace 导出与放置缓存仿真](p0091-trace-profile-placement.md) | active | W2 实现与 Class C 验证中 |
