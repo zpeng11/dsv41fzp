@@ -142,7 +142,8 @@ class ProtocolAndE2ETests(ServeStdioBase):
         try:
             self.assertEqual(client.ready["protocol"], "df_model_run.stdio/1")
             self.assertEqual(client.ready["vocabulary"], fixture.VOCABULARY)
-            self.assertEqual(client.ready["capabilities"]["trace_hooks"], [])
+            self.assertEqual(client.ready["capabilities"]["trace_hooks"], ["routing", "engram"])
+            self.assertEqual(client.ready["capabilities"]["extensions"], ["trace", "logits"])
             self.assertTrue(client.ready["engine_version"])
 
             pong = client.ping("p1")
@@ -244,7 +245,7 @@ class CancelAndCliTests(ServeStdioBase):
             proc.stdin.write("{broken\n")
             proc.stdin.write(json.dumps({
                 "id": "e1", "op": "generate", "tokens": [3],
-                "max_new_tokens": 1, "extensions": {"trace": {}},
+                "max_new_tokens": 1, "extensions": {"bogus": {}},
             }) + "\n")
             proc.stdin.write(json.dumps({
                 "id": "g-can", "op": "generate", "tokens": [3], "max_new_tokens": 5,

@@ -1,0 +1,65 @@
+"""Offline routing skew, tiered placement, and Engram cache simulator (pure stdlib)."""
+
+from .analyzer import (
+    analyze_routing_skew,
+    analyze_trace,
+    fit_zipf_exponent,
+    gini_coefficient,
+    normalized_entropy,
+    topk_coverage,
+)
+from .simulator import (
+    LFUCache,
+    LRUCache,
+    simulate_engram_cache,
+    simulate_expert_placement,
+)
+from .specs import (
+    BACKBONE_LAYERS,
+    DEFAULT_NON_EXPERT_GB,
+    DEFAULT_NUMA_RAM_GB,
+    ENGRAM_COLUMNS,
+    ENGRAM_LAYER_ROWS,
+    ENGRAM_LAYERS,
+    ENGRAM_ROW_BYTES,
+    ENGRAM_TOTAL_BYTES,
+    EXPERT_BYTES,
+    EXPERTS_PER_LAYER,
+    NON_EXPERT_RESIDENT_BYTES,
+    ROUTER_TOPK,
+    TOTAL_BACKBONE_EXPERTS,
+    VRAM_BUDGETS_GB,
+)
+from .trace_io import TraceDataset, TraceHeader, TraceStep, load_trace, load_traces
+
+__all__ = (
+    "BACKBONE_LAYERS",
+    "DEFAULT_NON_EXPERT_GB",
+    "DEFAULT_NUMA_RAM_GB",
+    "ENGRAM_COLUMNS",
+    "ENGRAM_LAYER_ROWS",
+    "ENGRAM_LAYERS",
+    "ENGRAM_ROW_BYTES",
+    "ENGRAM_TOTAL_BYTES",
+    "EXPERT_BYTES",
+    "EXPERTS_PER_LAYER",
+    "LFUCache",
+    "LRUCache",
+    "NON_EXPERT_RESIDENT_BYTES",
+    "ROUTER_TOPK",
+    "TOTAL_BACKBONE_EXPERTS",
+    "TraceDataset",
+    "TraceHeader",
+    "TraceStep",
+    "VRAM_BUDGETS_GB",
+    "analyze_routing_skew",
+    "analyze_trace",
+    "fit_zipf_exponent",
+    "gini_coefficient",
+    "load_trace",
+    "load_traces",
+    "normalized_entropy",
+    "simulate_engram_cache",
+    "simulate_expert_placement",
+    "topk_coverage",
+)

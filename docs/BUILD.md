@@ -125,13 +125,13 @@ DF_EXPERT_PRODUCT_LOOKUP=1 DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 ENV-A、`0.1.84+dirty` 四步实测中，注意力投影占模型时间 40.30%；固定 LUT、3 worker、CPU `0,2,4` 的投影开关 AB/BA 四跑，完整 logits/steps/token/文本一致，外层墙钟中位数由 1157.813 s 降至 850.912 s（26.51%），模型计算由 1113.980 s 降至 807.810 s（27.48%）。新进程、无预热、未驱逐共享页缓存；完整方法与数字见 [P0085 记录](../bench/results/2026-11-30-p0085-projection-parallel/README.md)。[实测]
 
-### 3.6 路由 / Engram trace 导出交接契约
+### 3.6 路由 / Engram trace 导出与放置仿真
 
 可选 `df_model_run --trace FILE [--trace-fields routing,engram]`：在请求开始前独占创建新文件，已有文件拒绝覆盖；字段默认两者，允许非空子集。省略 `--trace` 时不采集（热路径最多一次空指针判断；不分配、不加锁、不计时、不影响 MXCSR 或数值）。stdout 步协议与 `df_model_run.metrics/1` 不变。
 
 文件为 NDJSON：首行 `schema: "df_model_run.trace/1"`，含 `version`、`git_sha`、`dirty`、`layers: 40`、`topk: 6`、`engram_layers: [1,14]`、`engram_columns: 24`。后续每个成功提交步写一行，含 1-based `position`、`phase`（`prompt` 或 `generation`）、`token_id`，及选中的字段：`routing` 按层 `0..39` 包含 `{layer, experts, weights_hex}`，每层六个专家 ID 及与其同序的八位十六进制 FP32 权重位模式；`engram` 含键 `"1"` 与 `"14"`，各 24 个有符号整型行号、按 lookup 输出顺序。不输出失败步。
 
-持久化 `df_model_run.stdio/1` 以 `ready.capabilities.trace_hooks`（字符串数组，未接入时 `[]`）声明能力；`generate.extensions.trace` 接受 `{ "path": "<new-file>", "fields": ["routing", "engram"] }`，未知扩展返回 `unsupported_extension`。可选摘要位于 `done.metrics.extensions` 与 `/metrics.extensions`，省略 trace 不改变数值结果。实现交接至 P0088 的扩展缝或后续专项。
+持久化 `df_model_run.stdio/1` 已接入 `ready.capabilities.trace_hooks: ["routing", "engram"]` 与 `extensions: ["trace", "logits"]`；`generate.extensions.trace` 接受 `{ "path": "<new-file>", "fields": ["routing", "engram"] }`，`extensions.logits` 接受 `{ "path": "<new-file>" }` 独占输出 little-endian uint32 logits，未知扩展返回 `unsupported_extension`，摘要位于 `done.metrics.extensions`（[P0091](p0091-trace-profile-placement.md)）。`tools/trace_analyze.py` 与 `src/core/placement/` 提供离线路由热度与分层放置/Engram 行缓存仿真。[代码]
 
 ### 3.7 CPU 常驻线程池与多核扩展
 

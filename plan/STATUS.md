@@ -2,7 +2,7 @@
 
 当前能力、在办工作与阻塞。覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。
 
-## 当前能力（引擎 0.1.91，CPU，单序列单 token）
+## 当前能力（引擎 0.1.92，CPU，单序列单 token）
 
 - 量化基础：FP4/FP8 格式、反量化、分组点积、动态激活量化，均有 ref 与 scalar。
 - FFN：router、FP4/FP8 专家、MoE 与 mHC/RMSNorm，已通过真实对照；默认关行并行（[P0082](p0082-cpu-row-parallel.md)）与乘积查表（[P0084](p0084-cpu-hotspot-optimization.md)）通过端到端对照。
@@ -15,6 +15,7 @@
 - 常驻服务闭环：`df_model_run --serve-stdio` 与纯标准库 OpenAI HTTP/SSE 服务、采样与取消通过 Debug/Release 307 项与 ASan 6 项（[P0088](p0088-runner-serving-loop.md)，[BUILD §3.1](../docs/BUILD.md#31-token-id-模型运行器)）。
 - 并行冷加载：`DF_ARTIFACT_LOAD_PARALLEL=1` 并行 40 层 `wo_a` 32 行块反量化，`artifact_seconds` 8.21×（[P0093](p0093-parallel-artifact-load.md)，[测量](../bench/results/2026-12-04-p0093-artifact-load-parallel/README.md)）。
 - CPU AVX-512F 微核：`DF_CPU_SIMD=1`（[D0066](decisions/d0066-cpu-simd-kernel-contract.md)）加速 FP4/FP8 16 行，58 核模型降 16.40% 且 logits 逐位一致（[P0090](p0090-cpu-avx512-bitexact.md)，[测量](../bench/results/2026-12-04-p0090-cpu-avx512-b1/README.md)）。
+- Trace 与放置仿真：落地 `--trace`、`extensions.{trace,logits}`、`tools/trace_analyze.py` 与 `src/core/placement/`，归档真实 4 步画像（[P0091](p0091-trace-profile-placement.md)，[BUILD §3.6](../docs/BUILD.md#36-路由--engram-trace-导出与放置仿真)）。
 
 ## 在办
 

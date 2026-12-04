@@ -1,6 +1,7 @@
 #include "df/core/moe.h"
 
 #include "../quant/detail.h"
+#include "../trace.h"
 #include "moe_detail.h"
 #include "router_detail.h"
 
@@ -45,6 +46,7 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
       parameters_bound
           ? detail::run_route(input, gate, bias, work.router, image_token, bias_vl)
           : route(input, gate, bias, work.router, image_token, bias_vl);
+  df::trace::record_routing(route_result.indices, route_result.weights_bits);
   std::array<RoutedPair, kRouterTopK> pairs{};
   for (std::size_t slot = 0; slot < kRouterTopK; ++slot) {
     pairs[slot] = RoutedPair{route_result.indices[slot], route_result.weights_bits[slot]};
