@@ -3,10 +3,12 @@
 #include "full_indexer_detail.h"
 #include "../core/bf16_grouped_linear_detail.h"
 #include "../core/rope_detail.h"
+#include "../kernels/cpu/avx512_attn.h"
 #include "../platform/cpu_thread_pool.h"
 #include "../profile.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
+#include "../quant/row_parallel.h"
 #include "df/quant/dequant.h"
 #include "df/quant/fp4_act_quant.h"
 
@@ -253,6 +255,12 @@ std::uint16_t score_row(std::span<const std::uint16_t> q,
                         std::span<const std::uint16_t> k,
                         std::span<const std::uint16_t> weights,
                         std::size_t heads, std::size_t head_dim) {
+  std::uint16_t simd_score = 0;
+  if (df::quant::detail::avx512_simd_enabled() &&
+      df::kernels::cpu::indexer_score_row_avx512(
+          q.data(), k.data(), weights.data(), heads, head_dim, simd_score)) {
+    return simd_score;
+  }
   std::uint32_t head_sum = 0;
   for (std::size_t head = 0; head < heads; ++head) {
     std::uint32_t dot = 0;

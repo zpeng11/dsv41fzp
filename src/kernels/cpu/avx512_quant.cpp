@@ -1,4 +1,5 @@
 #include "avx512_quant.h"
+#include "avx512_common.h"
 
 #include <immintrin.h>
 
@@ -11,28 +12,13 @@
 namespace df::kernels::cpu {
 namespace {
 
-constexpr std::size_t kGroup = 32;
-constexpr unsigned int kStrictMxcsr = 0x1F80u;
-constexpr std::array<std::size_t, 16> kPermOrder{
-    0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15};
+using detail::bf16_rne_x16;
+using detail::kPermOrder;
+using detail::load_transposed_16x16;
+using detail::MxcsrGuard;
+using detail::store_unpermuted_bf16;
 
-// Exception-safe RAII MXCSR guard: enforces RNE, FTZ=0, DAZ=0, masked exceptions
-// for hardware FP32 ops and restores the caller's full MXCSR on exit.
-struct MxcsrGuard {
-  unsigned int saved;
-  MxcsrGuard() noexcept : saved(_mm_getcsr()) {
-    if (saved != kStrictMxcsr) {
-      _mm_setcsr(kStrictMxcsr);
-    }
-  }
-  ~MxcsrGuard() noexcept {
-    if (_mm_getcsr() != saved) {
-      _mm_setcsr(saved);
-    }
-  }
-  MxcsrGuard(const MxcsrGuard&) = delete;
-  MxcsrGuard& operator=(const MxcsrGuard&) = delete;
-};
+constexpr std::size_t kGroup = 32;
 
 inline float e8m0_to_float(std::uint8_t code) noexcept {
   const std::uint32_t bits = code == 0 ? 0x00400000u : static_cast<std::uint32_t>(code) << 23;
@@ -82,70 +68,6 @@ inline void decode_a_block(const std::uint8_t* a_ptr, float* a_fp32) noexcept {
   const __m512i hi = _mm512_cvtepu8_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a_ptr + 16)));
   _mm512_store_ps(a_fp32, decode_e4m3fn_u32(lo));
   _mm512_store_ps(a_fp32 + 16, decode_e4m3fn_u32(hi));
-}
-
-template <bool FullTile>
-inline __m512i load_4x16(const std::uint8_t* const* ptrs, std::size_t base_row,
-                         std::size_t offset, std::size_t rem) noexcept {
-  auto load_one = [&](std::size_t idx) noexcept -> __m128i {
-    if constexpr (!FullTile) {
-      if (base_row + idx >= rem) {
-        return _mm_setzero_si128();
-      }
-    }
-    return _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptrs[base_row + idx] + offset));
-  };
-  __m512i v = _mm512_castsi128_si512(load_one(0));
-  v = _mm512_inserti32x4(v, load_one(1), 1);
-  v = _mm512_inserti32x4(v, load_one(2), 2);
-  v = _mm512_inserti32x4(v, load_one(3), 3);
-  return v;
-}
-
-// Loads 16 rows x 16 bytes and transposes into four 32-bit-lane vectors u[0..3]
-// ordered by kPermOrder across lanes so unpermutation happens once per tile.
-template <bool FullTile>
-inline void load_transposed_16x16(const std::uint8_t* const* ptrs, std::size_t offset,
-                                  std::size_t rem, __m512i u[4]) noexcept {
-  const __m512i r0 = load_4x16<FullTile>(ptrs, 0, offset, rem);
-  const __m512i r1 = load_4x16<FullTile>(ptrs, 4, offset, rem);
-  const __m512i r2 = load_4x16<FullTile>(ptrs, 8, offset, rem);
-  const __m512i r3 = load_4x16<FullTile>(ptrs, 12, offset, rem);
-
-  const __m512i t0 = _mm512_unpacklo_epi32(r0, r1);
-  const __m512i t1 = _mm512_unpackhi_epi32(r0, r1);
-  const __m512i t2 = _mm512_unpacklo_epi32(r2, r3);
-  const __m512i t3 = _mm512_unpackhi_epi32(r2, r3);
-
-  u[0] = _mm512_unpacklo_epi64(t0, t2);
-  u[1] = _mm512_unpackhi_epi64(t0, t2);
-  u[2] = _mm512_unpacklo_epi64(t1, t3);
-  u[3] = _mm512_unpackhi_epi64(t1, t3);
-}
-
-inline __m256i bf16_rne_x16(__m512 acc) noexcept {
-  const __m512i bits = _mm512_castps_si512(acc);
-  const __m512i abs_bits = _mm512_and_si512(bits, _mm512_set1_epi32(0x7FFFFFFF));
-  const __mmask16 is_nan = _mm512_cmpgt_epu32_mask(abs_bits, _mm512_set1_epi32(0x7F800000));
-  const __m512i lsb = _mm512_and_si512(_mm512_srli_epi32(bits, 16), _mm512_set1_epi32(1));
-  __m512i rounded = _mm512_add_epi32(bits, _mm512_add_epi32(_mm512_set1_epi32(0x7FFF), lsb));
-  rounded = _mm512_srli_epi32(rounded, 16);
-  if (is_nan != 0) {
-    const __m512i nan_val = _mm512_or_si512(
-        _mm512_and_si512(_mm512_srli_epi32(bits, 16), _mm512_set1_epi32(0x8000)),
-        _mm512_set1_epi32(0x7FC0));
-    rounded = _mm512_mask_mov_epi32(rounded, is_nan, nan_val);
-  }
-  return _mm512_cvtepi32_epi16(rounded);
-}
-
-inline void store_unpermuted_bf16(__m512 acc, std::uint16_t* dst, std::size_t rem) noexcept {
-  const __m512i unperm = _mm512_setr_epi32(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
-  const __m512 ordered = _mm512_castsi512_ps(
-      _mm512_permutexvar_epi32(unperm, _mm512_castps_si512(acc)));
-  const __m256i bf16 = bf16_rne_x16(ordered);
-  const __mmask16 mask = rem == 16 ? __mmask16{0xFFFFu} : static_cast<__mmask16>((1u << rem) - 1u);
-  _mm256_mask_storeu_epi16(dst, mask, bf16);
 }
 
 template <bool FullTile>

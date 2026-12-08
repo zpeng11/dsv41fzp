@@ -1,4 +1,7 @@
 #include "avx512_quant.h"
+#include "avx512_bf16.h"
+#include "avx512_mhc.h"
+#include "avx512_attn.h"
 
 #include "../profile.h"
 #include "detail.h"
@@ -501,6 +504,123 @@ void test_profile_detail_scope() {
   }
 }
 
+std::uint32_t scalar_bf16_dot(const std::uint16_t* a, const std::uint16_t* w, std::size_t k) {
+  std::uint32_t acc = 0;
+  for (std::size_t c = 0; c < k; ++c) {
+    const std::uint32_t p = df::quant::detail::multiply_finite(
+        static_cast<std::uint32_t>(a[c]) << 16, static_cast<std::uint32_t>(w[c]) << 16);
+    acc = df::quant::detail::add_fp32(acc, p);
+  }
+  return acc;
+}
+
+void test_bf16_mhc_attn_microkernels() {
+  const MxcsrRestore mxcsr_restore;
+  const auto states = all_16_mxcsr_states();
+  std::mt19937 rng(0x9004u);
+  const std::array<std::uint16_t, 6> edges{0x0000u, 0x8000u, 0x0001u, 0x807Fu, 0x3F80u, 0xBF80u};
+
+  // BF16 matvec: odd N/K shapes + nonfinite fallback.
+  for (const std::size_t n : {std::size_t{1}, std::size_t{7}, std::size_t{16}, std::size_t{25}}) {
+    for (const std::size_t k : {std::size_t{1}, std::size_t{5}, std::size_t{8}, std::size_t{37}}) {
+      std::vector<std::uint16_t> a(k), w(n * k);
+      for (std::size_t i = 0; i < k; ++i) a[i] = i < 6 ? edges[i] : static_cast<std::uint16_t>(0x3C00u + rng() % 0x300u);
+      for (std::size_t i = 0; i < n * k; ++i) w[i] = static_cast<std::uint16_t>(0x3B00u + rng() % 0x400u);
+      std::vector<std::uint32_t> ref_fp32(n), got_fp32(n + 8, 0xA5A5A5A5u);
+      for (std::size_t r = 0; r < n; ++r) ref_fp32[r] = scalar_bf16_dot(a.data(), w.data() + r * k, k);
+      for (const unsigned mxcsr : states) {
+        _mm_setcsr(mxcsr);
+        const std::size_t fail = df::kernels::cpu::bf16_matvec_fp32_rows_avx512(a.data(), w.data(), 0, n, k, got_fp32.data());
+        require(_mm_getcsr() == mxcsr && fail == n, "bf16_matvec failed or altered MXCSR");
+        for (std::size_t r = 0; r < n; ++r) require(got_fp32[r] == ref_fp32[r], "bf16_matvec mismatch");
+      }
+      for (std::size_t tail = n; tail < got_fp32.size(); ++tail) require(got_fp32[tail] == 0xA5A5A5A5u, "bf16_matvec wrote past end");
+      // Overflow fallback test.
+      w[(n - 1) * k] = 0x7F7Fu;
+      a[0] = 0x7F7Fu;
+      const std::size_t fail_row = df::kernels::cpu::bf16_matvec_fp32_rows_avx512(a.data(), w.data(), 0, n, k, got_fp32.data());
+      require(fail_row < n, "bf16_matvec overflow must return failing tile row");
+    }
+  }
+
+  // mHC sum_squares, bf16_fp32_matvec (24 rows), pre, post, rms_norm_scale.
+  {
+    const std::size_t d = 37;
+    std::vector<std::uint16_t> res(4 * d), x(d), wt(d);
+    std::vector<std::uint32_t> fn(24 * 4 * d);
+    for (std::size_t i = 0; i < 4 * d; ++i) res[i] = i < 6 ? edges[i] : static_cast<std::uint16_t>(0x3C00u + rng() % 0x200u);
+    for (std::size_t i = 0; i < d; ++i) { x[i] = res[i]; wt[i] = static_cast<std::uint16_t>(0x3E00u + rng() % 0x100u); }
+    for (std::size_t i = 0; i < fn.size(); ++i) fn[i] = static_cast<std::uint32_t>(0x3E800000u + (rng() % 100) * 0x1000u);
+    std::uint32_t ss_ref = 0, ss_got = 0;
+    for (std::uint16_t v : res) {
+      const std::uint32_t vf = static_cast<std::uint32_t>(v) << 16;
+      ss_ref = df::quant::detail::add_fp32(ss_ref, df::quant::detail::multiply_finite(vf, vf));
+    }
+    require(df::kernels::cpu::fp32_sum_squares_bf16_hw(res.data(), res.size(), ss_got) && ss_got == ss_ref, "sum_squares mismatch");
+    std::vector<std::uint32_t> lin_got(24);
+    require(df::kernels::cpu::bf16_fp32_matvec_fp32_rows_avx512(res.data(), fn.data(), 0, 24, 4 * d, lin_got.data()) == 24, "bf16_fp32_matvec failed");
+    for (std::size_t r = 0; r < 24; ++r) {
+      std::uint32_t acc = 0;
+      for (std::size_t c = 0; c < 4 * d; ++c) {
+        acc = df::quant::detail::add_fp32(acc, df::quant::detail::multiply_finite(static_cast<std::uint32_t>(res[c]) << 16, fn[r * 4 * d + c]));
+      }
+      require(lin_got[r] == acc, "bf16_fp32_matvec mismatch");
+    }
+    const std::array<std::uint32_t, 4> pre{0x3F000000u, 0xBF000000u, 0x3E800000u, 0x3F800000u};
+    const std::array<std::uint32_t, 16> comb{0x3F000000u, 0, 0, 0, 0, 0x3F000000u, 0, 0, 0, 0, 0x3F000000u, 0, 0, 0, 0, 0x3F000000u};
+    std::vector<std::uint32_t> col_got(d), exp_got(4 * d), mix_got(4 * d), mrg_got(4 * d), norm_got(d), wt_got(d);
+    require(df::kernels::cpu::mhc_pre_avx512(res.data(), d, pre.data(), col_got.data()) == d, "mhc_pre failed");
+    require(df::kernels::cpu::mhc_post_avx512(x.data(), res.data(), d, pre.data(), comb.data(), exp_got.data(), mix_got.data(), mrg_got.data()) == 4 * d, "mhc_post failed");
+    require(df::kernels::cpu::mhc_rms_norm_scale_avx512(x.data(), wt.data(), d, 0x3F000000u, norm_got.data(), wt_got.data()) == d, "rms_norm_scale failed");
+    for (std::size_t c = 0; c < d; ++c) {
+      std::uint32_t acc = 0;
+      for (std::size_t cp = 0; cp < 4; ++cp) acc = df::quant::detail::add_fp32(acc, df::quant::detail::multiply_finite(pre[cp], static_cast<std::uint32_t>(res[cp * d + c]) << 16));
+      require(col_got[c] == acc, "mhc_pre bit mismatch");
+      const std::uint32_t nv = df::quant::detail::multiply_finite(static_cast<std::uint32_t>(x[c]) << 16, 0x3F000000u);
+      require(norm_got[c] == nv && wt_got[c] == df::quant::detail::multiply_finite(static_cast<std::uint32_t>(wt[c]) << 16, nv), "rms_norm_scale bit mismatch");
+    }
+  }
+
+  // Sparse attention QK, PV (consecutive -1 slots folding preserving -0.0 + +0.0 = +0.0), div, indexer_score_row.
+  {
+    const std::size_t hd = 21;
+    std::vector<std::uint16_t> q(hd, 0x3F80u), kv(3 * hd, 0x3F00u);
+    kv[0] = 0x8000u;  // -0.0
+    const std::array<std::int32_t, 3> rows{0, 1, 2};
+    std::array<std::uint32_t, 3> scores{};
+    require(df::kernels::cpu::sparse_attn_qk_rows_avx512(q.data(), kv.data(), rows.data(), 3, hd, 0x3E000000u, scores.data()), "qk failed");
+    for (std::size_t i = 0; i < 3; ++i) {
+      const std::uint32_t want = df::quant::detail::multiply_finite(scalar_bf16_dot(q.data(), kv.data() + i * hd, hd), 0x3E000000u);
+      require(scores[i] == want, "qk bit mismatch");
+    }
+    std::vector<std::uint32_t> num(hd, 0x80000000u), num_ref(hd, 0x80000000u);  // start at -0.0
+    const std::array<std::int32_t, 5> idx{-1, -1, 1, -1, -1};
+    const std::array<std::uint16_t, 5> w_bf16{0, 0, 0x8000u, 0, 0};  // -0.0 weight on slot 2
+    require(df::kernels::cpu::sparse_attn_pv_block_avx512(hd, 0x3F800000u, w_bf16.data(), idx.data(), 0, 64, 5, kv.data(), num.data()), "pv failed");
+    for (std::size_t c = 0; c < hd; ++c) {
+      std::uint32_t acc = df::quant::detail::multiply_finite(num_ref[c], 0x3F800000u);
+      for (std::size_t s = 0; s < 64; ++s) {
+        const std::uint32_t wv = (s < 5 && idx[s] != -1) ? (static_cast<std::uint32_t>(w_bf16[s]) << 16) : 0u;
+        const std::uint32_t kvv = (s < 5 && idx[s] != -1) ? (static_cast<std::uint32_t>(kv[idx[s] * hd + c]) << 16) : 0u;
+        acc = df::quant::detail::add_fp32(acc, df::quant::detail::multiply_finite(wv, kvv));
+      }
+      require(num[c] == acc, "pv -0.0 folding mismatch");
+    }
+    std::vector<std::uint16_t> iq(18 * hd, 0x3F80u), ik(hd, 0x3F00u), iw(18, 0x3F80u);
+    iq[0] = 0xBF80u;  // force negative dot on head 0 for ReLU test
+    std::uint16_t iscore = 0;
+    require(df::kernels::cpu::indexer_score_row_avx512(iq.data(), ik.data(), iw.data(), 18, hd, iscore), "indexer_score_row failed");
+    std::uint32_t hsum = 0;
+    for (std::size_t h = 0; h < 18; ++h) {
+      const std::uint16_t d16 = df::quant::detail::bf16_rne(scalar_bf16_dot(iq.data() + h * hd, ik.data(), hd));
+      const std::uint16_t r16 = ((d16 & 0x8000u) || (d16 & 0x7FFFu) == 0) ? 0 : d16;
+      const std::uint16_t w16 = df::quant::detail::bf16_rne(df::quant::detail::multiply_finite(static_cast<std::uint32_t>(r16) << 16, static_cast<std::uint32_t>(iw[h]) << 16));
+      hsum = df::quant::detail::add_fp32(hsum, static_cast<std::uint32_t>(w16) << 16);
+    }
+    require(iscore == df::quant::detail::bf16_rne(hsum), "indexer_score_row mismatch");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -509,6 +629,7 @@ int main() {
   test_direct_fp8_kernels();
   test_mxcsr_and_end_to_end();
   test_profile_detail_scope();
+  test_bf16_mhc_attn_microkernels();
   std::cout << "kernels.avx512_quant: PASS\n";
   return 0;
 }

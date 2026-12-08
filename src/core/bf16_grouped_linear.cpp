@@ -1,6 +1,7 @@
 #include "df/core/bf16_grouped_linear.h"
 
 #include "bf16_grouped_linear_detail.h"
+#include "../kernels/cpu/avx512_bf16.h"
 #include "../quant/detail.h"
 #include "../quant/row_parallel.h"
 
@@ -43,8 +44,7 @@ void evaluate(std::span<const std::uint16_t> input,
   }
 
   const auto accumulators = work.accumulator_bits.first(output_count);
-  df::quant::detail::project_rows(output_count, "DF_PROJECTION_ROW_PARALLEL",
-                                   [&](std::size_t output_index) {
+  auto scalar_row = [&](std::size_t output_index) {
     const std::size_t group = output_index / matrix.n;
     const std::size_t input_offset = group * matrix.k;
     const std::size_t weight_offset = output_index * matrix.k;
@@ -65,10 +65,35 @@ void evaluate(std::span<const std::uint16_t> input,
       }
     }
     accumulators[output_index] = accumulator;
-  });
+  };
 
-  for (std::size_t index = 0; index < output_count; ++index) {
-    out[index] = df::quant::detail::bf16_rne(accumulators[index]);
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
+  if (use_simd) {
+    df::quant::detail::project_row_ranges(
+        output_count, 16, "DF_PROJECTION_ROW_PARALLEL",
+        [&](df::platform::ParallelRange range) {
+          std::size_t pos = range.begin;
+          while (pos < range.end) {
+            const std::size_t group = pos / matrix.n;
+            const std::size_t group_end = std::min(range.end, (group + 1) * matrix.n);
+            const std::size_t local_count = group_end - pos;
+            const std::size_t fail = df::kernels::cpu::bf16_matvec_fp32_rows_avx512(
+                input.data() + group * matrix.k,
+                matrix.weight_bf16.data() + pos * matrix.k,
+                0, local_count, matrix.k, accumulators.data() + pos);
+            const std::size_t fail_end = std::min(fail + 16, local_count);
+            for (std::size_t r = fail; r < fail_end; ++r) {
+              scalar_row(pos + r);
+            }
+            pos = group_end;
+          }
+        });
+    df::kernels::cpu::fp32_to_bf16_avx512(accumulators.data(), output_count, out.data());
+  } else {
+    df::quant::detail::project_rows(output_count, "DF_PROJECTION_ROW_PARALLEL", scalar_row);
+    for (std::size_t index = 0; index < output_count; ++index) {
+      out[index] = df::quant::detail::bf16_rne(accumulators[index]);
+    }
   }
   if (trace != nullptr) {
     std::copy(accumulators.begin(), accumulators.end(),

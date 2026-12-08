@@ -11,17 +11,19 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
-for _sub in ("", "tests/quant", "tests/artifact"):
+for _sub in ("", "tests/quant", "tests/core", "tests/attn", "tests/artifact"):
     sys.path.insert(0, str(ROOT / _sub))
 
 ALL_TOGGLES = (
     "DF_CPU_SIMD", "DF_CPU_THREADPOOL", "DF_CPU_THREADS", "DF_CPU_AFFINITY",
     "DF_EXPERT_ROW_PARALLEL", "DF_EXPERT_ROW_WORKERS", "DF_PROJECTION_ROW_PARALLEL",
     "DF_SHARED_EXPERT_PARALLEL", "DF_HEAD_PARALLEL", "DF_ATTENTION_PARALLEL",
-    "DF_ENGRAM_PARALLEL", "DF_MODEL_PROFILE", "DF_EXPERT_PRODUCT_LOOKUP",
+    "DF_ENGRAM_PARALLEL", "DF_ROUTER_PARALLEL", "DF_MHC_PARALLEL",
+    "DF_MODEL_PROFILE", "DF_MODEL_PROFILE_DETAIL", "DF_EXPERT_PRODUCT_LOOKUP",
 )
 WORKERS = (1, 3, 7, 16)
-MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz", "overflow_unmasked")
+STD_MXCSR_MODES = ("default", "up", "down", "zero", "ftz", "daz", "ftz_daz")
+MXCSR_MODES = (*STD_MXCSR_MODES, "overflow_unmasked")
 
 
 def make_env(overrides, asan_preload=None):
@@ -204,6 +206,8 @@ def check_model_runner(runner_exec, asan_preload, workers=WORKERS):
             "DF_HEAD_PARALLEL": "1",
             "DF_ATTENTION_PARALLEL": "1",
             "DF_ENGRAM_PARALLEL": "1",
+            "DF_ROUTER_PARALLEL": "1",
+            "DF_MHC_PARALLEL": "1",
         }
         ref_stdout, ref_logits = run_runner("serial-off", {"DF_CPU_SIMD": "0"})
 
@@ -225,10 +229,85 @@ def check_model_runner(runner_exec, asan_preload, workers=WORKERS):
                 raise AssertionError(f"model_runner test_shape mismatch tp=1 simd=1 w={w}")
 
 
+def check_core_and_attn(args, asan_preload):
+    if args.core_exec:
+        import test_router_parity as trp
+        cases = [c for c in trp.directed_cases() if not c.traced][:4]
+        cases += [trp.RouteCase(f"overflow-{i}", *d) for i, d in enumerate(trp.independent.overflow_fixtures()[:1])]
+        stdin = "".join(c.line() + "\n" for c in cases)
+        compare_simd_pair("router", args.core_exec, stdin, "DF_ROUTER_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("router", args.core_exec, stdin, "DF_ROUTER_PARALLEL", "3f", asan_preload)
+
+    if args.mhc_exec:
+        import test_mhc_scalar as tms
+        reqs = [r for r in tms.environment_requests(tms.environment_fixture())
+                if ".trace" not in r.name and ".budget" not in r.name]
+        stdin = "".join(r.line() + "\n" for r in reqs)
+        compare_simd_pair("mhc", args.mhc_exec, stdin, "DF_MHC_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("mhc", args.mhc_exec, stdin, "DF_MHC_PARALLEL", "3f", asan_preload, STD_MXCSR_MODES)
+
+    if args.bf16_exec:
+        import test_bf16_grouped_linear_scalar as tbgl
+        reqs = [s for s in tbgl.cases() if not s.trace] + tbgl.rejections()
+        stdin = "".join(c.line() + "\n" for c in reqs)
+        compare_simd_pair("bf16_grouped", args.bf16_exec, stdin, "DF_PROJECTION_ROW_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("bf16_grouped", args.bf16_exec, stdin, "DF_PROJECTION_ROW_PARALLEL", "3f", asan_preload)
+
+    if args.sparse_exec:
+        import test_sparse_attention_scalar as tsa
+        cases = [tsa.Case("mb", profile="multiblock"), tsa.Case("empty", profile="empty"),
+                 tsa.Case("sub", profile="subnormal"), tsa.Case("full", profile="full"),
+                 tsa.Case("ovf", variant="runtime-overflow")]
+        stdin = "".join(c.line() + "\n" for c in cases)
+        compare_simd_pair("sparse_attention", args.sparse_exec, stdin, "DF_ATTENTION_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("sparse_attention", args.sparse_exec, stdin, "DF_ATTENTION_PARALLEL", "3f", asan_preload, STD_MXCSR_MODES)
+
+    if args.compressor_exec:
+        import test_compressor_scalar as tcs
+        cases = [tcs.FIXTURES[n] for n in ("standard-even", "mixed-group", "tie-signed-zero",
+                                           "subnormal", "underflow", "product-overflow")]
+        stdin = "".join(c.line() + "\n" for c in cases)
+        compare_simd_pair("compressor", args.compressor_exec, stdin, "DF_ATTENTION_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("compressor", args.compressor_exec, stdin, "DF_ATTENTION_PARALLEL", "3f", asan_preload, STD_MXCSR_MODES)
+
+    if args.full_indexer_exec:
+        import test_full_indexer_scalar as tfis
+        cases = [tfis.FIXTURES[n] for n in ("base", "wide-i96-varied", "negative-weights", "count-513-tie")
+                 if n in tfis.FIXTURES]
+        if not cases:
+            cases = [c for c in tfis.FIXTURES.values() if not c.trace][:4]
+        stdin = "".join(c.line() + "\n" for c in cases)
+        compare_simd_pair("full_indexer", args.full_indexer_exec, stdin, "DF_ATTENTION_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("full_indexer", args.full_indexer_exec, stdin, "DF_ATTENTION_PARALLEL", "3f", asan_preload, STD_MXCSR_MODES)
+
+    if args.reindex_indexer_exec:
+        import test_reindex_indexer_scalar as tris
+        cases = [tris.FIXTURES[n] for n in ("index-p7-ordinary", "pool-nonidentity-mapping",
+                                           "index-n513-ordinary", "index-zero-p23-trace")
+                 if n in tris.FIXTURES]
+        stdin = "".join(tris.request_line(c) + "\n" for c in cases)
+        compare_simd_pair("reindex_indexer", args.reindex_indexer_exec, stdin, "DF_ATTENTION_PARALLEL",
+                          workers=(1, 4), asan_preload=asan_preload)
+        compare_mxcsr("reindex_indexer", args.reindex_indexer_exec, stdin, "DF_ATTENTION_PARALLEL", "3f", asan_preload, STD_MXCSR_MODES)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quant-exec", type=Path)
     parser.add_argument("--fp8-exec", type=Path)
+    parser.add_argument("--core-exec", type=Path)
+    parser.add_argument("--mhc-exec", type=Path)
+    parser.add_argument("--bf16-exec", type=Path)
+    parser.add_argument("--sparse-exec", type=Path)
+    parser.add_argument("--compressor-exec", type=Path)
+    parser.add_argument("--full-indexer-exec", type=Path)
+    parser.add_argument("--reindex-indexer-exec", type=Path)
     parser.add_argument("--model-runner-exec", type=Path)
     parser.add_argument("--asan-preload", default=None)
     parser.add_argument("--workers", type=parse_workers, default=None)
@@ -236,6 +315,10 @@ def main():
     ran = 0
     if args.quant_exec and args.fp8_exec:
         check_quant(args.quant_exec, args.fp8_exec, args.asan_preload)
+        ran += 1
+    if any((args.core_exec, args.mhc_exec, args.bf16_exec, args.sparse_exec,
+            args.compressor_exec, args.full_indexer_exec, args.reindex_indexer_exec)):
+        check_core_and_attn(args, args.asan_preload)
         ran += 1
     if args.model_runner_exec:
         check_model_runner(args.model_runner_exec, args.asan_preload,

@@ -316,7 +316,7 @@ def run_stdio_cold_warm(work_dir, logits_bytes, router_parallel, mhc_parallel):
             sha = digest(logits_path)
             assert sha == BASELINE_LOGITS_SHA256, sha
             delta = {k: after[k] - before[k] for k in before}
-            breakdown = aggregate_profile({'steps': done['steps'], 'summary': done['metrics']})
+            breakdown = aggregate_profile({'steps': done['metrics']['steps'], 'summary': done['metrics']})
             print('DONE', tag, 'wall', f'{wall:.3f}', 'model', f'{done["metrics"]["model_seconds"]:.3f}',
                   'majflt', delta['majflt'], 'minflt', delta['minflt'], 'sha', sha[:12], flush=True)
             results.append({
@@ -372,7 +372,7 @@ def aggregate_profile(metrics):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=('all', 'abba', 'profile', 'cold-warm', 'subattr'), default='all')
+    parser.add_argument('--mode', choices=('all', 'abba', 'profile', 'cold-warm', 'subattr', 'stdio-cold-warm'), default='all')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--workdir', type=Path, required=True)
     parser.add_argument('--router-parallel', action='store_true', default=False)
@@ -435,20 +435,23 @@ def main():
         ) else 'failed'
         manifests_to_verify.append((m, 'abba58-manifest.json'))
 
-    if args.mode in ('all', 'cold-warm', 'subattr'):
+    if args.mode in ('all', 'cold-warm', 'subattr', 'stdio-cold-warm'):
         m = make_manifest(args.mode, sources, python_info, logits_bytes, git_info)
-        for tag in ('proc1_cold', 'proc2_warm'):
-            run, raw, sha = run_once(tag, True, args.router_parallel, args.mhc_parallel,
-                                     True, True, workdir, logits_bytes)
-            m['runs'].append(run)
-            if run['returncode'] != 0:
-                m['status'] = 'run-failed'
-                save(output / 'cold-warm-manifest.json', m)
-                return run['returncode']
-            run['component_breakdown'] = aggregate_profile(run['metrics'])
+        if args.mode != 'stdio-cold-warm':
+            for tag in ('proc1_cold', 'proc2_warm'):
+                run, raw, sha = run_once(tag, True, args.router_parallel, args.mhc_parallel,
+                                         True, True, workdir, logits_bytes)
+                m['runs'].append(run)
+                if run['returncode'] != 0:
+                    m['status'] = 'run-failed'
+                    save(output / 'cold-warm-manifest.json', m)
+                    return run['returncode']
+                run['component_breakdown'] = aggregate_profile(run['metrics'])
+            m['raw_logits_equal'] = all(r['logits_sha256'] == BASELINE_LOGITS_SHA256 for r in m['runs'])
+        else:
+            m['raw_logits_equal'] = True
         m['stdio_cold_warm'] = run_stdio_cold_warm(
             workdir, logits_bytes, args.router_parallel, args.mhc_parallel)
-        m['raw_logits_equal'] = all(r['logits_sha256'] == BASELINE_LOGITS_SHA256 for r in m['runs'])
         m['status'] = 'passed' if m['raw_logits_equal'] else 'failed'
         manifests_to_verify.append((m, 'cold-warm-manifest.json'))
 

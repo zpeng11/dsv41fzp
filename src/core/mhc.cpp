@@ -1,7 +1,11 @@
 #include "df/core/mhc.h"
 
+#include "../kernels/cpu/avx512_bf16.h"
+#include "../kernels/cpu/avx512_mhc.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../profile.h"
 #include "../quant/detail.h"
+#include "../quant/row_parallel.h"
 #include "mhc_detail.h"
 #include "router_detail.h"
 #include "router_fixed.h"
@@ -333,11 +337,20 @@ HcMixes mixes_core(std::span<const std::uint16_t> residual, HcParams params,
     require_finite_fp32(params.base_bits, "base");
   }
 
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
+  auto sum_squares_scalar = [&]() {
+    std::uint32_t sum = 0;
+    for (std::size_t index = 0; index < length; ++index) {
+      const std::uint32_t value = widen(residual[index]);
+      sum = add_checked(sum, multiply_checked(value, value, "squared residual"),
+                        "squared-residual prefix sum");
+    }
+    return sum;
+  };
   std::uint32_t square_sum = 0;
-  for (std::size_t index = 0; index < length; ++index) {
-    const std::uint32_t value = widen(residual[index]);
-    square_sum = add_checked(square_sum, multiply_checked(value, value, "squared residual"),
-                             "squared-residual prefix sum");
+  if (!use_simd || !df::kernels::cpu::fp32_sum_squares_bf16_hw(
+                       residual.data(), length, square_sum)) {
+    square_sum = sum_squares_scalar();
   }
   const std::uint32_t mean = divide_checked(square_sum, integer_bits(length), "mean");
   const std::uint32_t denominator = add_checked(mean, kNormEpsilonBits, "denominator");
@@ -346,7 +359,7 @@ HcMixes mixes_core(std::span<const std::uint16_t> residual, HcParams params,
 
   std::array<std::uint32_t, kMhcMixCount> linear{};
   std::array<std::uint32_t, kMhcMixCount> mixes{};
-  for (std::size_t row = 0; row < kMhcMixCount; ++row) {
+  auto linear_row_scalar = [&](std::size_t row) {
     const std::size_t offset = row * length;
     std::uint32_t accumulator = 0;
     for (std::size_t index = 0; index < length; ++index) {
@@ -357,6 +370,23 @@ HcMixes mixes_core(std::span<const std::uint16_t> residual, HcParams params,
           "projection prefix sum");
     }
     linear[row] = accumulator;
+  };
+  if (use_simd) {
+    df::platform::parallel_for_domain(
+        "DF_MHC_PARALLEL", kMhcMixCount, 16,
+        [&](df::platform::ParallelRange range) {
+          std::size_t row = df::kernels::cpu::bf16_fp32_matvec_fp32_rows_avx512(
+              residual.data(), params.fn_bits.data(), range.begin, range.end, length,
+              linear.data());
+          const std::size_t fail_end = std::min(row + 16, range.end);
+          for (; row < fail_end; ++row) {
+            linear_row_scalar(row);
+          }
+        });
+  } else {
+    for (std::size_t row = 0; row < kMhcMixCount; ++row) {
+      linear_row_scalar(row);
+    }
   }
   for (std::size_t row = 0; row < kMhcMixCount; ++row) {
     mixes[row] = multiply_checked(linear[row], inverse, "mix coefficient");
@@ -392,24 +422,42 @@ void rms_norm_core(std::span<const std::uint16_t> x, std::span<const std::uint16
 
   const auto normalized = work.normalized_bits.first(d);
   const auto weighted = work.weighted_bits.first(d);
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
+  auto sum_squares_scalar = [&]() {
+    std::uint32_t sum = 0;
+    for (std::size_t index = 0; index < d; ++index) {
+      const std::uint32_t value = widen(x[index]);
+      sum = add_checked(sum, multiply_checked(value, value, "squared input"),
+                        "squared-input prefix sum");
+    }
+    return sum;
+  };
   std::uint32_t square_sum = 0;
-  for (std::size_t index = 0; index < d; ++index) {
-    const std::uint32_t value = widen(x[index]);
-    square_sum = add_checked(square_sum, multiply_checked(value, value, "squared input"),
-                             "squared-input prefix sum");
+  if (!use_simd || !df::kernels::cpu::fp32_sum_squares_bf16_hw(x.data(), d, square_sum)) {
+    square_sum = sum_squares_scalar();
   }
   const std::uint32_t mean = divide_checked(square_sum, integer_bits(d), "mean");
   const std::uint32_t denominator = add_checked(mean, kNormEpsilonBits, "denominator");
   const std::uint32_t inverse = detail::mhc_rsqrt(denominator);
   require_finite(inverse, "inverse");
-  for (std::size_t index = 0; index < d; ++index) {
+  std::size_t scaled_begin = 0;
+  if (use_simd) {
+    scaled_begin = df::kernels::cpu::mhc_rms_norm_scale_avx512(
+        x.data(), weight.data(), d, inverse, normalized.data(), weighted.data());
+  }
+  const std::size_t scalar_end = use_simd ? std::min(scaled_begin + 16, d) : d;
+  for (std::size_t index = scaled_begin; index < scalar_end; ++index) {
     const std::uint32_t norm = multiply_checked(widen(x[index]), inverse, "normalized value");
     const std::uint32_t scaled = multiply_checked(widen(weight[index]), norm, "weighted value");
     normalized[index] = norm;
     weighted[index] = scaled;
   }
-  for (std::size_t index = 0; index < d; ++index) {
-    out[index] = df::quant::detail::bf16_rne(weighted[index]);
+  if (use_simd) {
+    df::kernels::cpu::fp32_to_bf16_avx512(weighted.data(), d, out.data());
+  } else {
+    for (std::size_t index = 0; index < d; ++index) {
+      out[index] = df::quant::detail::bf16_rne(weighted[index]);
+    }
   }
   if (trace != nullptr) {
     trace->mean_bits[0] = mean;
@@ -432,7 +480,13 @@ void pre_core(std::span<const std::uint16_t> residual, std::span<const std::uint
   require_finite_fp32(pre, "pre");
 
   const auto collapsed = work.collapsed_bits.first(d);
-  for (std::size_t column = 0; column < d; ++column) {
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
+  std::size_t done = 0;
+  if (use_simd) {
+    done = df::kernels::cpu::mhc_pre_avx512(residual.data(), d, pre.data(), collapsed.data());
+  }
+  const std::size_t scalar_end = use_simd ? std::min(done + 16, d) : d;
+  for (std::size_t column = done; column < scalar_end; ++column) {
     std::uint32_t accumulator = 0;
     for (std::size_t copy = 0; copy < kMhcCopies; ++copy) {
       const std::uint32_t value = widen(residual[copy * d + column]);
@@ -442,8 +496,12 @@ void pre_core(std::span<const std::uint16_t> residual, std::span<const std::uint
     }
     collapsed[column] = accumulator;
   }
-  for (std::size_t column = 0; column < d; ++column) {
-    out[column] = df::quant::detail::bf16_rne(collapsed[column]);
+  if (use_simd) {
+    df::kernels::cpu::fp32_to_bf16_avx512(collapsed.data(), d, out.data());
+  } else {
+    for (std::size_t column = 0; column < d; ++column) {
+      out[column] = df::quant::detail::bf16_rne(collapsed[column]);
+    }
   }
   if (trace != nullptr) {
     std::copy(collapsed.begin(), collapsed.end(), trace->collapsed_bits.begin());
@@ -469,27 +527,44 @@ void post_core(std::span<const std::uint16_t> x, std::span<const std::uint16_t> 
   const auto expanded = work.expanded_bits.first(length);
   const auto mixed = work.mixed_bits.first(length);
   const auto merged = work.merged_bits.first(length);
-  for (std::size_t copy = 0; copy < kMhcCopies; ++copy) {
-    for (std::size_t column = 0; column < d; ++column) {
-      const std::uint32_t expanded_value =
-          multiply_checked(post[copy], widen(x[column]), "expanded value");
-      std::uint32_t mixed_value = 0;
-      for (std::size_t source = 0; source < kMhcCopies; ++source) {
-        mixed_value = add_checked(
-            mixed_value,
-            multiply_checked(comb[source * kMhcCopies + copy], widen(residual[source * d + column]),
-                             "mixed product"),
-            "mixed prefix sum");
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
+  std::size_t fail_idx = 0;
+  if (use_simd) {
+    fail_idx = df::kernels::cpu::mhc_post_avx512(
+        x.data(), residual.data(), d, post.data(), comb.data(),
+        expanded.data(), mixed.data(), merged.data());
+  }
+  if (!use_simd || fail_idx < length) {
+    const std::size_t start_copy = use_simd ? fail_idx / d : 0;
+    const std::size_t start_col = use_simd ? fail_idx % d : 0;
+    const std::size_t end_col = use_simd ? std::min(start_col + 16, d) : d;
+    for (std::size_t copy = start_copy; copy < kMhcCopies; ++copy) {
+      for (std::size_t column = (copy == start_copy ? start_col : 0); column < end_col; ++column) {
+        const std::uint32_t expanded_value =
+            multiply_checked(post[copy], widen(x[column]), "expanded value");
+        std::uint32_t mixed_value = 0;
+        for (std::size_t source = 0; source < kMhcCopies; ++source) {
+          mixed_value = add_checked(
+              mixed_value,
+              multiply_checked(comb[source * kMhcCopies + copy],
+                               widen(residual[source * d + column]),
+                               "mixed product"),
+              "mixed prefix sum");
+        }
+        const std::uint32_t merged_value = add_checked(expanded_value, mixed_value, "merged value");
+        const std::size_t index = copy * d + column;
+        expanded[index] = expanded_value;
+        mixed[index] = mixed_value;
+        merged[index] = merged_value;
       }
-      const std::uint32_t merged_value = add_checked(expanded_value, mixed_value, "merged value");
-      const std::size_t index = copy * d + column;
-      expanded[index] = expanded_value;
-      mixed[index] = mixed_value;
-      merged[index] = merged_value;
     }
   }
-  for (std::size_t index = 0; index < length; ++index) {
-    out[index] = df::quant::detail::bf16_rne(merged[index]);
+  if (use_simd) {
+    df::kernels::cpu::fp32_to_bf16_avx512(merged.data(), length, out.data());
+  } else {
+    for (std::size_t index = 0; index < length; ++index) {
+      out[index] = df::quant::detail::bf16_rne(merged[index]);
+    }
   }
   if (trace != nullptr) {
     std::copy(expanded.begin(), expanded.end(), trace->expanded_bits.begin());

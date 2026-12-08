@@ -36,6 +36,18 @@ if(NOT DF_TEST_SCOPE STREQUAL "core")
 endif()
 
 if(NOT DF_TEST_SCOPE STREQUAL "quant")
+  df_add_python_test(kernels.avx512_core_attn_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_avx512_parity.py"
+    --core-exec "$<TARGET_FILE:df_core_exec>"
+    --mhc-exec "$<TARGET_FILE:df_mhc_exec>"
+    --bf16-exec "$<TARGET_FILE:df_bf16_grouped_linear_exec>"
+    --sparse-exec "$<TARGET_FILE:df_sparse_attention_exec>"
+    --compressor-exec "$<TARGET_FILE:df_compressor_exec>"
+    --full-indexer-exec "$<TARGET_FILE:df_full_indexer_exec>"
+    --reindex-indexer-exec "$<TARGET_FILE:df_reindex_indexer_exec>"
+    ${_kernels_parity_extra})
+  set_tests_properties(kernels.avx512_core_attn_parity PROPERTIES PROCESSORS 4)
+
   set(_runner_workers)
   if(DF_SANITIZE)
     set(_runner_workers --workers 1,3,7)
