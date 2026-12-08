@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 // P0085 opt-in component profiling. A Capture is activated on the calling
 // thread for one model step; every Scope then accumulates exclusive steady-clock
@@ -22,9 +24,16 @@ enum class Component : std::uint8_t {
   head,
   engram,
   other,
+  routed_router,
+  routed_act_quant,
+  routed_fp4_gemv,
+  routed_swiglu,
+  attention_compressor,
+  attention_indexer,
+  attention_sparse,
 };
 
-inline constexpr std::size_t kComponentCount = 8;
+inline constexpr std::size_t kComponentCount = 15;
 // Model-level stages use -1; encoder layers are 0..19 and decoder layers 20..39.
 inline constexpr int kMinLayer = -1;
 inline constexpr int kMaxLayer = 39;
@@ -50,6 +59,20 @@ inline const char* component_name(Component component) noexcept {
       return "engram";
     case Component::other:
       return "other";
+    case Component::routed_router:
+      return "routed_router";
+    case Component::routed_act_quant:
+      return "routed_act_quant";
+    case Component::routed_fp4_gemv:
+      return "routed_fp4_gemv";
+    case Component::routed_swiglu:
+      return "routed_swiglu";
+    case Component::attention_compressor:
+      return "attention_compressor";
+    case Component::attention_indexer:
+      return "attention_indexer";
+    case Component::attention_sparse:
+      return "attention_sparse";
   }
   return "other";
 }
@@ -94,6 +117,7 @@ class Capture {
 
  private:
   friend class Scope;
+  friend class DetailScope;
 
   struct Frame {
     std::size_t slot = 0;
@@ -199,6 +223,35 @@ class Scope {
 
   Scope(const Scope&) = delete;
   Scope& operator=(const Scope&) = delete;
+
+ private:
+  Capture* capture_ = nullptr;
+  bool active_ = false;
+};
+
+inline bool detail_enabled() noexcept {
+  const char* value = std::getenv("DF_MODEL_PROFILE_DETAIL");
+  return value != nullptr && std::strcmp(value, "1") == 0;
+}
+
+// Opt-in sub-component timer active only when DF_MODEL_PROFILE=1 and
+// DF_MODEL_PROFILE_DETAIL=1; a null capture short-circuits without env lookup.
+class DetailScope {
+ public:
+  explicit DetailScope(Component component) noexcept : capture_(current_capture()) {
+    if (capture_ != nullptr && detail_enabled()) {
+      active_ = capture_->push(component, Capture::ticks_now());
+    }
+  }
+
+  ~DetailScope() {
+    if (active_) {
+      capture_->pop(Capture::ticks_now());
+    }
+  }
+
+  DetailScope(const DetailScope&) = delete;
+  DetailScope& operator=(const DetailScope&) = delete;
 
  private:
   Capture* capture_ = nullptr;

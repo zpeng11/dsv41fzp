@@ -5,6 +5,7 @@
 #include "../core/mhc_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
+#include "../profile.h"
 #include "../quant/detail.h"
 
 #include <algorithm>
@@ -216,6 +217,7 @@ CompressorStep evaluate(
     std::span<std::uint16_t> latent_out, const detail::CompressorTrace* trace,
     detail::CompressorShape shape, unsigned max_precision,
     bool parameters_bound) {
+  profile::DetailScope scope(profile::Component::attention_compressor);
   const std::size_t dim = shape.dim;
   const std::size_t length = shape.head_dim;
   assert(dim != 0 && length != 0 && length <= kStatisticLimit);

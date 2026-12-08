@@ -1,5 +1,6 @@
 #include "df/core/moe.h"
 
+#include "../profile.h"
 #include "../quant/detail.h"
 #include "../trace.h"
 #include "moe_detail.h"
@@ -42,10 +43,12 @@ void evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
     validate_experts(input, experts);
   }
 
-  const RouteResult route_result =
-      parameters_bound
-          ? detail::run_route(input, gate, bias, work.router, image_token, bias_vl)
-          : route(input, gate, bias, work.router, image_token, bias_vl);
+  const RouteResult route_result = [&] {
+    profile::DetailScope scope(profile::Component::routed_router);
+    return parameters_bound
+               ? detail::run_route(input, gate, bias, work.router, image_token, bias_vl)
+               : route(input, gate, bias, work.router, image_token, bias_vl);
+  }();
   df::trace::record_routing(route_result.indices, route_result.weights_bits);
   std::array<RoutedPair, kRouterTopK> pairs{};
   for (std::size_t slot = 0; slot < kRouterTopK; ++slot) {

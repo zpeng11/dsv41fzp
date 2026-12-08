@@ -5,6 +5,7 @@
 
 #include "df/quant/dequant.h"
 #include "../platform/cpu_thread_pool.h"
+#include "../profile.h"
 #include "../quant/fp8_linear_detail.h"
 
 #include <algorithm>
@@ -241,6 +242,7 @@ std::size_t run_reindex_core(std::span<const std::uint16_t> x,
                              FullIndexerParams params,
                              ReindexIndexerWorkspace work, Dims shape,
                              unsigned max_precision) {
+  profile::DetailScope scope(profile::Component::attention_indexer);
   assert(position < kFullIndexerContext);
   assert(shape.index_head_dim >= df::core::kRopeDim &&
          shape.index_head_dim % kGroup == 0);

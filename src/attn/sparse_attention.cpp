@@ -4,6 +4,7 @@
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
 #include "../platform/cpu_thread_pool.h"
+#include "../profile.h"
 #include "../quant/detail.h"
 
 #include <algorithm>
@@ -294,6 +295,7 @@ void evaluate_sparse_attention(std::span<const std::uint16_t> q,
                                SparseAttentionWorkspace work, std::span<std::uint16_t> out,
                                const SparseAttentionTrace* trace, Shape shape,
                                unsigned max_precision, bool parameters_bound) {
+  profile::DetailScope scope(profile::Component::attention_sparse);
   const Work target = trace != nullptr ? *trace : work;
   const Counts size = counts(shape, indices.size());
   assert(shape.heads != 0 && shape.heads <= kAttentionHeads && shape.head_dim != 0 &&

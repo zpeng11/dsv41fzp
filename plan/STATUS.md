@@ -22,4 +22,5 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
+| [P0094 — CPU Tier B1 剩余热点归因与位精确加速](p0094-cpu-b1-hotspots.md) | active | 阶段 1 子归因与冷/热页测量 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |

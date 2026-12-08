@@ -4,6 +4,7 @@
 #include "../core/bf16_grouped_linear_detail.h"
 #include "../core/rope_detail.h"
 #include "../platform/cpu_thread_pool.h"
+#include "../profile.h"
 #include "../quant/detail.h"
 #include "../quant/fp8_linear_detail.h"
 #include "df/quant/dequant.h"
@@ -394,6 +395,7 @@ std::size_t run_full_core(std::span<const std::uint16_t> x,
                           unsigned max_precision, const Counts& size,
                           std::span<std::int32_t> selected,
                           bool parameters_bound) {
+  profile::DetailScope scope(profile::Component::attention_indexer);
   if (size.rows == 0) {
     return 0;
   }

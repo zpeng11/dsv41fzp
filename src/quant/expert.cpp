@@ -1,6 +1,7 @@
 #include "df/quant/expert.h"
 
 #include "../kernels/cpu/avx512_quant.h"
+#include "../profile.h"
 #include "df/quant/act_quant.h"
 #include "df/quant/compute.h"
 #include "df/quant/swiglu.h"
@@ -207,27 +208,37 @@ void evaluate(std::span<const std::uint16_t> input, ExpertMatrix w1, ExpertMatri
   const auto project = [parameters_bound, allow_simd](std::span<const std::uint8_t> codes,
                                                       std::span<const std::uint8_t> scales,
                                                       ExpertMatrix matrix, std::span<std::uint16_t> target) {
+    profile::DetailScope scope(profile::Component::routed_fp4_gemv);
     if (parameters_bound) {
       linear_core(codes, scales, matrix, target, allow_simd);
     } else {
       linear(codes, scales, matrix, target, allow_simd);
     }
   };
-  act_quant(input, input_codes, input_scales);
+  {
+    profile::DetailScope scope(profile::Component::routed_act_quant);
+    act_quant(input, input_codes, input_scales);
+  }
   project(input_codes, input_scales, w1, gate);
   project(input_codes, input_scales, w3, up);
-  if (trace == nullptr) {
-    if (weighted) {
-      swiglu(gate, up, route_weight_bits, hidden);
+  {
+    profile::DetailScope scope(profile::Component::routed_swiglu);
+    if (trace == nullptr) {
+      if (weighted) {
+        swiglu(gate, up, route_weight_bits, hidden);
+      } else {
+        swiglu(gate, up, hidden);
+      }
+    } else if (weighted) {
+      detail::trace_swiglu(gate, up, route_weight_bits, hidden, *trace);
     } else {
-      swiglu(gate, up, hidden);
+      detail::trace_swiglu(gate, up, hidden, *trace);
     }
-  } else if (weighted) {
-    detail::trace_swiglu(gate, up, route_weight_bits, hidden, *trace);
-  } else {
-    detail::trace_swiglu(gate, up, hidden, *trace);
   }
-  act_quant(hidden, hidden_codes, hidden_scales);
+  {
+    profile::DetailScope scope(profile::Component::routed_act_quant);
+    act_quant(hidden, hidden_codes, hidden_scales);
+  }
   project(hidden_codes, hidden_scales, w2, out.first(w2.n));
 }
 

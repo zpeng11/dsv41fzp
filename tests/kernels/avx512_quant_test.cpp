@@ -1,5 +1,6 @@
 #include "avx512_quant.h"
 
+#include "../profile.h"
 #include "detail.h"
 #include "df/quant/act_quant.h"
 #include "df/quant/codec.h"
@@ -466,6 +467,40 @@ void test_mxcsr_and_end_to_end() {
   }
 }
 
+void test_profile_detail_scope() {
+  EnvGuard guard("DF_MODEL_PROFILE_DETAIL");
+  {
+    guard.set(nullptr);
+    df::profile::Capture cap;
+    df::profile::Activation act(&cap);
+    df::profile::Layer layer(2);
+    {
+      df::profile::Scope parent(df::profile::Component::routed_experts);
+      {
+        df::profile::DetailScope child(df::profile::Component::routed_router);
+      }
+    }
+    require(cap.entry(2, df::profile::Component::routed_experts).calls == 1,
+            "parent scope must record call");
+    require(cap.entry(2, df::profile::Component::routed_router).calls == 0,
+            "DetailScope must stay inactive when DF_MODEL_PROFILE_DETAIL is unset");
+  }
+  {
+    guard.set("1");
+    df::profile::Capture cap;
+    df::profile::Activation act(&cap);
+    df::profile::Layer layer(2);
+    {
+      df::profile::Scope parent(df::profile::Component::routed_experts);
+      {
+        df::profile::DetailScope child(df::profile::Component::routed_router);
+      }
+    }
+    require(cap.entry(2, df::profile::Component::routed_router).calls == 1,
+            "DetailScope must record when DF_MODEL_PROFILE_DETAIL=1");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -473,6 +508,7 @@ int main() {
   test_direct_fp4_kernels();
   test_direct_fp8_kernels();
   test_mxcsr_and_end_to_end();
+  test_profile_detail_scope();
   std::cout << "kernels.avx512_quant: PASS\n";
   return 0;
 }
