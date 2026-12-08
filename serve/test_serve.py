@@ -830,6 +830,32 @@ class RealRunnerPrefixCacheTests(unittest.TestCase):
                 self.assertEqual(snap["prefix_cache"]["hits"], 1)
                 self.assertEqual(snap["prefix_cache"]["misses"], 2)
                 self.assertEqual(snap["prefix_cache"]["tokens_reused"], 1)
+
+                # Alternating independent conversations (reset=True) + error recovery.
+                conv_b = {
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": "B"}],
+                }
+                s_b1, r_b1 = post(conv_b)
+                self.assertEqual(s_b1, 200)
+                s_err, _ = post({
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": "B" * 40}],
+                })
+                self.assertEqual(s_err, 400)
+                s_a, r_a = post(turn2_body)
+                s_b2, r_b2 = post(conv_b)
+                self.assertEqual((s_a, s_b2), (200, 200))
+                self.assertEqual(
+                    r_a["choices"][0]["message"]["content"],
+                    r3_fresh["choices"][0]["message"]["content"],
+                )
+                self.assertEqual(
+                    r_b2["choices"][0]["message"]["content"],
+                    r_b1["choices"][0]["message"]["content"],
+                )
             finally:
                 server.shutdown()
                 server.server_close()

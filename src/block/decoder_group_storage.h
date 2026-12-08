@@ -252,6 +252,10 @@ class FullStorage {
   }
 
   std::size_t capacity() const { return capacity_; }
+  void reset_state() noexcept {
+    state_.next_position = 0;
+    std::fill(swa_.begin(), swa_.end(), std::uint16_t{0});
+  }
 
  private:
   attn::Ratio1KvWorkspace kv_workspace() {
@@ -498,6 +502,10 @@ class ReuseStorage {
   const attn::Ratio1ReuseAttentionRuntimeState& state() const { return state_; }
 
   std::size_t capacity() const { return capacity_; }
+  void reset_state() noexcept {
+    state_.next_position = 0;
+    std::fill(swa_.begin(), swa_.end(), std::uint16_t{0});
+  }
 
  private:
   attn::Ratio1ReuseAttentionWorkspace attention_workspace() {
@@ -620,6 +628,10 @@ class ReindexStorage {
 
   attn::ReindexAttentionRuntimeState& state() { return state_; }
   const attn::ReindexAttentionRuntimeState& state() const { return state_; }
+  void reset_state() noexcept {
+    state_.next_position = 0;
+    common_.reset_state();
+  }
 
   ReindexBlockWorkspace view(core::FfnWorkspace ffn,
                              std::span<std::uint16_t> attention_residual) {

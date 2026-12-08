@@ -100,6 +100,15 @@ struct ModelSession::Impl {
       throw;
     }
   }
+
+  void reset() noexcept {
+    encoder->reset();
+    decoder->reset();
+    position = 0;
+    usable = true;
+    encoded = {};
+    decoded = {};
+  }
 };
 
 ModelSession::ModelSession(ModelWeights weights, std::uint32_t capacity)
@@ -110,6 +119,8 @@ ModelSession::ModelSession(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) 
 ModelSession::~ModelSession() = default;
 
 ModelStepResult ModelSession::step(ModelInput input) { return impl_->step(input); }
+
+void ModelSession::reset() noexcept { impl_->reset(); }
 
 std::uint32_t ModelSession::next_position() const noexcept {
   return impl_->position;

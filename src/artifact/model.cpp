@@ -13,12 +13,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -121,6 +124,67 @@ bool artifact_load_parallel_enabled() noexcept {
   return enabled != nullptr && std::strcmp(enabled, "1") == 0;
 }
 
+enum class PrefetchMode { off, sequential, willneed };
+
+PrefetchMode artifact_prefetch_mode() noexcept {
+  const char* value = std::getenv("DF_ARTIFACT_PREFETCH");
+  if (value == nullptr) return PrefetchMode::off;
+  if (std::strcmp(value, "sequential") == 0) return PrefetchMode::sequential;
+  if (std::strcmp(value, "1") == 0 || std::strcmp(value, "willneed") == 0) {
+    return PrefetchMode::willneed;
+  }
+  return PrefetchMode::off;
+}
+
+void apply_prefetch(const std::vector<std::span<const std::uint8_t>>& ranges,
+                    PrefetchMode mode) noexcept {
+  if (mode == PrefetchMode::off || ranges.empty()) return;
+  const long raw_page = ::sysconf(_SC_PAGESIZE);
+  const std::uintptr_t page =
+      raw_page > 0 ? static_cast<std::uintptr_t>(raw_page) : 4096u;
+  const std::uintptr_t mask = page - 1;
+  struct Interval {
+    std::uintptr_t begin;
+    std::uintptr_t end;
+  };
+  std::vector<Interval> intervals;
+  intervals.reserve(ranges.size());
+  for (const auto span : ranges) {
+    if (span.empty()) continue;
+    const auto start = reinterpret_cast<std::uintptr_t>(span.data());
+    const auto stop = start + span.size();
+    const auto aligned_begin = start & ~mask;
+    const auto aligned_end =
+        stop > std::numeric_limits<std::uintptr_t>::max() - mask
+            ? stop
+            : ((stop + mask) & ~mask);
+    if (aligned_end > aligned_begin) {
+      intervals.push_back({aligned_begin, aligned_end});
+    }
+  }
+  if (intervals.empty()) return;
+  std::sort(intervals.begin(), intervals.end(),
+            [](const Interval& a, const Interval& b) {
+              return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
+            });
+  const int advice =
+      mode == PrefetchMode::sequential ? MADV_SEQUENTIAL : MADV_WILLNEED;
+  std::uintptr_t cur_begin = intervals[0].begin;
+  std::uintptr_t cur_end = intervals[0].end;
+  for (std::size_t i = 1; i < intervals.size(); ++i) {
+    if (intervals[i].begin <= cur_end) {
+      cur_end = std::max(cur_end, intervals[i].end);
+    } else {
+      (void)::madvise(reinterpret_cast<void*>(cur_begin), cur_end - cur_begin,
+                      advice);
+      cur_begin = intervals[i].begin;
+      cur_end = intervals[i].end;
+    }
+  }
+  (void)::madvise(reinterpret_cast<void*>(cur_begin), cur_end - cur_begin,
+                  advice);
+}
+
 // Dequantizes collected wo_a matrices in 32-row scale-aligned chunks via the
 // shared CPU thread pool so each chunk matches the serial FP8->BF16 output.
 void dequantize_wo_a_parallel(std::span<const PendingWoA> items) {
@@ -183,6 +247,8 @@ struct ModelArtifact::Impl {
   std::array<std::vector<core::RoutedExpert>, kEncoderLayers + kDecoderLayers>
       expert_store;
   std::vector<PendingWoA>* pending_wo_a = nullptr;
+  PrefetchMode prefetch_mode = PrefetchMode::off;
+  std::vector<std::span<const std::uint8_t>> prefetch_ranges;
 
   block::EncoderGroupWeights encoder_weights{};
   block::DecoderGroupWeights decoder_weights{};
@@ -240,6 +306,10 @@ void ModelArtifact::Impl::build() {
     deferred_wo_a.reserve(kEncoderLayers + kDecoderLayers);
     pending_wo_a = &deferred_wo_a;
   }
+  prefetch_mode = artifact_prefetch_mode();
+  if (prefetch_mode != PrefetchMode::off) {
+    prefetch_ranges.reserve(2048);
+  }
 
   const std::size_t d = shape.decoder.d;
   embedding_bf16 =
@@ -292,6 +362,9 @@ void ModelArtifact::Impl::build() {
     sources[index] = {weight.path, weight.offset, scale.offset};
   }
 
+  apply_prefetch(prefetch_ranges, prefetch_mode);
+  std::vector<std::span<const std::uint8_t>>().swap(prefetch_ranges);
+
   if (!deferred_wo_a.empty()) {
     dequantize_wo_a_parallel(deferred_wo_a);
   }
@@ -304,6 +377,10 @@ quant::Fp8Matrix ModelArtifact::Impl::fp8(const std::string& base,
       bind(checkpoint, base + ".weight", "F8_E4M3", {n, k});
   const detail::Tensor& scale =
       bind(checkpoint, base + ".scale", "F8_E8M0", {n / 32, k / 32});
+  if (prefetch_mode != PrefetchMode::off) {
+    prefetch_ranges.push_back(weight.bytes);
+    prefetch_ranges.push_back(scale.bytes);
+  }
   return {n, k, weight.bytes, scale.bytes};
 }
 
@@ -315,6 +392,9 @@ quant::ExpertMatrix ModelArtifact::Impl::expert_matrix(const std::string& base,
       bind(checkpoint, base + ".weight", "I8", {n, k / 2});
   const detail::Tensor& scale =
       bind(checkpoint, base + ".scale", "F8_E8M0", {n, k / 32});
+  if (prefetch_mode != PrefetchMode::off) {
+    prefetch_ranges.push_back(scale.bytes);
+  }
   return {n, k, weight.bytes, scale.bytes};
 }
 
@@ -338,12 +418,16 @@ std::span<const std::uint16_t> ModelArtifact::Impl::convert_wo_a(
 
 std::span<const std::uint16_t> ModelArtifact::Impl::bf16_tensor(
     const std::string& name, std::initializer_list<std::size_t> lengths) {
-  return as_bf16(bind(checkpoint, name, "BF16", lengths));
+  const detail::Tensor& tensor = bind(checkpoint, name, "BF16", lengths);
+  if (prefetch_mode != PrefetchMode::off) prefetch_ranges.push_back(tensor.bytes);
+  return as_bf16(tensor);
 }
 
 std::span<const std::uint32_t> ModelArtifact::Impl::f32_tensor(
     const std::string& name, std::initializer_list<std::size_t> lengths) {
-  return as_f32(bind(checkpoint, name, "F32", lengths));
+  const detail::Tensor& tensor = bind(checkpoint, name, "F32", lengths);
+  if (prefetch_mode != PrefetchMode::off) prefetch_ranges.push_back(tensor.bytes);
+  return as_f32(tensor);
 }
 
 core::HcParams ModelArtifact::Impl::hc(const std::string& prefix,

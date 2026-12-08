@@ -45,6 +45,7 @@ class DecoderGroupSession {
 
   DecoderGroupStepResult step(std::span<const std::uint16_t> residual,
                               std::span<const std::uint32_t> incoming_pre);
+  void reset() noexcept;
   std::uint32_t next_position() const noexcept;
   bool valid() const noexcept;
 

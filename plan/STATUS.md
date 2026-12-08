@@ -23,3 +23,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0095 — 会话就地重置、并行初始化校验与 Artifact 预取](p0095-session-reset-init.md) | active | 实现与 ENV-A 实测进行中 |

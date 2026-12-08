@@ -40,6 +40,18 @@ void require_finite_bf16(std::span<const std::uint16_t> values,
   }
 }
 
+void require_finite_bf16_rows(std::span<const std::uint16_t> values,
+                              std::size_t rows, std::size_t d,
+                              const char* message) {
+  df::platform::parallel_for_domain(
+      "DF_SESSION_INIT_PARALLEL", rows, 1,
+      [&](df::platform::ParallelRange range) {
+        const std::size_t begin = range.begin * d;
+        const std::size_t slice = (range.end - range.begin) * d;
+        require_finite_bf16(values.subspan(begin, slice), message);
+      });
+}
+
 std::uint32_t widen(std::uint16_t bits) noexcept {
   return static_cast<std::uint32_t>(bits) << 16;
 }
@@ -97,12 +109,12 @@ void validate_model_io_weights(ModelIoWeights weights, ModelIoShape shape) {
     throw std::invalid_argument(
         "model IO weights must hold vocabulary x D rows and D normalisation");
   }
-  require_finite_bf16(weights.embedding_bf16,
-                      "model IO embedding weights must be finite BF16");
+  require_finite_bf16_rows(weights.embedding_bf16, shape.vocabulary, shape.d,
+                           "model IO embedding weights must be finite BF16");
   require_finite_bf16(weights.norm_bf16,
                       "model IO norm weights must be finite BF16");
-  require_finite_bf16(weights.head_bf16,
-                      "model IO head weights must be finite BF16");
+  require_finite_bf16_rows(weights.head_bf16, shape.vocabulary, shape.d,
+                           "model IO head weights must be finite BF16");
 }
 
 void run_model_embedding(std::uint32_t token_id, ModelIoWeights weights,

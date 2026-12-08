@@ -757,8 +757,49 @@ void environment_modes() {
       require(positions == std::vector<std::uint32_t>{
                                failing_layer == 14 ? 0u : 1u, 0u},
               "environment FFN failure committed the wrong layer positions");
+      with_csr(setting, [&] { failing->reset(); });
+      require(failing->valid() && failing->next_position() == 0,
+              "environment reset did not restore the pair session");
     }
   }
+}
+
+void reset_restores_active_and_invalid_sessions() {
+  Fixture material;
+  auto session = create(material, 2);
+  const std::vector<std::uint16_t> residual = residual_input();
+  const std::array<std::uint32_t, kH> pre = pre_input();
+  const attn::EngramRows rows = material.rows();
+  const auto first = session->step({residual, pre, rows, rows});
+  const std::vector<std::uint16_t> first_res(first.residual_bf16.begin(),
+                                             first.residual_bf16.end());
+  (void)session->step({residual, pre, rows, rows});
+  require(session->next_position() == 2, "expected capacity-full encoder");
+  session->reset();
+  require(session->valid() && session->next_position() == 0,
+          "reset did not restore active encoder");
+  for (const auto p : Access::layer_positions(*session)) {
+    require(p == 0, "reset left nonzero encoder layer position");
+  }
+  const auto re_first = session->step({residual, pre, rows, rows});
+  require(std::equal(first_res.begin(), first_res.end(),
+                     re_first.residual_bf16.begin(),
+                     re_first.residual_bf16.end()) &&
+              first.next_pre_bits == re_first.next_pre_bits,
+          "reset encoder step differed from fresh session");
+
+  material.make_ffn_overflow(4);
+  auto failing = create(material, 2);
+  bool failed = false;
+  try {
+    (void)failing->step({residual, pre, rows, rows});
+  } catch (const std::invalid_argument&) {
+    failed = true;
+  }
+  require(failed && !failing->valid(), "expected failure invalidation");
+  failing->reset();
+  require(failing->valid() && failing->next_position() == 0,
+          "reset did not recover invalidated encoder");
 }
 
 }  // namespace
@@ -781,6 +822,7 @@ int main(int argc, char** argv) {
       engram_table_identities_and_tail_rows();
       check_failure_layer_positions(kLayers - 1);
       check_failure_layer_positions(4);
+      reset_restores_active_and_invalid_sessions();
     }
     if (suite == "all" || suite == "row_parallel") row_parallel_matches_serial();
     if (suite == "all" || suite == "environment") environment_modes();

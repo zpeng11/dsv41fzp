@@ -11,7 +11,7 @@ add_library(df_block STATIC swa_block.cpp swa_block_detail.h
   ratio2_block.cpp ratio2_block.h ratio2_block_detail.h
   encoder_group.cpp encoder_group_detail.h encoder_group_storage.h
   model_forward.cpp model_forward_detail.h model_io.cpp model_io.h
-  encoder_weight_borrows.h ffn_storage.h)
+  encoder_weight_borrows.h ffn_storage.h session_init_parallel.h)
 target_include_directories(df_block PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(df_block PUBLIC cxx_std_20)
 target_link_libraries(df_block PUBLIC df_attn df_core df_quant)

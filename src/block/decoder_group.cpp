@@ -5,6 +5,7 @@
 #include "ratio1_block_detail.h"
 #include "ratio1_reuse_block_detail.h"
 #include "reindex_block.h"
+#include "session_init_parallel.h"
 #include "../attn/compressed_attention_core.h"
 #include "../profile.h"
 #include "../trace.h"
@@ -244,6 +245,10 @@ struct DecoderGroupSession::Impl {
   }
 
   void validate_binding() {
+    if (detail::session_init_parallel_enabled()) {
+      validate_binding_parallel();
+      return;
+    }
     const std::array<std::uint32_t, kCopies> pre{};
     detail::validate_ratio1_block_step(
         residuals[0], pre, 0, full.state(), weights.full, full_work(), full_out(),
@@ -267,6 +272,72 @@ struct DecoderGroupSession::Impl {
             reuse_shape(shape), intermediate, expert_count, max_precision);
       }
     }
+  }
+
+  void validate_binding_parallel() {
+    detail::require_meta(max_precision != 0 && max_precision <= 12288,
+                         "decoder group precision must be in [1, 12288]");
+    std::vector<detail::ScanChunk> chunks;
+    chunks.reserve(layer_count * 1200);
+    {
+      const auto& p = weights.full;
+      const auto& rt = p.attention.attention;
+      detail::collect_hc(chunks, p.attention.hc, p.attention.norm_weight,
+                         shape.d);
+      detail::require_meta(
+          rt.kv.wkv_weight_bf16.size() ==
+                  detail::checked_mul(shape.head_dim, shape.d,
+                                      "ratio1 kv count overflows") &&
+              rt.kv.norm_weight_bf16.size() == shape.head_dim &&
+              rt.kv.wk_weight_bf16.size() ==
+                  detail::checked_mul(shape.index_head_dim, shape.head_dim,
+                                      "ratio1 kv count overflows") &&
+              rt.kv.k_norm_weight_bf16.size() == shape.index_head_dim,
+          "ratio1 kv weight lengths do not match shape");
+      detail::append_bf16(chunks, rt.kv.wkv_weight_bf16,
+                          "ratio1 KV wkv weight is nonfinite");
+      detail::append_bf16(chunks, rt.kv.norm_weight_bf16,
+                          "ratio1 KV norm weight is nonfinite");
+      detail::append_bf16(chunks, rt.kv.wk_weight_bf16,
+                          "ratio1 KV wk weight is nonfinite");
+      detail::append_bf16(chunks, rt.kv.k_norm_weight_bf16,
+                          "ratio1 KV k_norm weight is nonfinite");
+      detail::collect_indexer(chunks, rt.attention.indexer, shape.d,
+                              shape.q_rank, shape.index_heads,
+                              shape.index_head_dim);
+      detail::collect_attention_core(
+          chunks, rt.attention.projection, rt.attention.output_projection,
+          rt.attention.sink, shape.d, shape.q_rank, shape.heads, shape.head_dim,
+          shape.groups, shape.o_rank);
+      detail::collect_ffn(chunks, p.ffn, shape.d, intermediate, expert_count);
+    }
+    for (std::size_t layer = 1; layer < layer_count; ++layer) {
+      if (is_reindex(layer)) {
+        const auto& p = weights.reindex[reindex_index(layer)];
+        detail::collect_hc(chunks, p.attention.hc, p.attention.norm_weight,
+                           shape.d);
+        detail::collect_indexer(chunks, p.attention.attention.indexer, shape.d,
+                                shape.q_rank, shape.index_heads,
+                                shape.index_head_dim);
+        detail::collect_attention_core(
+            chunks, p.attention.attention.projection,
+            p.attention.attention.output_projection,
+            p.attention.attention.sink, shape.d, shape.q_rank, shape.heads,
+            shape.head_dim, shape.groups, shape.o_rank);
+        detail::collect_ffn(chunks, p.ffn, shape.d, intermediate, expert_count);
+      } else {
+        const auto& p = weights.reuse[reuse_index(layer)];
+        detail::collect_hc(chunks, p.attention.hc, p.attention.norm_weight,
+                           shape.d);
+        detail::collect_attention_core(
+            chunks, p.attention.attention.projection,
+            p.attention.attention.output_projection,
+            p.attention.attention.sink, shape.d, shape.q_rank, shape.heads,
+            shape.head_dim, shape.groups, shape.o_rank);
+        detail::collect_ffn(chunks, p.ffn, shape.d, intermediate, expert_count);
+      }
+    }
+    detail::parallel_scan_chunks(chunks);
   }
 
   // Observations keep the exact borrows passed to the numeric Blocks. They share
@@ -348,6 +419,22 @@ struct DecoderGroupSession::Impl {
       throw;
     }
   }
+
+  void reset() noexcept {
+    position = 0;
+    usable = true;
+    full.reset_state();
+    for (std::size_t layer = 1; layer < layer_count; ++layer) {
+      if (is_reindex(layer)) {
+        reindex[reindex_index(layer)]->reset_state();
+      } else {
+        reuse[reuse_index(layer)]->reset_state();
+      }
+    }
+    next_pre.fill({});
+    layer_selected.fill({});
+    layer_pools.fill({});
+  }
 };
 
 DecoderGroupSession::DecoderGroupSession(DecoderGroupWeights weights,
@@ -366,6 +453,8 @@ DecoderGroupStepResult DecoderGroupSession::step(
     std::span<const std::uint32_t> incoming_pre) {
   return impl_->step(residual, incoming_pre);
 }
+
+void DecoderGroupSession::reset() noexcept { impl_->reset(); }
 
 std::uint32_t DecoderGroupSession::next_position() const noexcept {
   return impl_->position;
