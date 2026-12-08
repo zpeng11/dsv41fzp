@@ -24,3 +24,4 @@
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
+| [P0096 — CED 编码器预填充（DF_CED_PREFILL）](p0096-ced-encoder-prefill.md) | active | 实现 `df_prefill` 与层 20 KV-only 接缝 |
