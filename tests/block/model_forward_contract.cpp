@@ -121,8 +121,21 @@ void continuous_and_rejections() {
 
   const std::vector<std::uint32_t> second_snapshot(second.logits_bits.begin(),
                                                     second.logits_bits.end());
-  session->reset();
-  require(_mm_getcsr() == saved, "reset changed MXCSR");
+  constexpr unsigned kBase = 0x1F80u;
+  constexpr std::array<unsigned, 8> kModes{
+      kBase,           kBase | 0x4000u, kBase | 0x2000u, kBase | 0x6000u,
+      kBase | 0x8000u, kBase | 0x0040u, kBase | 0x8040u, kBase & ~0x0400u};
+  for (unsigned mode : kModes) {
+    for (unsigned sticky : std::array<unsigned, 2>{0u, 0x003Fu}) {
+      const unsigned target =
+          (saved & ~(0x6000u | 0x8040u | 0x003Fu | 0x0400u)) | mode | sticky;
+      _mm_setcsr(target);
+      session->reset();
+      const unsigned observed = _mm_getcsr();
+      _mm_setcsr(saved);
+      require(observed == target, "reset changed MXCSR");
+    }
+  }
   require(session->valid() && session->next_position() == 0,
           "reset did not clear model position");
   const auto re_first = session->step(material->input(0));

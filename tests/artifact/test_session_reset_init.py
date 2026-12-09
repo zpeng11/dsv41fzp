@@ -63,6 +63,7 @@ def check_parallel_init_and_prefetch_parity(exe, work, built, asan_preload):
         ("init-w4-phys", {"DF_SESSION_INIT_PARALLEL": "1",
                           "DF_CPU_THREADPOOL": "1", "DF_CPU_THREADS": "4",
                           "DF_CPU_AFFINITY": "physical"}),
+        ("prefetch-invalid", {"DF_ARTIFACT_PREFETCH": "invalid"}),
         ("prefetch-seq", {"DF_ARTIFACT_PREFETCH": "sequential"}),
         ("prefetch-willneed", {"DF_ARTIFACT_PREFETCH": "willneed",
                                "DF_SESSION_INIT_PARALLEL": "1",

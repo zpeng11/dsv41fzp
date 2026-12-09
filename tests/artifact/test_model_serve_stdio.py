@@ -21,7 +21,7 @@ for _entry in (ROOT, ROOT / "tests" / "artifact"):
 
 import model_fixture as fixture  # noqa: E402
 from tools import text_codec as codec  # noqa: E402
-from serve.runner_client import RunnerClient  # noqa: E402
+from serve.runner_client import RunnerClient, RunnerError  # noqa: E402
 from serve.server import ServingApp, create_server  # noqa: E402
 
 
@@ -170,6 +170,43 @@ class ProtocolAndE2ETests(ServeStdioBase):
             cont_toks = [e["output_token_id"] for e in ev_cont if e["type"] == "token"]
             self.assertEqual([g0] + cont_toks, self.expected_greedy)
 
+            # 2b. Alternating independent conversations + error recovery via reset=True.
+            list(client.generate_stream(
+                "alt-b", [4], 1,
+                sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+                stop_token_ids=[], reset=True,
+            ))
+            alt_logits = self.work / "stdio-alt-a.logits.bin"
+            ev_alt_a = list(client.generate_stream(
+                "alt-a", [3], 1,
+                sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+                stop_token_ids=[], reset=True,
+                extensions={"logits": {"path": str(alt_logits)}},
+            ))
+            self.assertEqual(ev_alt_a[0]["output_token_id"], g0)
+            self.assertEqual(
+                list(struct.unpack(f"<{fixture.VOCABULARY}I", alt_logits.read_bytes())),
+                self.step0_logits,
+            )
+            with self.assertRaises(RunnerError):
+                list(client.generate_stream(
+                    "bad-cap", [3] * 16, 1,
+                    sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+                    stop_token_ids=[], reset=True,
+                ))
+            rec_logits = self.work / "stdio-rec-a.logits.bin"
+            ev_rec = list(client.generate_stream(
+                "rec-a", [3], 1,
+                sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+                stop_token_ids=[], reset=True,
+                extensions={"logits": {"path": str(rec_logits)}},
+            ))
+            self.assertEqual(ev_rec[0]["output_token_id"], g0)
+            self.assertEqual(
+                list(struct.unpack(f"<{fixture.VOCABULARY}I", rec_logits.read_bytes())),
+                self.step0_logits,
+            )
+
             # 3. Deterministic sampling parity against Python SplitMix64 reference (1 step).
             expected_sample, _ = ref_sample(
                 self.step0_logits, temperature=1.3, top_p=0.9, top_k=8, state=42,
@@ -222,6 +259,25 @@ class ProtocolAndE2ETests(ServeStdioBase):
                 status, raw = self._http(port, "GET", "/metrics")
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(raw)["requests"]["ok"], 2)
+
+                chat_a = {
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": "A"}],
+                }
+                chat_b = {
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": "B"}],
+                }
+                sa1, ra1 = self._http(port, "POST", "/v1/chat/completions", chat_a)
+                sb1, _ = self._http(port, "POST", "/v1/chat/completions", chat_b)
+                sa2, ra2 = self._http(port, "POST", "/v1/chat/completions", chat_a)
+                self.assertEqual((sa1, sb1, sa2), (200, 200, 200))
+                self.assertEqual(
+                    json.loads(ra1)["choices"][0]["message"],
+                    json.loads(ra2)["choices"][0]["message"],
+                )
             finally:
                 server.shutdown()
                 server.server_close()

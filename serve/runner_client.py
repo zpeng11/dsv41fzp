@@ -198,9 +198,11 @@ class RunnerClient:
             kind = event["type"]
             if kind == "token":
                 self.position = int(event["position"])
+                self.session_valid = True
                 yield event
             elif kind == "done":
                 self.position = int(event["position"])
+                self.session_valid = True
                 metrics = event.get("metrics", {})
                 if "peak_rss_kib" in metrics:
                     self.peak_rss_kib = int(metrics["peak_rss_kib"])

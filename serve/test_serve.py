@@ -145,6 +145,8 @@ class FakeRunner:
             if err.terminal:
                 self.session_valid = False
             raise err
+        if reset:
+            self.session_valid = True
         base_pos = 0 if reset else self.position
         self.position = base_pos
         out_ids = codec.encode_text(self._tokenizer, self.next_text)
@@ -751,6 +753,18 @@ class ServeHttpTests(unittest.TestCase):
         self.assertIn("df_serve_prefix_cache_hits_total 2", prom)
         self.assertIn("df_serve_prefix_cache_misses_total 5", prom)
         self.assertIn(f"df_serve_prefix_cache_tokens_reused_total {cached_len + cached_len2}", prom)
+
+        self.assertFalse(self.runner.session_valid)
+        self.assertEqual(self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat", "temperature": 0, "messages": [m1],
+        })[0], 200)
+        self.assertTrue(self.runner.requests[-1]["reset"])
+        self.assertTrue(self.runner.session_valid)
+        self.assertEqual(self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat", "temperature": 0,
+            "messages": [m1, {"role": "assistant", "content": "ok"}, m2],
+        })[0], 200)
+        self.assertFalse(self.runner.requests[-1]["reset"])
 
 
 class RealRunnerPrefixCacheTests(unittest.TestCase):
