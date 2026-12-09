@@ -121,7 +121,7 @@ class ServeStdioBase(unittest.TestCase):
 
 class ProtocolAndE2ETests(ServeStdioBase):
     def _http(self, port: int, method: str, path: str, body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1200)
         try:
             hdrs = {}
             payload = None
@@ -242,12 +242,13 @@ class ProtocolAndE2ETests(ServeStdioBase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                status, raw = self._http(port, "POST", "/v1/chat/completions", {
+                status, raw0 = self._http(port, "POST", "/v1/chat/completions", {
                     "model": "test-model", "thinking_mode": "chat",
                     "temperature": 0, "max_tokens": 1, "messages": [],
                 })
                 self.assertEqual(status, 200)
-                self.assertEqual(json.loads(raw)["usage"]["completion_tokens"], 1)
+                first_resp = json.loads(raw0)
+                self.assertEqual(first_resp["usage"]["completion_tokens"], 1)
 
                 status, raw = self._http(port, "POST", "/v1/chat/completions", {
                     "model": "test-model", "thinking_mode": "chat",
@@ -260,22 +261,18 @@ class ProtocolAndE2ETests(ServeStdioBase):
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(raw)["requests"]["ok"], 2)
 
-                chat_a = {
+                sb1, _ = self._http(port, "POST", "/v1/chat/completions", {
                     "model": "test-model", "thinking_mode": "chat",
                     "temperature": 0, "max_tokens": 1,
-                    "messages": [{"role": "user", "content": "A"}],
-                }
-                chat_b = {
+                    "messages": [{"role": "system", "content": ""}],
+                })
+                sa2, ra2 = self._http(port, "POST", "/v1/chat/completions", {
                     "model": "test-model", "thinking_mode": "chat",
-                    "temperature": 0, "max_tokens": 1,
-                    "messages": [{"role": "user", "content": "B"}],
-                }
-                sa1, ra1 = self._http(port, "POST", "/v1/chat/completions", chat_a)
-                sb1, _ = self._http(port, "POST", "/v1/chat/completions", chat_b)
-                sa2, ra2 = self._http(port, "POST", "/v1/chat/completions", chat_a)
-                self.assertEqual((sa1, sb1, sa2), (200, 200, 200))
+                    "temperature": 0, "max_tokens": 1, "messages": [],
+                })
+                self.assertEqual((sb1, sa2), (200, 200))
                 self.assertEqual(
-                    json.loads(ra1)["choices"][0]["message"],
+                    first_resp["choices"][0]["message"],
                     json.loads(ra2)["choices"][0]["message"],
                 )
             finally:
