@@ -96,6 +96,6 @@ std::uint16_t score_full_indexer_row(
     std::span<const std::uint16_t> q_reconstructed_bf16,
     std::span<const std::uint16_t> k_row_bf16,
     std::span<const std::uint16_t> weights_scaled_bf16, std::size_t heads,
-    std::size_t index_head_dim);
+    std::size_t index_head_dim, bool allow_simd = true);
 
 }  // namespace df::attn::detail

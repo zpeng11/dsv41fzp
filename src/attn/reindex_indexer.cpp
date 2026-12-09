@@ -241,7 +241,8 @@ std::size_t run_reindex_core(std::span<const std::uint16_t> x,
                              FullIndexerHistory history, CandidatePool pool,
                              FullIndexerParams params,
                              ReindexIndexerWorkspace work, Dims shape,
-                             unsigned max_precision) {
+                             unsigned max_precision,
+                             bool allow_simd = true) {
   profile::DetailScope scope(profile::Component::attention_indexer);
   assert(position < kFullIndexerContext);
   assert(shape.index_head_dim >= df::core::kRopeDim &&
@@ -297,7 +298,7 @@ std::size_t run_reindex_core(std::span<const std::uint16_t> x,
       require_finite_bf16(k_row, "reindex indexer history row is nonfinite");
       scores[index] = detail::score_full_indexer_row(
           reconstructed, k_row, weights_scaled, size.heads,
-          size.index_head_dim);
+          size.index_head_dim, allow_simd);
     }
   });
 
@@ -336,7 +337,7 @@ std::span<const std::int32_t> evaluate(
   direct.selected = selected_out;
   const std::size_t emitted =
       run_reindex_core(x_bf16, qr_bf16, position, history, pool, params,
-                       direct, shape, max_precision);
+                       direct, shape, max_precision, trace == nullptr);
   if (trace != nullptr) {
     observe(work, *trace, counts(shape, position));
   }

@@ -217,16 +217,21 @@ def check_model_runner(runner_exec, asan_preload, workers=WORKERS):
             if got_stdout != ref_stdout or got_logits != ref_logits:
                 raise AssertionError(f"model_runner test_shape mismatch tp=0 simd={simd_val}")
 
-        # Threadpool ON across workers with DF_CPU_SIMD=0 vs 1.
+        # Threadpool ON across workers with DF_CPU_SIMD=0 vs 1 (mhc serial & parallel).
         for w in workers:
-            env_off = dict(base_pool, DF_CPU_THREADS=str(w), DF_CPU_SIMD="0")
-            env_on = dict(base_pool, DF_CPU_THREADS=str(w), DF_CPU_SIMD="1")
+            env_off = dict(base_pool, DF_CPU_THREADS=str(w), DF_CPU_SIMD="0", DF_MHC_PARALLEL="0")
+            env_on = dict(base_pool, DF_CPU_THREADS=str(w), DF_CPU_SIMD="1", DF_MHC_PARALLEL="0")
             off_out, off_log = run_runner(f"tp1-w{w}-off", env_off)
             on_out, on_log = run_runner(f"tp1-w{w}-on", env_on)
             if off_out != ref_stdout or off_log != ref_logits:
                 raise AssertionError(f"model_runner test_shape mismatch tp=1 simd=0 w={w}")
             if on_out != ref_stdout or on_log != ref_logits:
                 raise AssertionError(f"model_runner test_shape mismatch tp=1 simd=1 w={w}")
+            if w == workers[-1]:
+                mhc_out, mhc_log = run_runner(
+                    f"tp1-w{w}-mhc1", dict(base_pool, DF_CPU_THREADS=str(w), DF_CPU_SIMD="1"))
+                if mhc_out != ref_stdout or mhc_log != ref_logits:
+                    raise AssertionError(f"model_runner test_shape mismatch tp=1 simd=1 mhc=1 w={w}")
 
 
 def check_core_and_attn(args, asan_preload):
@@ -250,7 +255,20 @@ def check_core_and_attn(args, asan_preload):
 
     if args.bf16_exec:
         import test_bf16_grouped_linear_scalar as tbgl
-        reqs = [s for s in tbgl.cases() if not s.trace] + tbgl.rejections()
+        edges = (0x0000, 0x8000, 0x0001, 0x807F, 0x3F80, 0xBF80)
+        g, n, k = 3, 19, 17
+        mg_in = tuple(edges[i % 6] if i < 6 else (0x3C00 + (i * 17) % 0x300) for i in range(g * k))
+        mg_rows = tuple(
+            tuple(0x3B00 + ((r * 31 + c * 13) % 0x380) for c in range(k))
+            for r in range(g * n)
+        )
+        mg_case = tbgl.Case("multi-group-non16", mg_in, tbgl.matrix(g, n, k, mg_rows))
+        ovf_rows = list(mg_rows)
+        ovf_rows[n + 3] = (0x7F7F,) + ovf_rows[n + 3][1:]
+        mg_ovf_in = list(mg_in)
+        mg_ovf_in[k] = 0x7F7F
+        mg_ovf = tbgl.Case("multi-group-overflow", tuple(mg_ovf_in), tbgl.matrix(g, n, k, tuple(ovf_rows)))
+        reqs = [s for s in tbgl.cases()] + [mg_case, mg_ovf] + tbgl.rejections()
         stdin = "".join(c.line() + "\n" for c in reqs)
         compare_simd_pair("bf16_grouped", args.bf16_exec, stdin, "DF_PROJECTION_ROW_PARALLEL",
                           workers=(1, 4), asan_preload=asan_preload)
