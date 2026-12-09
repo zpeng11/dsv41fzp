@@ -25,9 +25,12 @@ bool bf16_tile_avx512(
     std::size_t rem,
     std::size_t k,
     std::uint32_t* out_fp32) noexcept {
-  const std::uint8_t* w_ptrs[16]{};
+  const std::uint8_t* w_ptrs[16];
   for (std::size_t i = 0; i < rem; ++i) {
     w_ptrs[i] = reinterpret_cast<const std::uint8_t*>(weights_bf16 + (row + i) * k);
+  }
+  for (std::size_t i = rem; i < 16; ++i) {
+    w_ptrs[i] = nullptr;
   }
 
   const __m512i mask_hi = _mm512_set1_epi32(static_cast<int>(0xFFFF0000u));
@@ -47,15 +50,13 @@ bool bf16_tile_avx512(
     }
   }
   for (; col < k; ++col) {
-    alignas(64) float w_arr[16]{};
+    float w_arr[16];
     for (std::size_t p = 0; p < 16; ++p) {
       const std::size_t r = kPermOrder[p];
-      if (r < rem) {
-        w_arr[p] = widen_bf16(weights_bf16[(row + r) * k + col]);
-      }
+      w_arr[p] = r < rem ? widen_bf16(weights_bf16[(row + r) * k + col]) : 0.0f;
     }
     const __m512 a_vec = _mm512_set1_ps(widen_bf16(input_bf16[col]));
-    acc = _mm512_add_ps(acc, _mm512_mul_ps(a_vec, _mm512_load_ps(w_arr)));
+    acc = _mm512_add_ps(acc, _mm512_mul_ps(a_vec, _mm512_loadu_ps(w_arr)));
   }
 
   if (!all_finite_fp32(acc)) {

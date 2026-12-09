@@ -47,15 +47,13 @@ __m512 bf16_dot_16rows(
     }
   }
   for (; ch < head_dim; ++ch) {
-    alignas(64) float kv_arr[16]{};
+    float kv_arr[16];
     for (std::size_t p = 0; p < 16; ++p) {
       const std::size_t r = kPermOrder[p];
-      if (r < rem) {
-        kv_arr[p] = widen_bf16(row_u16[r][ch]);
-      }
+      kv_arr[p] = r < rem ? widen_bf16(row_u16[r][ch]) : 0.0f;
     }
     const __m512 q_vec = _mm512_set1_ps(widen_bf16(a_bf16[ch]));
-    dot = _mm512_add_ps(dot, _mm512_mul_ps(q_vec, _mm512_load_ps(kv_arr)));
+    dot = _mm512_add_ps(dot, _mm512_mul_ps(q_vec, _mm512_loadu_ps(kv_arr)));
   }
   return dot;
 }
@@ -72,12 +70,16 @@ bool sparse_attn_qk_rows_avx512(
     std::uint32_t* scores_fp32) noexcept {
   assert(count > 0 && count <= 16 && head_dim != 0);
   const MxcsrGuard mxcsr_guard;
-  const std::uint8_t* ptrs[16]{};
-  const std::uint16_t* u16_ptrs[16]{};
+  const std::uint8_t* ptrs[16];
+  const std::uint16_t* u16_ptrs[16];
   for (std::size_t i = 0; i < count; ++i) {
     const std::uint16_t* p = kv_bf16 + static_cast<std::size_t>(row_indices[i]) * head_dim;
     u16_ptrs[i] = p;
     ptrs[i] = reinterpret_cast<const std::uint8_t*>(p);
+  }
+  for (std::size_t i = count; i < 16; ++i) {
+    u16_ptrs[i] = nullptr;
+    ptrs[i] = nullptr;
   }
   const __m512 dot = count == 16
       ? bf16_dot_16rows<true>(q_head_bf16, ptrs, u16_ptrs, 16, head_dim)
@@ -104,7 +106,7 @@ bool sparse_attn_pv_block_avx512(
   const MxcsrGuard mxcsr_guard;
   const __m512 rho_v = _mm512_set1_ps(std::bit_cast<float>(rho_fp32));
   const __m512 zero = _mm512_setzero_ps();
-  alignas(64) std::uint32_t staged[512];
+  std::uint32_t staged[512];
 
   for (std::size_t col = 0; col < head_dim; col += 16) {
     const std::size_t rem = std::min<std::size_t>(16, head_dim - col);
@@ -173,12 +175,16 @@ bool indexer_score_row_avx512(
 
   for (std::size_t h = 0; h < heads; h += 16) {
     const std::size_t rem = std::min<std::size_t>(16, heads - h);
-    const std::uint8_t* ptrs[16]{};
-    const std::uint16_t* u16_ptrs[16]{};
+    const std::uint8_t* ptrs[16];
+    const std::uint16_t* u16_ptrs[16];
     for (std::size_t i = 0; i < rem; ++i) {
       const std::uint16_t* p = q_bf16 + (h + i) * head_dim;
       u16_ptrs[i] = p;
       ptrs[i] = reinterpret_cast<const std::uint8_t*>(p);
+    }
+    for (std::size_t i = rem; i < 16; ++i) {
+      u16_ptrs[i] = nullptr;
+      ptrs[i] = nullptr;
     }
     const __m512 dot_perm = rem == 16
         ? bf16_dot_16rows<true>(k_bf16, ptrs, u16_ptrs, 16, head_dim)
@@ -203,8 +209,8 @@ bool indexer_score_row_avx512(
     if (!all_finite_fp32(weighted)) {
       return false;
     }
-    alignas(32) std::uint16_t w_arr[16]{};
-    _mm256_store_si256(reinterpret_cast<__m256i*>(w_arr), bf16_rne_x16(weighted));
+    std::uint16_t w_arr[16];
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(w_arr), bf16_rne_x16(weighted));
     for (std::size_t i = 0; i < rem; ++i) {
       if ((w_arr[i] & 0x7F80u) == 0x7F80u) {
         return false;
