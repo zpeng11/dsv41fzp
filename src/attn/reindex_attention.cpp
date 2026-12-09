@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0059 single-token ratio-1 Reindex main attention over an explicit source
@@ -73,13 +74,14 @@ ReindexAttentionResult evaluate_reindex_attention(
     ReindexAttentionHistory history, CandidatePool pool,
     ReindexAttentionParams params, ReindexAttentionWorkspace work,
     ReindexAttentionBuffers out, const ReindexAttentionTrace* trace,
-    ReindexAttentionShape shape, unsigned max_precision) {
+    ReindexAttentionShape shape, unsigned max_precision,
+    std::optional<std::size_t> local_rows_override) {
   assert(in_domain(shape, position, max_precision));
   const std::size_t rows = static_cast<std::size_t>(position) + 1;
   const AttentionCoreCounts core = attention_core_counts_rows(
       {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
        shape.o_rank},
-      position, rows);
+      position, rows, local_rows_override);
   assert(input_bf16.size() == core.d &&
          history.swa_bf16.size() == core.local_rows * core.head_dim &&
          history.main_packed.size() == rows * core.main_packed_stride &&

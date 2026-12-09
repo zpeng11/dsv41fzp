@@ -10,7 +10,7 @@ target_include_directories(df_model_runner_exec PRIVATE
   "${PROJECT_SOURCE_DIR}/src/core"
   "${PROJECT_SOURCE_DIR}/src/program")
 target_link_libraries(df_model_runner_exec PRIVATE
-  df_artifact df_cxx_baseline df_sanitize)
+  df_artifact df_prefill df_cxx_baseline df_sanitize)
 
 add_executable(df_sampler_exec sampler_exec.cpp)
 target_include_directories(df_sampler_exec PRIVATE "${PROJECT_SOURCE_DIR}/src/program")

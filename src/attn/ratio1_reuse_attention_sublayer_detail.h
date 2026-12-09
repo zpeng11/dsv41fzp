@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0066 private same-core shape, observation and certification boundary.
@@ -65,14 +66,16 @@ void evaluate_ratio1_reuse_attention_sublayer_uncommitted(
     std::span<std::uint16_t> attention_residual,
     std::span<std::uint32_t> next_pre,
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 // Commits the state advance and copies the already-computed current KV.
 void commit_ratio1_reuse_attention_sublayer(
     Ratio1ReuseAttentionRuntimeState& state,
     const Ratio1ReuseAttentionWorkspace& work,
     Ratio1ReuseAttentionShape shape, std::uint32_t position,
-    std::span<std::uint16_t> current_kv);
+    std::span<std::uint16_t> current_kv,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 Ratio1ReuseAttentionSublayerResult evaluate_ratio1_reuse_attention_sublayer_step(
     std::span<const std::uint16_t> residual,

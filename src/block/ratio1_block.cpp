@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -137,7 +138,8 @@ Ratio1BlockResult run_ratio1_block_step(
     df::attn::Ratio1AttentionRuntimeState& state, Ratio1BlockParams params,
     Ratio1BlockWorkspace work, Ratio1BlockBuffers out,
     const Ratio1BlockTrace* trace, Shape shape, std::size_t intermediate,
-    std::size_t expert_count, unsigned max_precision) {
+    std::size_t expert_count, unsigned max_precision,
+    std::optional<std::size_t> local_rows_override) {
   (void)intermediate;
   (void)expert_count;
   const std::size_t length = df::core::kMhcCopies * shape.d;
@@ -146,7 +148,8 @@ Ratio1BlockResult run_ratio1_block_step(
   df::attn::detail::evaluate_ratio1_attention_sublayer_uncommitted(
       residual, incoming_pre, position, state, params.attention,
       work.attention, attention_residual,
-      std::span<std::uint32_t>(future_pre), shape, max_precision);
+      std::span<std::uint32_t>(future_pre), shape, max_precision,
+      local_rows_override);
 
   const std::array<std::uint32_t, df::core::kMhcCopies> next_pre = df::core::ffn(
       attention_residual,
@@ -154,7 +157,7 @@ Ratio1BlockResult run_ratio1_block_step(
       params.ffn, work.ffn, out.residual_bf16.first(length));
 
   df::attn::detail::commit_ratio1_runtime_state(
-      state, work.attention.attention, shape, position);
+      state, work.attention.attention, shape, position, local_rows_override);
   const df::attn::detail::Ratio1AttentionRuntimePublished published{
       out.current_kv_bf16, out.selected, out.candidate_blocks};
   const df::attn::CandidateIndexerOutput selection =

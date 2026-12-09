@@ -65,7 +65,7 @@ struct ModelSession::Impl {
     return {collapsed_bits, normalized_bits, weighted_bits, collapsed, normalized};
   }
 
-  ModelStepResult step(ModelInput input) {
+  detail::ModelIoShape step_encoder(ModelInput input) {
     if (!usable) throw std::logic_error("model session is invalid");
     if (position == capacity) {
       throw std::out_of_range("model capacity is exhausted");
@@ -85,6 +85,11 @@ struct ModelSession::Impl {
       if (!encoder->valid()) usable = false;
       throw;
     }
+    return io_shape;
+  }
+
+  ModelStepResult step(ModelInput input) {
+    const detail::ModelIoShape io_shape = step_encoder(input);
     try {
       decoded = decoder->step(encoded.residual_bf16, encoded.next_pre_bits);
       const std::uint32_t greedy = [&] {
@@ -108,6 +113,29 @@ struct ModelSession::Impl {
     usable = true;
     encoded = {};
     decoded = {};
+  }
+
+  void step_prefix_kv_only(ModelInput input) {
+    (void)step_encoder(input);
+    try {
+      detail::DecoderGroupAccess::step_kv_only(
+          *decoder, encoded.residual_bf16, encoded.next_pre_bits);
+      ++position;
+    } catch (...) {
+      usable = false;
+      throw;
+    }
+  }
+
+  void step_replay_no_head(ModelInput input) {
+    (void)step_encoder(input);
+    try {
+      decoded = decoder->step(encoded.residual_bf16, encoded.next_pre_bits);
+      ++position;
+    } catch (...) {
+      usable = false;
+      throw;
+    }
   }
 };
 
@@ -153,6 +181,32 @@ ModelObservation ModelAccess::observe(const ModelSession& session) {
           impl.decoder->next_position(),
           impl.encoder->valid(),
           impl.decoder->valid()};
+}
+
+void ModelAccess::step_prefix_kv_only(ModelSession& session, ModelInput input) {
+  session.impl_->step_prefix_kv_only(input);
+}
+
+void ModelAccess::step_replay_no_head(ModelSession& session, ModelInput input) {
+  session.impl_->step_replay_no_head(input);
+}
+
+std::uint32_t ModelAccess::capacity(const ModelSession& session) noexcept {
+  return session.impl_->capacity;
+}
+
+std::size_t ModelAccess::vocabulary(const ModelSession& session) noexcept {
+  return session.impl_->shape.vocabulary;
+}
+
+const EncoderGroupSession& ModelAccess::encoder(
+    const ModelSession& session) noexcept {
+  return *session.impl_->encoder;
+}
+
+const DecoderGroupSession& ModelAccess::decoder(
+    const ModelSession& session) noexcept {
+  return *session.impl_->decoder;
 }
 
 }  // namespace detail

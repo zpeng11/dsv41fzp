@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0067 private same-core observation and reduced-shape boundary. shape reduces
@@ -54,7 +55,8 @@ Ratio1ReuseBlockResult run_ratio1_reuse_block_step(
     df::attn::detail::Ratio1ReuseAttentionShape shape =
         df::attn::detail::kRatio1ReuseAttentionModelShape,
     std::size_t intermediate = 2304, std::size_t expert_count = 384,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 Ratio1ReuseBlockResult evaluate_ratio1_reuse_block_step(
     std::span<const std::uint16_t> residual,

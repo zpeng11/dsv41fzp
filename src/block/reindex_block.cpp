@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -139,15 +140,18 @@ ReindexBlockResult run_reindex_block_step(
     df::attn::ReindexAttentionSharedHistory shared,
     df::attn::CandidatePool pool, ReindexBlockParams params,
     ReindexBlockWorkspace work, ReindexBlockBuffers out, Shape shape,
-    unsigned max_precision) {
+    unsigned max_precision, std::optional<std::size_t> local_rows_override) {
   const std::size_t d = shape.d;
   const std::size_t length = df::core::kMhcCopies * d;
   const std::size_t head_dim = shape.head_dim;
-  const std::size_t local = std::min<std::size_t>(
-      position, df::attn::kReindexAttentionWindow - 1);
+  const std::size_t max_local =
+      std::min<std::size_t>(position, df::attn::kReindexAttentionWindow - 1);
+  if (local_rows_override.has_value()) {
+    assert(*local_rows_override <= max_local);
+  }
+  const std::size_t local = local_rows_override.value_or(max_local);
   const std::size_t next_local = std::min<std::size_t>(
-      static_cast<std::size_t>(position) + 1,
-      df::attn::kReindexAttentionWindow - 1);
+      local + 1, df::attn::kReindexAttentionWindow - 1);
   assert(position < df::core::kRopeContext && state.next_position == position);
   assert(residual.size() == length &&
          incoming_pre.size() == df::core::kMhcCopies);
@@ -179,7 +183,8 @@ ReindexBlockResult run_reindex_block_step(
     profile::Scope scope(profile::Component::attention_body);
     return df::attn::detail::evaluate_reindex_attention(
         normalized, position, history, pool, params.attention.attention,
-        work.attention, staged, nullptr, shape, max_precision);
+        work.attention, staged, nullptr, shape, max_precision,
+        local_rows_override);
   }();
 
   df::attn::detail::require_finite_bf16(

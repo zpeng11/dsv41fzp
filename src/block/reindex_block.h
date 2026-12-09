@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // Single-token ratio-1 Reindex complete block. The Attention half runs
@@ -60,6 +61,7 @@ ReindexBlockResult run_reindex_block_step(
     ReindexBlockWorkspace work, ReindexBlockBuffers out,
     df::attn::detail::ReindexAttentionShape shape =
         df::attn::detail::kReindexAttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 }  // namespace df::block::detail

@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0060 private same-core model shape, observation and certification boundary.
@@ -34,7 +35,8 @@ void evaluate_ratio1_reuse_attention(
     std::span<std::uint16_t> current_kv_out,
     const Ratio1ReuseAttentionTrace* trace = nullptr,
     Ratio1ReuseAttentionShape shape = kRatio1ReuseAttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 void trace_ratio1_reuse_attention(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -206,14 +207,14 @@ void evaluate_ratio1_attention_sublayer_uncommitted(
     Ratio1AttentionSublayerWorkspace work,
     std::span<std::uint16_t> attention_residual,
     std::span<std::uint32_t> next_pre, Ratio1AttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, std::optional<std::size_t> local_rows_override) {
   assert(next_pre.size() >= df::core::kMhcCopies);
   const std::array<std::uint32_t, df::core::kMhcCopies> pre = run(
       residual, incoming_pre, params, work, attention_residual, shape,
       [&](std::span<const std::uint16_t> normalized) {
         run_ratio1_runtime_uncommitted(normalized, position, state,
                                        params.attention, work.attention, shape,
-                                       max_precision);
+                                       max_precision, local_rows_override);
         return std::span<const std::uint16_t>(
             work.attention.staged.hidden_bf16.first(shape.d));
       });

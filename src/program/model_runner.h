@@ -3,6 +3,7 @@
 #include "df/artifact/model.h"
 #include "df/attn/engram_lookup.h"
 #include "df/block/model_forward.h"
+#include "df/prefill/ced_prefill.h"
 
 #include "../profile.h"
 #include "../trace.h"
@@ -694,61 +695,162 @@ int run_main(int argc, char** argv) {
         Factory::create_session(artifact->weights(), options.capacity);
     load.session_init_seconds = phase.stop();
 
+    df::prefill::CedPrefillConfig ced_cfg =
+        df::prefill::ced_prefill_config_from_env();
+    if (trace_file && options.trace_fields.routing) {
+      ced_cfg.enabled = false;
+    }
+
     Sampler sampler(options.sampling);
     const std::uint64_t prompt_steps = options.tokens.size();
-    const std::uint64_t steps = prompt_steps + options.generate;
-    std::uint32_t token = 0;
     std::uint32_t selected = 0;
     std::vector<StepTiming> timings;
-    if (measure) timings.reserve(static_cast<std::size_t>(steps));
-    for (std::uint64_t step = 0; step != steps; ++step) {
-      token = step < prompt_steps ? options.tokens[step] : selected;
-      StepTiming timing;
-      timing.generation = step >= prompt_steps;
+    if (measure) timings.reserve(static_cast<std::size_t>(prompt_steps + options.generate));
 
-      PhaseTimer lookup_timer(measure);
-      const std::array<df::attn::EngramRows, 2> rows = lookup.step(token);
-      timing.lookup_seconds = lookup_timer.stop();
+    struct CliPrefillCtx {
+      bool measure;
+      bool profile_enabled;
+      std::uint64_t prompt_steps;
+      Sampler& sampler;
+      OutputFile* logits;
+      OutputFile* trace_file;
+      TraceFields trace_fields;
+      trace::Capture* trace_capture;
+      const std::vector<std::uint32_t>& stop_token_ids;
+      std::vector<StepTiming>& timings;
+      std::uint32_t& selected;
+      bool stopped = false;
+      std::unique_ptr<profile::Capture> active_profile;
+    } prefill_ctx{measure,
+                  profile_enabled,
+                  prompt_steps,
+                  sampler,
+                  logits.get(),
+                  trace_file.get(),
+                  options.trace_fields,
+                  trace_capture.get(),
+                  options.stop_token_ids,
+                  timings,
+                  selected,
+                  false,
+                  {}};
 
-      if (profile_enabled) timing.profile = std::make_unique<profile::Capture>();
-      if (trace_capture) trace_capture->reset();
-      PhaseTimer model_timer(measure);
-      df::block::ModelStepResult result{};
-      {
-        profile::Activation activation(timing.profile.get());
-        trace::Activation trace_activation(trace_capture.get());
-        result = session->step({token, rows[0], rows[1]});
+    df::prefill::CedPrefillCallbacks callbacks{};
+    callbacks.context = &prefill_ctx;
+    callbacks.wrap_step = [](void* raw, std::uint32_t, df::prefill::CedPrefillPhase,
+                             void (*run)(void*), void* step_ctx) {
+      auto* ctx = static_cast<CliPrefillCtx*>(raw);
+      if (ctx->profile_enabled) {
+        ctx->active_profile = std::make_unique<profile::Capture>();
       }
-      timing.model_seconds = model_timer.stop();
-
-      const bool output_step = step + 1 >= prompt_steps;
+      if (ctx->trace_capture != nullptr) ctx->trace_capture->reset();
+      profile::Activation activation(ctx->active_profile.get());
+      trace::Activation trace_activation(ctx->trace_capture);
+      run(step_ctx);
+    };
+    callbacks.after_step = [](void* raw,
+                              const df::prefill::CedPrefillStepEvent& event) {
+      auto* ctx = static_cast<CliPrefillCtx*>(raw);
+      const bool output_step = (event.prompt_index + 1 == ctx->prompt_steps);
       std::optional<std::uint32_t> sampled;
-      if (output_step && sampler.active()) {
-        selected = sampler.select(result.logits_bits, result.greedy_token);
-        sampled = selected;
-      } else {
-        selected = result.greedy_token;
+      if (event.result != nullptr) {
+        if (output_step && ctx->sampler.active()) {
+          ctx->selected = ctx->sampler.select(event.result->logits_bits,
+                                              event.result->greedy_token);
+          sampled = ctx->selected;
+        } else {
+          ctx->selected = event.result->greedy_token;
+        }
       }
 
-      PhaseTimer output_timer(measure);
-      const std::uint32_t position = session->next_position();
-      emit_step(position, token, result.greedy_token, sampled);
-      if (logits) logits->write(result.logits_bits);
-      if (trace_file) {
-        trace_file->write_str(trace_step_json(
-            position, timing.generation, token, options.trace_fields,
-            trace_capture.get(), rows));
+      PhaseTimer output_timer(ctx->measure);
+      if (event.result != nullptr) {
+        emit_step(event.position, event.token_id, event.result->greedy_token,
+                  sampled);
+        if (ctx->logits != nullptr) {
+          ctx->logits->write(event.result->logits_bits);
+        }
       }
-      timing.output_seconds = output_timer.stop();
+      if (ctx->trace_file != nullptr) {
+        ctx->trace_file->write_str(trace_step_json(
+            event.position, false, event.token_id, ctx->trace_fields,
+            ctx->trace_capture, event.engram_rows));
+      }
+      const double output_seconds = output_timer.stop();
 
-      if (measure) {
-        timing.position = position;
-        timings.push_back(std::move(timing));
+      if (ctx->measure) {
+        StepTiming timing;
+        timing.position = event.position;
+        timing.generation = false;
+        timing.lookup_seconds = static_cast<double>(event.lookup_nanos) * 1e-9;
+        timing.model_seconds = static_cast<double>(event.model_nanos) * 1e-9;
+        timing.output_seconds = output_seconds;
+        timing.profile = std::move(ctx->active_profile);
+        ctx->timings.push_back(std::move(timing));
       }
-      if (output_step && !options.stop_token_ids.empty() &&
-          std::find(options.stop_token_ids.begin(), options.stop_token_ids.end(),
-                    selected) != options.stop_token_ids.end()) {
-        break;
+      if (output_step && event.result != nullptr &&
+          !ctx->stop_token_ids.empty() &&
+          std::find(ctx->stop_token_ids.begin(), ctx->stop_token_ids.end(),
+                    ctx->selected) != ctx->stop_token_ids.end()) {
+        ctx->stopped = true;
+        return false;
+      }
+      return true;
+    };
+
+    const auto prefill_res = df::prefill::ced_prefill(
+        *session, lookup, options.tokens, ced_cfg, callbacks);
+
+    if (prefill_res.completed && !prefill_ctx.stopped) {
+      for (std::uint64_t g = 0; g != options.generate; ++g) {
+        const std::uint32_t token = selected;
+        StepTiming timing;
+        timing.generation = true;
+
+        PhaseTimer lookup_timer(measure);
+        const std::array<df::attn::EngramRows, 2> rows = lookup.step(token);
+        timing.lookup_seconds = lookup_timer.stop();
+
+        if (profile_enabled) timing.profile = std::make_unique<profile::Capture>();
+        if (trace_capture) trace_capture->reset();
+        PhaseTimer model_timer(measure);
+        df::block::ModelStepResult result{};
+        {
+          profile::Activation activation(timing.profile.get());
+          trace::Activation trace_activation(trace_capture.get());
+          result = session->step({token, rows[0], rows[1]});
+        }
+        timing.model_seconds = model_timer.stop();
+
+        std::optional<std::uint32_t> sampled;
+        if (sampler.active()) {
+          selected = sampler.select(result.logits_bits, result.greedy_token);
+          sampled = selected;
+        } else {
+          selected = result.greedy_token;
+        }
+
+        PhaseTimer output_timer(measure);
+        const std::uint32_t position = session->next_position();
+        emit_step(position, token, result.greedy_token, sampled);
+        if (logits) logits->write(result.logits_bits);
+        if (trace_file) {
+          trace_file->write_str(trace_step_json(
+              position, true, token, options.trace_fields, trace_capture.get(),
+              rows));
+        }
+        timing.output_seconds = output_timer.stop();
+
+        if (measure) {
+          timing.position = position;
+          timings.push_back(std::move(timing));
+        }
+        if (!options.stop_token_ids.empty() &&
+            std::find(options.stop_token_ids.begin(),
+                      options.stop_token_ids.end(),
+                      selected) != options.stop_token_ids.end()) {
+          break;
+        }
       }
     }
     if (metrics) {

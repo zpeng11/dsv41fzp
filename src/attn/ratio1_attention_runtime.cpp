@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -47,12 +48,18 @@ struct Counts {
   std::size_t selected, pool;
 };
 
-Counts counts(Ratio1AttentionShape shape, std::uint32_t position) {
+Counts counts(Ratio1AttentionShape shape, std::uint32_t position,
+              std::optional<std::size_t> local_rows_override = std::nullopt) {
   Counts size{};
   size.old_rows = position;
   size.rows = static_cast<std::size_t>(position) + 1;
-  size.local = std::min<std::size_t>(position, kRatio1AttentionWindow - 1);
-  size.next_local = std::min(size.rows, kRatio1AttentionWindow - 1);
+  const std::size_t max_local =
+      std::min<std::size_t>(position, kRatio1AttentionWindow - 1);
+  if (local_rows_override.has_value()) {
+    assert(*local_rows_override <= max_local);
+  }
+  size.local = local_rows_override.value_or(max_local);
+  size.next_local = std::min(size.local + 1, kRatio1AttentionWindow - 1);
   size.main_packed = shape.head_dim / 2;
   size.main_scales = shape.head_dim / 16;
   size.index_packed = shape.index_head_dim / 2;
@@ -119,7 +126,9 @@ Ratio1AttentionResult run(std::span<const std::uint16_t> input,
                           const Ratio1KvRows& new_rows,
                           Ratio1AttentionBuffers out,
                           Ratio1AttentionShape shape, const Counts& size,
-                          unsigned max_precision) {
+                          unsigned max_precision,
+                          std::optional<std::size_t> local_rows_override =
+                              std::nullopt) {
   assert(position < kRatio1KvContext && state.next_position == position);
   assert(state.compressed.main_packed.size() >= size.rows * size.main_packed &&
          state.compressed.main_scales.size() >= size.rows * size.main_scales &&
@@ -131,7 +140,8 @@ Ratio1AttentionResult run(std::span<const std::uint16_t> input,
                               nullptr, kv_shape, max_precision);
   return detail::run_ratio1_attention_view(
       input, position, history_view(state, new_rows, shape, size),
-      params.attention, work.attention, out, shape, max_precision);
+      params.attention, work.attention, out, shape, max_precision,
+      local_rows_override);
 }
 
 void copy_rows(Ratio1AttentionRuntimeState& state, const Ratio1KvRows& rows,
@@ -314,18 +324,19 @@ void run_ratio1_runtime_uncommitted(
     const Ratio1AttentionRuntimeState& state,
     const Ratio1AttentionRuntimeParams& params,
     const Ratio1AttentionRuntimeWorkspace& work, Ratio1AttentionShape shape,
-    unsigned max_precision) {
-  const Counts size = counts(shape, position);
+    unsigned max_precision, std::optional<std::size_t> local_rows_override) {
+  const Counts size = counts(shape, position, local_rows_override);
   (void)run(input_bf16, position, state, params, work,
             workspace_rows(work, size), staged_buffers(work, shape, size),
-            shape, size, max_precision);
+            shape, size, max_precision, local_rows_override);
 }
 
 void commit_ratio1_runtime_state(
     Ratio1AttentionRuntimeState& state,
     const Ratio1AttentionRuntimeWorkspace& work, Ratio1AttentionShape shape,
-    std::uint32_t position) noexcept {
-  const Counts size = counts(shape, position);
+    std::uint32_t position,
+    std::optional<std::size_t> local_rows_override) noexcept {
+  const Counts size = counts(shape, position, local_rows_override);
   copy_rows(state, work.new_rows, size);
   advance_window(state, work.staged.current_kv_bf16, shape, size, position);
 }

@@ -883,6 +883,9 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
       }
       validate_sampling(sampling);
 
+      df::prefill::CedPrefillConfig ced_cfg =
+          df::prefill::ced_prefill_config_from_env();
+
       if (!do_reset) {
         if (req_capacity && *req_capacity != current_capacity) {
           throw StdioRequestError{"invalid_request",
@@ -987,37 +990,31 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
       std::string finish_reason = "length";
       std::optional<std::uint32_t> stop_token_id;
 
-      auto run_one_step = [&](std::uint32_t input_token, bool is_generation,
-                              bool produce_output, std::uint32_t gen_idx) -> bool {
-        StepTiming timing;
-        timing.generation = is_generation;
+      if (trace_file && trace_req->fields.routing) {
+        ced_cfg.enabled = false;
+      }
 
-        PhaseTimer t_lookup(true);
-        const auto rows = lookup->step(input_token);
-        timing.lookup_seconds = t_lookup.stop();
-
-        if (want_profile) timing.profile = std::make_unique<profile::Capture>();
-        if (trace_capture) trace_capture->reset();
-        PhaseTimer t_model(true);
-        df::block::ModelStepResult result{};
-        {
-          profile::Activation activation(timing.profile.get());
-          trace::Activation trace_activation(trace_capture.get());
-          result = session->step({input_token, rows[0], rows[1]});
-        }
-        timing.model_seconds = t_model.stop();
-
+      auto emit_recorded_step = [&](bool is_generation, std::uint32_t pos,
+                                    std::uint32_t input_token,
+                                    const df::block::ModelStepResult* result,
+                                    const std::array<df::attn::EngramRows, 2>& rows,
+                                    double lookup_s, double model_s,
+                                    bool produce_output, std::uint32_t gen_idx,
+                                    std::unique_ptr<profile::Capture> cap) -> bool {
         double sample_s = 0.0;
-        std::uint32_t out_token = result.greedy_token;
+        std::uint32_t out_token = 0;
         bool sampled = false;
-        if (produce_output) {
-          PhaseTimer t_sample(true);
-          out_token = sampler.select(result.logits_bits, result.greedy_token);
-          sample_s = t_sample.stop();
-          sampled = sampler.active();
+        bool stop_hit = false;
+        if (result != nullptr) {
+          out_token = result->greedy_token;
+          if (produce_output) {
+            PhaseTimer t_sample(true);
+            out_token = sampler.select(result->logits_bits, result->greedy_token);
+            sample_s = t_sample.stop();
+            sampled = sampler.active();
+          }
+          stop_hit = produce_output && is_stop(out_token);
         }
-        const bool stop_hit = produce_output && is_stop(out_token);
-        const std::uint32_t pos = session->next_position();
 
         PhaseTimer t_out(true);
         if (trace_file) {
@@ -1026,11 +1023,12 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
               trace_capture.get(), rows));
           ++trace_steps;
         }
-        if (logits_file) {
-          logits_file->write(result.logits_bits);
+        if (logits_file && result != nullptr) {
+          logits_file->write(result->logits_bits);
           ++logits_steps;
         }
-        if (produce_output || include_prompt_steps) {
+        double out_s = 0.0;
+        if (result != nullptr && (produce_output || include_prompt_steps)) {
           std::ostringstream ev;
           ev.imbue(std::locale::classic());
           ev << std::fixed << std::setprecision(9);
@@ -1040,32 +1038,29 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
           if (produce_output) ev << ",\"generated_index\":" << gen_idx;
           ev << ",\"input_token_id\":" << input_token
              << ",\"output_token_id\":" << out_token
-             << ",\"greedy_token\":" << result.greedy_token
+             << ",\"greedy_token\":" << result->greedy_token
              << ",\"sampled\":" << (sampled ? "true" : "false")
              << ",\"is_stop\":" << (stop_hit ? "true" : "false")
-             << ",\"lookup_seconds\":" << timing.lookup_seconds
-             << ",\"model_seconds\":" << timing.model_seconds
+             << ",\"lookup_seconds\":" << lookup_s
+             << ",\"model_seconds\":" << model_s
              << ",\"sampling_seconds\":" << sample_s;
-          timing.output_seconds = t_out.stop();
-          ev << ",\"output_seconds\":" << timing.output_seconds << '}';
+          out_s = t_out.stop();
+          ev << ",\"output_seconds\":" << out_s << '}';
           emit_ndjson(ev.str());
         } else {
-          timing.output_seconds = t_out.stop();
+          out_s = t_out.stop();
         }
-
-        const double step_total =
-            timing.lookup_seconds + timing.model_seconds + sample_s +
-            timing.output_seconds;
-        (is_generation ? generation_seconds : prompt_seconds) += step_total;
-        lookup_total += timing.lookup_seconds;
-        model_total += timing.model_seconds;
-        sampling_total += sample_s;
-
         if (want_profile) {
-          timing.position = pos;
-          profile_steps.push_back(std::move(timing));
+          profile_steps.push_back(StepTiming{pos, is_generation, lookup_s,
+                                             model_s, out_s, std::move(cap)});
         }
-        next_token = out_token;
+        (is_generation ? generation_seconds : prompt_seconds) +=
+            lookup_s + model_s + sample_s + out_s;
+
+        lookup_total += lookup_s;
+        model_total += model_s;
+        sampling_total += sample_s;
+        if (result != nullptr) next_token = out_token;
         if (produce_output) ++completion_tokens;
         if (stop_hit) {
           finish_reason = "stop";
@@ -1075,17 +1070,57 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
         return true;
       };
 
-      bool keep_going = true;
-      for (std::size_t i = 0; i != tokens.size(); ++i) {
-        if (i != 0 && poll_cancelled()) {
-          finish_reason = "cancelled";
-          keep_going = false;
-          break;
+      struct StdioPrefillCtx {
+        decltype(poll_cancelled)& poll_fn;
+        decltype(emit_recorded_step)& emit_fn;
+        bool want_profile;
+        std::size_t prompt_len;
+        std::uint32_t max_new_tokens;
+        trace::Capture* trace_capture;
+        std::unique_ptr<profile::Capture> active_profile;
+        bool stopped = false;
+      } prefill_ctx{poll_cancelled, emit_recorded_step, want_profile,
+                    tokens.size(), max_new_tokens, trace_capture.get(),
+                    {}, false};
+
+      df::prefill::CedPrefillCallbacks callbacks{};
+      callbacks.context = &prefill_ctx;
+      callbacks.should_cancel = [](void* raw, std::uint32_t prompt_index) {
+        auto* ctx = static_cast<StdioPrefillCtx*>(raw);
+        return prompt_index != 0 && ctx->poll_fn();
+      };
+      callbacks.wrap_step = [](void* raw, std::uint32_t,
+                               df::prefill::CedPrefillPhase,
+                               void (*run)(void*), void* step_ctx) {
+        auto* ctx = static_cast<StdioPrefillCtx*>(raw);
+        if (ctx->want_profile) {
+          ctx->active_profile = std::make_unique<profile::Capture>();
         }
-        const bool last_prompt = (i + 1 == tokens.size());
-        keep_going = run_one_step(tokens[i], false,
-                                  last_prompt && max_new_tokens > 0, 0);
-        if (!keep_going) break;
+        if (ctx->trace_capture != nullptr) ctx->trace_capture->reset();
+        profile::Activation activation(ctx->active_profile.get());
+        trace::Activation trace_activation(ctx->trace_capture);
+        run(step_ctx);
+      };
+      callbacks.after_step = [](void* raw,
+                                const df::prefill::CedPrefillStepEvent& event) {
+        auto* ctx = static_cast<StdioPrefillCtx*>(raw);
+        const bool last_prompt = (event.prompt_index + 1 == ctx->prompt_len);
+        const bool produce_output = last_prompt && ctx->max_new_tokens > 0;
+        const bool ok = ctx->emit_fn(
+            false, event.position, event.token_id, event.result,
+            event.engram_rows, static_cast<double>(event.lookup_nanos) * 1e-9,
+            static_cast<double>(event.model_nanos) * 1e-9, produce_output, 0,
+            std::move(ctx->active_profile));
+        if (!ok) ctx->stopped = true;
+        return ok;
+      };
+
+      const auto prefill_res = df::prefill::ced_prefill(
+          *session, *lookup, tokens, ced_cfg, callbacks);
+      bool keep_going = prefill_res.completed && !prefill_ctx.stopped;
+      if (prefill_res.cancelled) {
+        finish_reason = "cancelled";
+        keep_going = false;
       }
 
       if (keep_going && max_new_tokens > 1) {
@@ -1098,7 +1133,25 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
             finish_reason = "cancelled";
             break;
           }
-          if (!run_one_step(next_token, true, true, k)) break;
+          std::unique_ptr<profile::Capture> gen_cap;
+          if (want_profile) gen_cap = std::make_unique<profile::Capture>();
+          if (trace_capture) trace_capture->reset();
+          PhaseTimer t_lookup(true);
+          const auto rows = lookup->step(next_token);
+          const double lookup_s = t_lookup.stop();
+          PhaseTimer t_model(true);
+          df::block::ModelStepResult result{};
+          {
+            profile::Activation activation(gen_cap.get());
+            trace::Activation trace_activation(trace_capture.get());
+            result = session->step({next_token, rows[0], rows[1]});
+          }
+          const double model_s = t_model.stop();
+          if (!emit_recorded_step(true, session->next_position(), next_token,
+                                  &result, rows, lookup_s, model_s, true, k,
+                                  std::move(gen_cap))) {
+            break;
+          }
         }
       }
 
@@ -1122,6 +1175,17 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
            << ",\"model_seconds\":" << model_total
            << ",\"sampling_seconds\":" << sampling_total
            << ",\"peak_rss_kib\":" << peak_rss_kib();
+      if (ced_cfg.enabled) {
+        done << ",\"ced_prefill\":{\"enabled\":true,\"replay_window\":"
+             << prefill_res.stats.replay_window
+             << ",\"skipped_prompt_tokens\":" << prefill_res.stats.skipped_tokens
+             << ",\"replayed_prompt_tokens\":" << prefill_res.stats.replayed_tokens
+             << ",\"prefix_seconds\":"
+             << (static_cast<double>(prefill_res.stats.prefix_nanos) * 1e-9)
+             << ",\"replay_seconds\":"
+             << (static_cast<double>(prefill_res.stats.replay_nanos) * 1e-9)
+             << '}';
+      }
       if (trace_file || logits_file) {
         done << ",\"extensions\":{";
         bool first_ext = true;
@@ -1138,7 +1202,11 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
           done << "\"logits\":{\"path\":"
                << stdio_json::quote(logits_req->path.string())
                << ",\"steps\":" << logits_steps
-               << ",\"bytes\":" << logits_file->bytes_written() << '}';
+               << ",\"bytes\":" << logits_file->bytes_written();
+          if (prefill_res.stats.logits_start_step > 0) {
+            done << ",\"start_step\":" << prefill_res.stats.logits_start_step;
+          }
+          done << '}';
         }
         done << '}';
       }

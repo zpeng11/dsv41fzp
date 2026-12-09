@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -24,12 +25,13 @@ using detail::Ratio1ReuseAttentionTrace;
 constexpr std::uint8_t kPositiveScaleLimit = 0x7Fu;
 constexpr unsigned kMaximumPrecision = 12288;
 
-AttentionCoreCounts core_counts(Ratio1ReuseAttentionShape shape,
-                                std::uint32_t position) {
+AttentionCoreCounts core_counts(
+    Ratio1ReuseAttentionShape shape, std::uint32_t position,
+    std::optional<std::size_t> local_rows_override = std::nullopt) {
   return detail::attention_core_counts_rows(
       {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
        shape.o_rank},
-      position, static_cast<std::size_t>(position) + 1);
+      position, static_cast<std::size_t>(position) + 1, local_rows_override);
 }
 
 AttentionCoreWorkspace core_workspace(const Ratio1ReuseAttentionWorkspace& work,
@@ -75,11 +77,12 @@ void evaluate_ratio1_reuse_attention(
     std::span<std::uint16_t> hidden_out,
     std::span<std::uint16_t> current_kv_out,
     const Ratio1ReuseAttentionTrace* trace, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, std::optional<std::size_t> local_rows_override) {
   assert(max_precision != 0 && max_precision <= kMaximumPrecision &&
          position < df::core::kRopeContext);
   const std::size_t rows = static_cast<std::size_t>(position) + 1;
-  const AttentionCoreCounts core = core_counts(shape, position);
+  const AttentionCoreCounts core =
+      core_counts(shape, position, local_rows_override);
   assert(input_bf16.size() == core.d &&
          history.swa_bf16.size() == core.local_rows * core.head_dim &&
          history.main_packed.size() == rows * core.main_packed_stride &&

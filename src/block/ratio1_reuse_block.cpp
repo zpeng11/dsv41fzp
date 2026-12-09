@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -143,7 +144,8 @@ Ratio1ReuseBlockResult run_ratio1_reuse_block_step(
     df::attn::Ratio1ReuseSelection selection, Ratio1ReuseBlockParams params,
     Ratio1ReuseBlockWorkspace work, Ratio1ReuseBlockBuffers out,
     const Ratio1ReuseBlockTrace* trace, Shape shape, std::size_t intermediate,
-    std::size_t expert_count, unsigned max_precision) {
+    std::size_t expert_count, unsigned max_precision,
+    std::optional<std::size_t> local_rows_override) {
   (void)intermediate;
   (void)expert_count;
   const std::size_t length = df::core::kMhcCopies * shape.d;
@@ -152,7 +154,8 @@ Ratio1ReuseBlockResult run_ratio1_reuse_block_step(
   df::attn::detail::evaluate_ratio1_reuse_attention_sublayer_uncommitted(
       residual, incoming_pre, position, state, shared, selection,
       params.attention, work.attention, attention_residual,
-      std::span<std::uint32_t>(future_pre), shape, max_precision);
+      std::span<std::uint32_t>(future_pre), shape, max_precision,
+      local_rows_override);
 
   const std::array<std::uint32_t, df::core::kMhcCopies> next_pre = df::core::ffn(
       attention_residual,
@@ -160,7 +163,8 @@ Ratio1ReuseBlockResult run_ratio1_reuse_block_step(
       params.ffn, work.ffn, out.residual_bf16.first(length));
 
   df::attn::detail::commit_ratio1_reuse_attention_sublayer(
-      state, work.attention.attention, shape, position, out.current_kv_bf16);
+      state, work.attention.attention, shape, position, out.current_kv_bf16,
+      local_rows_override);
   if (trace != nullptr) {
     std::copy_n(attention_residual.begin(), length,
                 trace->attention_residual_bf16.begin());
