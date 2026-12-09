@@ -14,7 +14,7 @@
 - CPU 常驻池与并行：`df_platform` 常驻池、亲和及 4 域并行开关交付，58 核 4.77×（[P0087](p0087-cpu-threadpool-parallel.md)，[测量](../bench/results/2026-12-03-p0087-cpu-threadpool/README.md)）。
 - 常驻服务闭环：`df_model_run --serve-stdio` 与纯标准库 OpenAI HTTP/SSE 服务、采样与取消通过 Debug/Release 307 项与 ASan 6 项（[P0088](p0088-runner-serving-loop.md)，[BUILD §3.1](../docs/BUILD.md#31-token-id-模型运行器)）。
 - 并行冷加载：`DF_ARTIFACT_LOAD_PARALLEL=1` 并行 40 层 `wo_a` 32 行块反量化，`artifact_seconds` 8.21×（[P0093](p0093-parallel-artifact-load.md)，[测量](../bench/results/2026-12-04-p0093-artifact-load-parallel/README.md)）。
-- CPU AVX-512F 微核：`DF_CPU_SIMD=1`（[D0066](decisions/d0066-cpu-simd-kernel-contract.md)）加速 FP4/FP8 16 行，58 核模型降 16.40% 且 logits 逐位一致（[P0090](p0090-cpu-avx512-bitexact.md)，[测量](../bench/results/2026-12-04-p0090-cpu-avx512-b1/README.md)）。
+- CPU AVX-512F 微核与热点加速：`DF_CPU_SIMD=1`（[D0066](decisions/d0066-cpu-simd-kernel-contract.md)/[D0067](decisions/d0067-cpu-b1-remaining-hotspots.md)）+ `DF_ROUTER_PARALLEL=1` 覆盖 FP4/FP8、router、mHC、BF16 投影与 attention，58 核模型降 69.54%（3.28×）且 logits 逐位一致（[P0090](p0090-cpu-avx512-bitexact.md)、[P0094](p0094-cpu-b1-hotspots.md)，[测量](../bench/results/2026-12-09-p0094-cpu-b1-hotspots/README.md)）。
 - Trace 与放置仿真：落地 `--trace`、`extensions.{trace,logits}`、`tools/trace_analyze.py` 与 `src/core/placement/`，归档真实 4 步画像（[P0091](p0091-trace-profile-placement.md)，[BUILD §3.6](../docs/BUILD.md#36-路由--engram-trace-导出与放置仿真)）。
 - 质量门禁与服务增强：`bench/quality_gate.py`、`serve/` 多轮前缀缓存增量续跑（`reset=false`）与 `POST /v1/messages`（Anthropic API）完成（[P0092](p0092-quality-gate-serving.md)，[BUILD §7.5](../docs/BUILD.md#75-按领域)）。
 
@@ -22,5 +22,4 @@
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
-| [P0094 — CPU Tier B1 剩余热点归因与位精确加速](p0094-cpu-b1-hotspots.md) | active | 阶段 1 子归因与冷/热页测量 |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
