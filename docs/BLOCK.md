@@ -100,7 +100,7 @@ output = B(merged)
 
 `include/df/attn/engram_lookup.h` 的 `EngramLookup` 拥有三表和两个只读表文件；构造参数为三表工件路径及层 1、14 的 `EngramTableSource{path, codes_offset, scales_offset}`。两个偏移分别是 safetensors 对应张量载荷的绝对文件偏移，行布局见上文。三表工件为 `DFENGR01`、小端 u64 的 token 数/压缩类数/pad token id、`token_map`、两层各四个乘子及各二十四个素数；桶偏移从素数前缀和推导。生成命令与来源 manifest 见 [BUILD §7.6](BUILD.md#76-构建期生成物)。[代码]
 
-`step(token_id, active=true)` 按 [MODEL §2.6](MODEL.md#26-engram-条件记忆层-114k-g1-规格) 生成两层行号，依列序直接读取码与同号 scale；`active=false` 在历史中记 DEAD。选行只需最近三个压缩 id，成功后 `next_position()` 加一。任一文件读取失败保持历史和上次结果，允许修复文件后重试；返回的两层 `EngramRows` 借用至下次成功 step 或对象销毁。供行器不解释图像门控。[代码]
+`step(token_id, active=true)` 按 [MODEL §2.6](MODEL.md#26-engram-条件记忆层-114k-g1-规格) 生成两层行号，依列序直接读取码与同号 scale；`active=false` 在历史中记 DEAD。选行只需最近三个压缩 id，成功后 `next_position()` 加一。`reset() noexcept` 清零位置与三窗口历史及暂存行，不重新打开或校验表文件句柄。任一文件读取失败保持历史和上次结果，允许修复文件后重试；返回的两层 `EngramRows` 借用至下次成功 step、`reset()` 或对象销毁。供行器不解释图像门控。[代码]
 
 调用方先取齐两层材料，再分别赋给 `ModelInput.engram_layer1` / `.engram_layer14` 或 `EncoderGroupInput` 同名字段；`engram_consume` 保持显式行输入。供行位置独立于模型 session；模型预求值拒绝时保留并复用当步材料，直到模型成功接受该 token 才调用下一次供行。模型求值失败后的会话处置沿用模型契约。[代码]
 
@@ -155,19 +155,19 @@ return last.output, last.next_pre, first.current_kv, last.current_kv
 
 - **构造与所有权**：只读绑定二十层权重，复制权重描述符及专家描述表，权重载荷在 session 存活期间保持有效且不变。构造时验证权重形状与编码；session 持有一份共享压缩历史、各层窗口、选择、工作区与中间结果，从空历史、position 0 开始。容量为可执行 token 步数，取值在 MODEL 上下文范围内。[代码][CPU]
 - **调用**：`step(residual_bf16, incoming_pre_bits)` 输入为 `[H,D]` 有限 BF16 与 H 个有限 FP32 编码，位置由 session 管理。成功返回末层残差的只读借用与按值 next_pre，随后组位置推进一步。借用在下一次有效 step 开始或 session 销毁时失效；末层合法 BF16 Inf 不另行筛除。[代码][CPU]
-- **失败**：求值前的非法输入与容量用尽拒绝不损坏仍有效的 session。进入层序列求值后发生运行失败，本步不交付有效结果，session 失效，后续 step 拒绝；各层按成功顺序独立提交，已提交层不回滚。调用方销毁并重建 session。[代码][CPU]
+- **失败与重置**：求值前的非法输入与容量用尽拒绝不损坏仍有效的 session。进入层序列求值后发生运行失败，本步不交付有效结果，session 失效，后续 step 拒绝；各层按成功顺序独立提交，已提交层不回滚。`reset() noexcept` 不重扫权重、不重分配缓冲，清零位置/KV/SWA/ratio-2 pending 并将失效 session 恢复为可用态。[代码][CPU]
 
 ### 5.2 编码器 session
 
 `EncoderGroupSession` 固定 layer.0→19：层 0 SWA，层 1 Engram→SWA，层 2/8/14 为 ratio-2 Full，其余 Reuse；Reuse 按 3–7、9–13、15–19 借用同组 Full 同一步已提交主前缀与正式选择。层 1、14 各接收当步行号/行码/scale，层 14 按自身表行数校验，Engram 不改 pre；层间传递实际残差与 FFN pre。[代码][CPU]
 
-- **所有权与失败**：权重、容量、输入拒绝、失败失效及各层独立提交同 §5.1；编码器另有固定 20 层、三组互不共享的 Full 历史/pending/窗口，以及层 1/14 两组 Engram 输入。位置由 session 管理，成功返回末层残差借用与 next_pre。[代码][CPU]
+- **所有权与失败**：权重、容量、输入拒绝、失败失效、各层独立提交与 `reset() noexcept` 同 §5.1（`DF_SESSION_INIT_PARALLEL=1` 与 `DF_CPU_THREADPOOL=1` 同开时并行扫描权重内容）；编码器另有固定 20 层、三组互不共享的 Full 历史/pending/窗口，以及层 1/14 两组 Engram 输入。位置由 session 管理，成功返回末层残差借用与 next_pre。[代码][CPU]
 
 ### 5.3 模型 session
 
 `ModelSession` 从 token id 与两处显式 Engram 行材料推进一次完整前向：BF16 embedding 行复制到 H 份残差，每 token 初始 pre 取 one-hot；编码器实际残差与 FFN pre 进入解码器，解码器首层从自身归一化输入生成共享 KV。末层 residual/pre 经 hc_pre 与最终 RMSNorm 后进入 head。[代码][CPU]
 
-- 构造时校验并借用 embedding / norm / head 的有限 BF16 载荷；两层组各负责自身绑定，模型持有其 session 与首尾工作区。token 须落在词表内，Engram 行沿 §3。输入拒绝与容量耗尽保持会话可用；进入求值后的运行失败使整个模型失效。模型位置仅在 head 成功后推进，层组已提交状态沿 §5.1 保留。[CPU]
+- 构造时校验并借用 embedding / norm / head 的有限 BF16 载荷（`DF_SESSION_INIT_PARALLEL=1` 时并行扫描）；两层组各负责自身绑定，模型持有其 session 与首尾工作区。token 须落在词表内，Engram 行沿 §3。输入拒绝与容量耗尽保持会话可用；进入求值后的运行失败使整个模型失效。`reset() noexcept` 重置位置与两层组状态而不重扫权重，并可从失效态恢复。模型位置仅在 head 成功后推进，层组已提交状态沿 §5.1 保留。[CPU]
 - head 将归一化 BF16 与 checkpoint BF16 权重精确拓宽为 FP32，各行从正零按列升序逐项乘法、加法，各自 R32；乘积与累加前缀均须有限。输出完整 FP32 位模式 logits；贪心选择按数值比较，正负零同分、同分取最小 token id。logits 为借用，至下一有效求值开始或 session 销毁失效。[CPU]
 
 ## 6. 实现与环境

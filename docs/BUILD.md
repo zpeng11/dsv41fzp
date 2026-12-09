@@ -51,7 +51,7 @@ Release 将三处 `cpu-debug` 换为 `cpu-release`。从其他目录运行测试
 
 ### 3.1 token-id 模型运行器
 
-`df_model_run` 读取固定模型 checkpoint 与 §7.6 生成的 Engram 三表；加载对象持有只读映射和 `wo_a` 的 BF16 转换缓冲，生命周期覆盖模型会话。专家保持压缩格式，Engram 逐 token 读取两层选中行。`DF_ARTIFACT_LOAD_PARALLEL=1` 且 `DF_CPU_THREADPOOL=1` 时通过常驻线程池按 32 行块并行转换 40 层 `wo_a`（默认关闭保持串行，[P0093 测量](../bench/results/2026-12-04-p0093-artifact-load-parallel/README.md)）。[代码]
+`df_model_run` 读取固定模型 checkpoint 与 §7.6 生成的 Engram 三表；加载对象持有只读映射和 `wo_a` 的 BF16 转换缓冲，生命周期覆盖模型会话。专家保持压缩格式，Engram 逐 token 读取两层选中行。`DF_ARTIFACT_LOAD_PARALLEL=1` 且 `DF_CPU_THREADPOOL=1` 时通过常驻线程池按 32 行块并行转换 40 层 `wo_a`（默认关闭保持串行，[P0093 测量](../bench/results/2026-12-04-p0093-artifact-load-parallel/README.md)）；`DF_SESSION_INIT_PARALLEL=1` 且 `DF_CPU_THREADPOOL=1` 时并行执行 `ModelSession` 只读权重校验（默认关闭，ENV-A 58 核 `session_init_seconds` 23.376→1.661 s / 14.07×，[P0095 测量](../bench/results/2026-12-08-p0095-session-reset-init/README.md)）；可选 `DF_ARTIFACT_PREFETCH`（`sequential` / `willneed`，默认关闭）对非 Engram 表与非路由 `w_packed` 施加最佳努力 `madvise`。[代码][实测]
 
 ```bash
 cmake --build --preset cpu-release --target df_model_run
@@ -62,7 +62,7 @@ build/cpu-release/src/program/df_model_run \
 
 `--tokens` 为逗号分隔的十进制 token id；`--generate` 为提示序列后的额外回喂次数，容量覆盖两者总步数。stdout 每步输出一行 JSON：`position` 为执行后的 1-based 位置，另含 `token_id` 与 `greedy_token`（启用采样时附加 `sampled_token`）。可选 `--stop-token-id ID[,ID...]` 命中即停不回喂；可选 `--temperature`、`--top-p`、`--top-k`、`--seed` 启用确定性采样（`temperature=0` 或 `top_k=1` 走贪心快路径）。可选 `--logits` 向新文件依次写入每步完整词表的 little-endian uint32 位模式，无文件头；已有文件拒绝覆盖。运行失败写 stderr 并非零退出。[代码]
 
-常驻 IPC 模式 `df_model_run --serve-stdio --checkpoint <snapshot> --engram-tables <engram_tables.bin> --capacity N` 与一次性参数互斥：加载 `ModelArtifact` 一次后输出 `df_model_run.stdio/1` 协议 `ready` 握手（含构建版本/SHA/dirty 与 `capabilities.trace_hooks` 扩展位），按 NDJSON 处理 `ping`、`reset`、`generate`（支持 `reset:true/false`、采样、`stop_token_ids`、`profile` 与 `extensions`）、相邻步非阻塞 `cancel` 与 `shutdown`/EOF。契约见 [D0065](../plan/decisions/d0065-sampling-scaled-overflow.md)（继承 D0064；非有限 FP64 缩放时改用原始 logits 中心化权重，保留并列最大值抽样）。[D][代码]（P0088）
+常驻 IPC 模式 `df_model_run --serve-stdio --checkpoint <snapshot> --engram-tables <engram_tables.bin> --capacity N` 与一次性参数互斥：加载 `ModelArtifact` 一次后输出 `df_model_run.stdio/1` 协议 `ready` 握手（含构建版本/SHA/dirty 与 `capabilities.trace_hooks` 扩展位），按 NDJSON 处理 `ping`、`reset`、`generate`（支持 `reset:true/false`、采样、`stop_token_ids`、`profile` 与 `extensions`）、相邻步非阻塞 `cancel` 与 `shutdown`/EOF；同容量 `reset` 经 `ModelSession::reset()` 与 `EngramLookup::reset()` 就地重置（ENV-A 实测 < 0.2 ms），变容量先建后换保持失败原子性。契约见 [D0065](../plan/decisions/d0065-sampling-scaled-overflow.md)（继承 D0064）与 [D0068](../plan/decisions/d0068-session-reset-init-contract.md)。[D][代码][实测]（P0088、P0095）
 
 ### 3.2 CPU FP4 专家行并行
 
@@ -271,7 +271,7 @@ ctest --preset cpu-debug -R '^tools\.text_codec$' --output-on-failure --no-tests
 
 P0089 冻结语料由 [`bench/prompts/manifest.json`](../bench/prompts/manifest.json) 登记：文本（含精确 `Hello world` 字节锚）、代码、多轮聊天、DSML 工具调用、长上下文 needle。`tools.bench_prompts` 核对目录与清单双射、UTF-8、字节数、SHA-256、合成 tokenizer 编解码、thinking 历史省略与 DSML 渲染/解析；人工检查实际上下文 token 数时向驱动传 `--tokenizer <tokenizer.json>`。无模型权重依赖。[代码]
 
-P0088 服务与常驻协议入口：`python3 -m serve.server --runner <df_model_run> --checkpoint <snapshot> --engram-tables <engram_tables.bin> --tokenizer <tokenizer.json> --capacity N [--host 127.0.0.1 --port 8000 --max-queue 4]`，仅依赖 Python 标准库与 §2 的 `tokenizers==0.22.1`，提供 `POST /v1/chat/completions`（非流式/SSE 流式、默认采样按 [MODEL §5](MODEL.md#5-采样建议官方) 设 `temperature=1.0, top_p=0.95`、`reasoning_content`、DSML `tool_calls`、文本 `stop` 截断与取消、队满 HTTP 429）、`GET /v1/models`、`GET /health` 与 `GET /metrics`（JSON/`?format=prometheus`）。SSE 写入超时为 5 s；写失败或静默断连触发取消，请求线程排空 runner 至终态后才释放单序列所有权，无法恢复同步时关闭 runner 并标记 unhealthy；静默断连由独立监视线程检测，取消在模型相邻步之间生效。P0092 另在同服务接入多轮前缀缓存增量续跑（`reset:false` 及 `/metrics` 命中计数）、`POST /v1/messages`（Anthropic Messages API）与自动化 D0062 Tier B2 门禁 `bench/quality_gate.py`。定向入口为 `-R '^(serve\.(unit|anthropic)|tools\.(text_codec|quality_gate|trace_analyze)|artifact\.(sampler\.parity|cli\.smoke|load\.parallel|model_trace|serve_stdio\.(protocol|cancel_cli)|model_runner\.test_shape))$'`；全部 `artifact.*` 进入 `cpu-asan-core`。[代码]
+P0088 服务与常驻协议入口：`python3 -m serve.server --runner <df_model_run> --checkpoint <snapshot> --engram-tables <engram_tables.bin> --tokenizer <tokenizer.json> --capacity N [--host 127.0.0.1 --port 8000 --max-queue 4]`，仅依赖 Python 标准库与 §2 的 `tokenizers==0.22.1`，提供 `POST /v1/chat/completions`（非流式/SSE 流式、默认采样按 [MODEL §5](MODEL.md#5-采样建议官方) 设 `temperature=1.0, top_p=0.95`、`reasoning_content`、DSML `tool_calls`、文本 `stop` 截断与取消、队满 HTTP 429）、`GET /v1/models`、`GET /health` 与 `GET /metrics`（JSON/`?format=prometheus`）。SSE 写入超时为 5 s；写失败或静默断连触发取消，请求线程排空 runner 至终态后才释放单序列所有权，无法恢复同步时关闭 runner 并标记 unhealthy；静默断连由独立监视线程检测，取消在模型相邻步之间生效。P0092 另在同服务接入多轮前缀缓存增量续跑（`reset:false` 及 `/metrics` 命中计数）、`POST /v1/messages`（Anthropic Messages API）与自动化 D0062 Tier B2 门禁 `bench/quality_gate.py`。定向入口为 `-R '^(serve\.(unit|anthropic)|tools\.(text_codec|quality_gate|trace_analyze)|artifact\.(sampler\.parity|cli\.smoke|load\.parallel|session_reset_init|model_trace|serve_stdio\.(protocol|cancel_cli)|model_runner\.test_shape))$'`；全部 `artifact.*` 进入 `cpu-asan-core`。[代码]
 
 ### 7.6 构建期生成物
 
