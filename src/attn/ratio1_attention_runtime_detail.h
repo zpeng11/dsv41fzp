@@ -4,7 +4,9 @@
 
 #include "ratio1_attention_detail.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0061 private same-core shape, minimal observation and certification boundary.
@@ -56,12 +58,14 @@ void run_ratio1_runtime_uncommitted(
     const Ratio1AttentionRuntimeState& state,
     const Ratio1AttentionRuntimeParams& params,
     const Ratio1AttentionRuntimeWorkspace& work, Ratio1AttentionShape shape,
-    unsigned max_precision);
+    unsigned max_precision,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 void commit_ratio1_runtime_state(
     Ratio1AttentionRuntimeState& state,
     const Ratio1AttentionRuntimeWorkspace& work, Ratio1AttentionShape shape,
-    std::uint32_t position) noexcept;
+    std::uint32_t position,
+    std::optional<std::size_t> local_rows_override = std::nullopt) noexcept;
 
 CandidateIndexerOutput publish_ratio1_runtime_selection(
     const Ratio1AttentionRuntimeWorkspace& work,

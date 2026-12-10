@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0064 private same-core observation, reduced-shape and certification
@@ -52,7 +53,8 @@ void evaluate_ratio1_attention_sublayer_uncommitted(
     std::span<std::uint16_t> attention_residual,
     std::span<std::uint32_t> next_pre,
     Ratio1AttentionShape shape = kRatio1AttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 Ratio1AttentionSublayerResult evaluate_ratio1_attention_sublayer_step(
     std::span<const std::uint16_t> residual,

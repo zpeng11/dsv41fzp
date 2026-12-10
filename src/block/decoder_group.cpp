@@ -7,8 +7,11 @@
 #include "reindex_block.h"
 #include "session_init_parallel.h"
 #include "../attn/compressed_attention_core.h"
+#include "../attn/ratio1_kv_detail.h"
+#include "../core/mhc_detail.h"
 #include "../profile.h"
 #include "../trace.h"
+#include "df/quant/dequant.h"
 
 #include <algorithm>
 #include <array>
@@ -150,6 +153,7 @@ struct DecoderGroupSession::Impl {
   std::size_t intermediate, expert_count, layer_count;
   unsigned max_precision;
   std::uint32_t capacity, position = 0;
+  std::size_t swa_valid_rows = 0;
   bool usable = true;
   DecoderGroupWeights weights;
   std::array<std::vector<df::core::RoutedExpert>, kDecoderGroupLayers> expert_descriptors;
@@ -351,7 +355,7 @@ struct DecoderGroupSession::Impl {
         residuals[layer - 1], next_pre[layer - 1], position, reuse[index]->state(),
         shared, selection, weights.reuse[index], reuse_work(index),
         reuse_out(layer), nullptr, reuse_shape(shape), intermediate, expert_count,
-        max_precision);
+        max_precision, swa_valid_rows);
     next_pre[layer] = result.next_pre_bits;
   }
 
@@ -363,7 +367,7 @@ struct DecoderGroupSession::Impl {
     const auto result = detail::run_reindex_block_step(
         residuals[layer - 1], next_pre[layer - 1], position, reindex[index]->state(),
         shared, pool, weights.reindex[index], reindex_work(index),
-        reindex_out(layer), reindex_shape(shape), max_precision);
+        reindex_out(layer), reindex_shape(shape), max_precision, swa_valid_rows);
     next_pre[layer] = result.next_pre_bits;
     layer_selected[layer] = result.selection.selected;
     return {result.selection.position, result.selection.visible_rows,
@@ -392,7 +396,7 @@ struct DecoderGroupSession::Impl {
         return detail::run_ratio1_block_step(
             residual, incoming_pre, position, full.state(), weights.full,
             full_work(), full_out(), nullptr, shape, intermediate, expert_count,
-            max_precision);
+            max_precision, swa_valid_rows);
       }();
       next_pre[0] = first.next_pre_bits;
       layer_selected[0] = first.selection.selected;
@@ -412,6 +416,8 @@ struct DecoderGroupSession::Impl {
           run_reuse(layer, shared, selection);
         }
       }
+      swa_valid_rows = std::min<std::size_t>(
+          swa_valid_rows + 1, df::attn::kRatio1AttentionWindow - 1);
       ++position;
       return {residuals[layer_count - 1], next_pre[layer_count - 1]};
     } catch (...) {
@@ -422,6 +428,7 @@ struct DecoderGroupSession::Impl {
 
   void reset() noexcept {
     position = 0;
+    swa_valid_rows = 0;
     usable = true;
     full.reset_state();
     for (std::size_t layer = 1; layer < layer_count; ++layer) {
@@ -434,6 +441,91 @@ struct DecoderGroupSession::Impl {
     next_pre.fill({});
     layer_selected.fill({});
     layer_pools.fill({});
+  }
+
+  // CED prefix KV-only step: runs layer-20 hc_pre -> rms_norm -> ratio1_kv,
+  // validates generated global rows, commits to compressed history, and clears
+  // decoder SWA valid-row count so replay warms up from leading -1 slots.
+  void step_kv_only(std::span<const std::uint16_t> residual,
+                    std::span<const std::uint32_t> incoming_pre) {
+    if (!usable) throw std::logic_error("decoder group session is invalid");
+    if (position == capacity) {
+      throw std::out_of_range("decoder group capacity is exhausted");
+    }
+    assert(residual.size() == kCopies * shape.d && residual.data() != nullptr &&
+           incoming_pre.size() == kCopies && incoming_pre.data() != nullptr);
+
+    try {
+      profile::Layer guard(20);
+      auto work = full.view();
+      const auto collapsed = work.collapsed_bf16.first(shape.d);
+      df::core::hc_pre(
+          residual, incoming_pre,
+          df::core::HcPreWorkspace{work.pre.collapsed_bits.first(shape.d)},
+          collapsed);
+      const auto normalized = work.normalized_bf16.first(shape.d);
+      df::core::detail::run_rms_norm(
+          collapsed, weights.full.attention.norm_weight,
+          df::core::RmsNormWorkspace{work.norm.normalized_bits.first(shape.d),
+                                     work.norm.weighted_bits.first(shape.d)},
+          normalized);
+      df::attn::detail::require_finite_bf16(
+          normalized, "decoder group kv-only normalized must be finite");
+
+      const std::size_t main_packed_stride = shape.head_dim / 2;
+      const std::size_t main_scale_stride = shape.head_dim / 16;
+      const std::size_t index_packed_stride = shape.index_head_dim / 2;
+      const std::size_t index_scale_stride = shape.index_head_dim / 32;
+      const df::attn::Ratio1KvRows new_rows{
+          work.attention.new_rows.main_packed.first(main_packed_stride),
+          work.attention.new_rows.main_scales.first(main_scale_stride),
+          work.attention.new_rows.index_packed.first(index_packed_stride),
+          work.attention.new_rows.index_scales.first(index_scale_stride)};
+      {
+        profile::Scope scope(profile::Component::attention_body);
+        (void)df::attn::detail::run_ratio1_kv(
+            normalized, position, weights.full.attention.attention.kv,
+            work.attention.kv, new_rows, nullptr,
+            {shape.d, shape.head_dim, shape.index_head_dim}, max_precision);
+      }
+
+      for (const std::uint8_t code : new_rows.main_scales) {
+        if (code == 0 || code >= 0x7Fu) {
+          throw std::invalid_argument(
+              "decoder group kv-only generated main KV scale is invalid");
+        }
+      }
+      const auto index_row =
+          work.attention.attention.indexer.indexer.k_row_bf16.first(
+              shape.index_head_dim);
+      const std::size_t data_shape_values[1] = {index_packed_stride};
+      const std::size_t scale_shape_values[1] = {index_scale_stride};
+      df::quant::dequantize_index_k(
+          new_rows.index_packed, std::span<const std::size_t>(data_shape_values, 1),
+          new_rows.index_scales, std::span<const std::size_t>(scale_shape_values, 1),
+          index_row);
+      df::attn::detail::require_finite_bf16(
+          index_row, "decoder group kv-only generated index row is nonfinite");
+
+      const std::size_t row = position;
+      auto& compressed = full.state().compressed;
+      std::copy_n(new_rows.main_packed.begin(), main_packed_stride,
+                  compressed.main_packed.begin() + row * main_packed_stride);
+      std::copy_n(new_rows.main_scales.begin(), main_scale_stride,
+                  compressed.main_scales.begin() + row * main_scale_stride);
+      std::copy_n(new_rows.index_packed.begin(), index_packed_stride,
+                  compressed.index_packed.begin() + row * index_packed_stride);
+      std::copy_n(new_rows.index_scales.begin(), index_scale_stride,
+                  compressed.index_scales.begin() + row * index_scale_stride);
+      for (std::size_t layer = 0; layer < layer_count; ++layer) {
+        layer_position(layer) = position + 1u;
+      }
+      swa_valid_rows = 0;
+      ++position;
+    } catch (...) {
+      usable = false;
+      throw;
+    }
   }
 };
 
@@ -478,8 +570,7 @@ DecoderGroupObservation DecoderGroupAccess::observe(
   auto& impl = *session.impl_;
   assert(impl.usable && impl.position != 0);
   const std::size_t rows = impl.position;
-  const std::size_t local = std::min<std::size_t>(rows,
-      df::attn::kRatio1AttentionWindow - 1) * impl.shape.head_dim;
+  const std::size_t local = impl.swa_valid_rows * impl.shape.head_dim;
   DecoderGroupObservation result{};
   result.layers.reserve(impl.layer_count);
   for (std::size_t layer = 0; layer < impl.layer_count; ++layer) {
@@ -529,7 +620,29 @@ void DecoderGroupAccess::seed(DecoderGroupSession& session,
     copy(initial.swa_bf16[layer], impl.window(layer), local);
     impl.layer_position(layer) = initial.position;
   }
+  impl.swa_valid_rows = std::min<std::size_t>(
+      rows, df::attn::kRatio1AttentionWindow - 1);
   impl.position = initial.position;
+}
+
+void DecoderGroupAccess::step_kv_only(
+    DecoderGroupSession& session, std::span<const std::uint16_t> residual,
+    std::span<const std::uint32_t> incoming_pre) {
+  session.impl_->step_kv_only(residual, incoming_pre);
+}
+
+std::size_t DecoderGroupAccess::swa_valid_rows(
+    const DecoderGroupSession& session) noexcept {
+  return session.impl_->swa_valid_rows;
+}
+
+void DecoderGroupAccess::fill_swa(DecoderGroupSession& session,
+                                  std::uint16_t bits) noexcept {
+  auto& impl = *session.impl_;
+  for (std::size_t layer = 0; layer < impl.layer_count; ++layer) {
+    const auto buf = impl.window(layer);
+    std::fill(buf.begin(), buf.end(), bits);
+  }
 }
 
 }  // namespace detail

@@ -384,6 +384,172 @@ if os.environ.get("QG_INJECT_PERTURB") == "1" and "--logits" in sys.argv:
         self.assertEqual(evaluated["summary"]["candidate_needle_hit_rate"], 0.0)
         self.assertEqual(evaluated["summary"]["verdict"], "FAIL")
 
+    def test_start_step_alignment_and_continuation_nll(self):
+        tokenizer = codec.load_tokenizer(self.tok_path)
+        entry = {
+            "id": "p_ced",
+            "category": "short_text",
+            "codec_options": {},
+            "expected_checks": {"min_tokens": 1},
+        }
+        # Prompt has 5 tokens; baseline emits steps 0..5 (5 prompt + 1 gen),
+        # candidate skips to start_step=4 (emits steps 4..5) + continuation NLL.
+        cases = [qg.PromptCase(entry, "Hello", [7, 8, 9, 10, 11], 5, False)]
+        v_other = [0.1] * fixture.VOCABULARY
+        v_tail = [0.0] * fixture.VOCABULARY
+        v_tail[7] = 4.0
+        v_gen = [0.0] * fixture.VOCABULARY
+        v_gen[8] = 3.0
+        baseline = {
+            "vocab": fixture.VOCABULARY,
+            "prompts": {
+                "p_ced": {
+                    "output_token_ids": [7, 8],
+                    "logits_path": None,
+                    "inline_logits": [v_other, v_other, v_other, v_other, v_tail, v_gen],
+                    "logits_start_step": 0,
+                    "continuation_nll_sum": 1.2,
+                    "continuation_nll_count": 2,
+                    "continuation_non_finite": 0,
+                },
+            },
+        }
+        candidate = {
+            "vocab": fixture.VOCABULARY,
+            "prompts": {
+                "p_ced": {
+                    "output_token_ids": [7, 8],
+                    "logits_path": None,
+                    "inline_logits": [v_tail, v_gen],
+                    "logits_start_step": 4,
+                    "continuation_nll_sum": 1.22,
+                    "continuation_nll_count": 2,
+                    "continuation_non_finite": 0,
+                },
+            },
+        }
+        evaluated = qg.evaluate_gate(cases, tokenizer, baseline, candidate, dict(qg.DEFAULT_THRESHOLDS))
+        self.assertEqual(evaluated["summary"]["verdict"], "PASS")
+        pr = evaluated["prompts"][0]
+        self.assertEqual(pr["logits_start_step"], 4)
+        self.assertEqual(pr["logits_steps_compared"], 2)
+        self.assertEqual(pr["max_abs_error"], 0.0)
+        self.assertEqual(pr["nll_source"], "continuation")
+        self.assertEqual(pr["nll_tokens"], 2)
+        self.assertAlmostEqual(evaluated["summary"]["nll_delta"], 0.01, places=6)
+
+        # Continuation NLL count mismatch must raise GateError.
+        bad_cand = json.loads(json.dumps(candidate))
+        bad_cand["prompts"]["p_ced"]["continuation_nll_count"] = 1
+        with self.assertRaises(qg.GateError):
+            qg.evaluate_gate(cases, tokenizer, baseline, bad_cand, dict(qg.DEFAULT_THRESHOLDS))
+
+        # End-to-end chunked continuation NLL with k > replay_window (k=3, W=2).
+        out_dir = self.work / "out_ced_cont"
+        rc = qg.main([
+            "--runner", str(self.runner),
+            "--checkpoint", str(self.built["checkpoint"]),
+            "--engram-tables", str(self.built["tables"]),
+            "--tokenizer", str(self.tok_path),
+            "--prompt-ids", "short_text_hello",
+            "--max-prompt-tokens", "5",
+            "--max-new-tokens", "1",
+            "--continuation-nll-tokens", "3",
+            "--baseline-env", '{"DF_CED_PREFILL": "0"}',
+            "--candidate-env", '{"DF_CED_PREFILL": "1", "DF_CED_REPLAY_WINDOW": "2", "DF_CED_CHUNK_SIZE": "2"}',
+            "--thresholds", '{"min_greedy_agreement": 0.0, "min_top1_agreement": 0.0, "max_abs_error": 100.0, "max_rel_error": 100.0, "min_cosine_similarity": -1.0, "max_nll_delta": 10.0, "max_ppl_rel_delta": 10.0}',
+            "--output", str(out_dir),
+        ])
+        self.assertEqual(rc, 0)
+        rep = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+        pr_e2e = rep["prompts"][0]
+        self.assertEqual(pr_e2e["logits_start_step"], pr_e2e["prompt_tokens"] - 1)
+        self.assertEqual(pr_e2e["nll_source"], "continuation")
+        self.assertEqual(pr_e2e["nll_tokens"], 3)
+
+    def test_precomputed_prompt_reuse_matches_fresh(self) -> None:
+        from bench import p0096_ced_prefill_bench as b96
+
+        abba_dir = self.work / "abba_reuse"
+        abba_work = self.work / "abba_reuse_work"
+        old_env = dict(b96.COMMON_ENV)
+        try:
+            b96.COMMON_ENV.clear()
+            report, pre_base, pre_cand = b96._run_abba(
+                str(self.runner),
+                str(self.built["checkpoint"]),
+                str(self.built["tables"]),
+                str(self.tok_path),
+                "short_text_hello",
+                5,
+                1,
+                2,
+                2,
+                abba_dir,
+                abba_work,
+                capture_for_gate=True,
+                continuation_nll_tokens=2,
+                resume=False,
+            )
+            self.assertTrue(report["completed"])
+            self.assertIn("short_text_hello", pre_base)
+            self.assertIn("short_text_hello", pre_cand)
+
+            # Verify --resume reuses all 4 runs cleanly.
+            report2, pre_base2, pre_cand2 = b96._run_abba(
+                str(self.runner),
+                str(self.built["checkpoint"]),
+                str(self.built["tables"]),
+                str(self.tok_path),
+                "short_text_hello",
+                5,
+                1,
+                2,
+                2,
+                abba_dir,
+                abba_work,
+                capture_for_gate=True,
+                continuation_nll_tokens=2,
+                resume=True,
+            )
+            self.assertEqual(report2["runs"], report["runs"])
+            self.assertEqual(pre_base2["short_text_hello"]["continuation_nll_count"], 2)
+            self.assertEqual(pre_cand2["short_text_hello"]["continuation_nll_count"], 2)
+        finally:
+            b96.COMMON_ENV.clear()
+            b96.COMMON_ENV.update(old_env)
+
+        common_argv = [
+            "--runner", str(self.runner),
+            "--checkpoint", str(self.built["checkpoint"]),
+            "--engram-tables", str(self.built["tables"]),
+            "--tokenizer", str(self.tok_path),
+            "--prompt-ids", "short_text_hello",
+            "--max-prompt-tokens", "5",
+            "--max-new-tokens", "1",
+            "--continuation-nll-tokens", "2",
+            "--baseline-env", '{"DF_CED_PREFILL": "0"}',
+            "--candidate-env", '{"DF_CED_PREFILL": "1", "DF_CED_REPLAY_WINDOW": "2", "DF_CED_CHUNK_SIZE": "2"}',
+            "--thresholds", '{"min_greedy_agreement": 0.0, "min_top1_agreement": 0.0, "max_abs_error": 100.0, "max_rel_error": 100.0, "min_cosine_similarity": -1.0, "max_nll_delta": 10.0, "max_ppl_rel_delta": 10.0}',
+        ]
+        out_fresh = self.work / "out_reuse_fresh"
+        out_reused = self.work / "out_reuse_cached"
+        self.assertEqual(qg.main(common_argv + ["--output", str(out_fresh)]), 0)
+        self.assertEqual(
+            qg.main(
+                common_argv + ["--output", str(out_reused)],
+                precomputed_baseline=pre_base,
+                precomputed_candidate=pre_cand,
+            ),
+            0,
+        )
+        rep_fresh = json.loads((out_fresh / "report.json").read_text(encoding="utf-8"))
+        rep_reused = json.loads((out_reused / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(rep_reused["config"]["reused_baseline_prompts"], ["short_text_hello"])
+        self.assertEqual(rep_reused["config"]["reused_candidate_prompts"], ["short_text_hello"])
+        self.assertEqual(rep_reused["summary"], rep_fresh["summary"])
+        self.assertEqual(rep_reused["prompts"], rep_fresh["prompts"])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)

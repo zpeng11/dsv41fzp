@@ -4,7 +4,9 @@
 
 #include "reindex_attention_detail.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0062 private same-core shape, minimal observation and certification boundary.
@@ -21,7 +23,8 @@ ReindexAttentionResult evaluate_reindex_attention_step(
     ReindexAttentionRuntimeWorkspace work, ReindexAttentionBuffers out,
     const ReindexAttentionRuntimeTrace* trace = nullptr,
     ReindexAttentionShape shape = kReindexAttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 ReindexAttentionResult trace_reindex_attention_step(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,

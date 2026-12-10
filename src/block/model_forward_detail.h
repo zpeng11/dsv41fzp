@@ -38,6 +38,12 @@ struct ModelAccess {
       ModelWeights weights, std::uint32_t capacity, ModelShape shape,
       unsigned max_precision = 12288);
   static ModelObservation observe(const ModelSession& session);
+  static void step_prefix_kv_only(ModelSession& session, ModelInput input);
+  static void step_replay_no_head(ModelSession& session, ModelInput input);
+  static std::uint32_t capacity(const ModelSession& session) noexcept;
+  static std::size_t vocabulary(const ModelSession& session) noexcept;
+  static const EncoderGroupSession& encoder(const ModelSession& session) noexcept;
+  static const DecoderGroupSession& decoder(const ModelSession& session) noexcept;
 };
 
 }  // namespace df::block::detail

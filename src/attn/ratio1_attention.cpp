@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -49,13 +50,14 @@ struct Counts {
          shape.index_head_dim <= kPrivateRowCapacity;
 }
 
-Counts counts(Ratio1AttentionShape shape, std::uint32_t position) {
+Counts counts(Ratio1AttentionShape shape, std::uint32_t position,
+              std::optional<std::size_t> local_rows_override = std::nullopt) {
   Counts size{};
   size.rows = static_cast<std::size_t>(position) + 1;
   size.core = detail::attention_core_counts_rows(
       {shape.d, shape.q_rank, shape.heads, shape.head_dim, shape.groups,
        shape.o_rank},
-      position, size.rows);
+      position, size.rows, local_rows_override);
   size.index_packed_stride = shape.index_head_dim / 2;
   size.index_scale_stride = shape.index_head_dim / kIndexGroup;
   size.blocks = size.rows / kCandidateBlockSize +
@@ -124,9 +126,11 @@ Ratio1AttentionResult run(std::span<const std::uint16_t> input,
                           const Ratio1AttentionWorkspace& work,
                           Ratio1AttentionBuffers out,
                           const Ratio1AttentionTrace* trace,
-                          Ratio1AttentionShape shape, unsigned max_precision) {
+                          Ratio1AttentionShape shape, unsigned max_precision,
+                          std::optional<std::size_t> local_rows_override =
+                              std::nullopt) {
   assert(in_domain(shape, position, max_precision));
-  const Counts size = counts(shape, position);
+  const Counts size = counts(shape, position, local_rows_override);
   const AttentionCoreCounts& core = size.core;
   assert(input.size() == core.d &&
          history.swa_bf16.size() == core.local_rows * core.head_dim);
@@ -210,16 +214,18 @@ Ratio1AttentionResult run_ratio1_attention_view(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressedAttentionHistoryView history, Ratio1AttentionParams params,
     Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
-    Ratio1AttentionShape shape, unsigned max_precision) {
+    Ratio1AttentionShape shape, unsigned max_precision,
+    std::optional<std::size_t> local_rows_override) {
   return run(input_bf16, position, history, params, work, out, nullptr, shape,
-             max_precision);
+             max_precision, local_rows_override);
 }
 
 void preflight_ratio1_attention_view_metadata(
     std::span<const std::uint16_t> input, std::uint32_t position,
     CompressedAttentionHistoryView history, Ratio1AttentionParams params,
     Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
-    Ratio1AttentionShape shape, unsigned max_precision) {
+    Ratio1AttentionShape shape, unsigned max_precision,
+    std::optional<std::size_t> local_rows_override) {
   if (max_precision == 0 || max_precision > kMaximumPrecision) {
     throw std::invalid_argument(
         "ratio1 attention precision must be between 1 and 12288");
@@ -237,7 +243,7 @@ void preflight_ratio1_attention_view_metadata(
     throw std::overflow_error(
         "ratio1 attention private index row capacity is insufficient");
   }
-  const Counts size = counts(shape, position);
+  const Counts size = counts(shape, position, local_rows_override);
   const AttentionCoreCounts& core = size.core;
   (void)checked_product(size.rows, size.index_packed_stride,
                         "ratio1 attention count overflows size_t");

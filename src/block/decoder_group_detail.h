@@ -44,6 +44,11 @@ struct DecoderGroupAccess {
       const DecoderGroupSession& session);
   static void seed(DecoderGroupSession& session,
                    const DecoderGroupInitialState& initial);
+  static void step_kv_only(DecoderGroupSession& session,
+                           std::span<const std::uint16_t> residual,
+                           std::span<const std::uint32_t> incoming_pre);
+  static std::size_t swa_valid_rows(const DecoderGroupSession& session) noexcept;
+  static void fill_swa(DecoderGroupSession& session, std::uint16_t bits) noexcept;
 };
 
 }  // namespace df::block::detail

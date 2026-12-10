@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0058 private same-core model shape, observation and certification boundary.
@@ -51,7 +52,8 @@ Ratio1AttentionResult run_ratio1_attention_view(
     CompressedAttentionHistoryView history, Ratio1AttentionParams params,
     Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
     Ratio1AttentionShape shape = kRatio1AttentionModelShape,
-    unsigned max_precision = 12288);
+    unsigned max_precision = 12288,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 // Shape and capacity checks of one view, reached only from the Block entry's
 // runtime preflight.
@@ -59,6 +61,7 @@ void preflight_ratio1_attention_view_metadata(
     std::span<const std::uint16_t> input_bf16, std::uint32_t position,
     CompressedAttentionHistoryView history, Ratio1AttentionParams params,
     Ratio1AttentionWorkspace work, Ratio1AttentionBuffers out,
-    Ratio1AttentionShape shape, unsigned max_precision);
+    Ratio1AttentionShape shape, unsigned max_precision,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 
 }  // namespace df::attn::detail

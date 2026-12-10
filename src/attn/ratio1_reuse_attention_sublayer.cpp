@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -36,9 +37,14 @@ void capacity(std::span<T> values, std::size_t used) {
 Ratio1ReuseAttentionHistory history(
     const Ratio1ReuseAttentionRuntimeState& state,
     Ratio1ReuseAttentionSharedHistory shared, std::uint32_t position,
-    detail::Ratio1ReuseAttentionShape shape) {
-  const std::size_t local = std::min<std::size_t>(position,
-      kRatio1ReuseAttentionWindow - 1);
+    detail::Ratio1ReuseAttentionShape shape,
+    std::optional<std::size_t> local_rows_override = std::nullopt) {
+  const std::size_t max_local =
+      std::min<std::size_t>(position, kRatio1ReuseAttentionWindow - 1);
+  if (local_rows_override.has_value()) {
+    assert(*local_rows_override <= max_local);
+  }
+  const std::size_t local = local_rows_override.value_or(max_local);
   return {state.swa_bf16.first(product(local, shape.head_dim)),
           shared.main_packed, shared.main_scales};
 }
@@ -230,16 +236,17 @@ void evaluate_ratio1_reuse_attention_sublayer_uncommitted(
     Ratio1ReuseAttentionSublayerWorkspace work,
     std::span<std::uint16_t> attention_residual,
     std::span<std::uint32_t> next_pre, Ratio1ReuseAttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, std::optional<std::size_t> local_rows_override) {
   assert(next_pre.size() >= df::core::kMhcCopies);
   const std::array<std::uint32_t, df::core::kMhcCopies> pre = run(
       residual, incoming_pre, params, work, attention_residual, shape,
       [&](std::span<const std::uint16_t> normalized) {
         evaluate_ratio1_reuse_attention(
-            normalized, position, history(state, shared, position, shape),
+            normalized, position,
+            history(state, shared, position, shape, local_rows_override),
             selection, params.attention, work.attention,
             work.attention.hidden_bf16, work.attention.current_kv_bf16,
-            nullptr, shape, max_precision);
+            nullptr, shape, max_precision, local_rows_override);
       });
   std::copy_n(pre.begin(), df::core::kMhcCopies, next_pre.begin());
 }
@@ -248,10 +255,12 @@ void commit_ratio1_reuse_attention_sublayer(
     Ratio1ReuseAttentionRuntimeState& state,
     const Ratio1ReuseAttentionWorkspace& work,
     Ratio1ReuseAttentionShape shape, std::uint32_t position,
-    std::span<std::uint16_t> current_kv) {
+    std::span<std::uint16_t> current_kv,
+    std::optional<std::size_t> local_rows_override) {
   assert(current_kv.size() >= shape.head_dim);
   advance_ratio1_reuse_runtime_window(state, work.current_kv_bf16,
-                                      shape.head_dim, position);
+                                      shape.head_dim, position,
+                                      local_rows_override);
   std::copy_n(work.current_kv_bf16.begin(), shape.head_dim,
               current_kv.begin());
 }

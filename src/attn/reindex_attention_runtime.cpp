@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 
 // P0062 single ratio-1 Reindex step. The Reindex core writes the caller's
@@ -22,13 +23,17 @@ ReindexAttentionResult evaluate_reindex_attention_step(
     CandidatePool pool, ReindexAttentionParams params,
     ReindexAttentionRuntimeWorkspace work, ReindexAttentionBuffers out,
     const ReindexAttentionRuntimeTrace* trace, ReindexAttentionShape shape,
-    unsigned max_precision) {
+    unsigned max_precision, std::optional<std::size_t> local_rows_override) {
   assert(position < df::core::kRopeContext && state.next_position == position);
   const std::size_t head_dim = shape.head_dim;
-  const std::size_t local =
+  const std::size_t max_local =
       std::min<std::size_t>(position, kReindexAttentionWindow - 1);
-  const std::size_t next_local = std::min<std::size_t>(
-      static_cast<std::size_t>(position) + 1, kReindexAttentionWindow - 1);
+  if (local_rows_override.has_value()) {
+    assert(*local_rows_override <= max_local);
+  }
+  const std::size_t local = local_rows_override.value_or(max_local);
+  const std::size_t next_local =
+      std::min<std::size_t>(local + 1, kReindexAttentionWindow - 1);
   assert(state.swa_bf16.size() >= next_local * head_dim);
   const ReindexAttentionHistory history{state.swa_bf16.first(local * head_dim),
                                         shared.main_packed, shared.main_scales,
@@ -36,7 +41,7 @@ ReindexAttentionResult evaluate_reindex_attention_step(
   const ReindexAttentionResult result =
       evaluate_reindex_attention(input_bf16, position, history, pool, params,
                                  work.attention, out, nullptr, shape,
-                                 max_precision);
+                                 max_precision, local_rows_override);
 
   if (local == kReindexAttentionWindow - 1) {
     std::memmove(state.swa_bf16.data(), state.swa_bf16.data() + head_dim,

@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // P0054 projection, candidate-consumption and preflight core shared by the Full
@@ -30,9 +31,9 @@ struct AttentionCoreCounts {
 // Shared counts for one position; Full adds its index dimensions. The rows
 // form takes an explicit visible main-history count, while the plain form keeps
 // the ratio-2 derivation used by the existing entries.
-AttentionCoreCounts attention_core_counts_rows(AttentionCoreShape shape,
-                                               std::uint32_t position,
-                                               std::size_t visible_rows);
+AttentionCoreCounts attention_core_counts_rows(
+    AttentionCoreShape shape, std::uint32_t position, std::size_t visible_rows,
+    std::optional<std::size_t> local_rows_override = std::nullopt);
 AttentionCoreCounts attention_core_counts(AttentionCoreShape shape,
                                           std::uint32_t position);
 

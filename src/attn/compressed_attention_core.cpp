@@ -13,9 +13,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 // P0054 shared private composition core. The Full publish entry and the Reuse
@@ -165,9 +167,9 @@ void require_finite_fp32(std::span<const std::uint32_t> values,
   }
 }
 
-AttentionCoreCounts attention_core_counts_rows(AttentionCoreShape shape,
-                                               std::uint32_t position,
-                                               std::size_t visible_rows) {
+AttentionCoreCounts attention_core_counts_rows(
+    AttentionCoreShape shape, std::uint32_t position, std::size_t visible_rows,
+    std::optional<std::size_t> local_rows_override) {
   if (position >= df::core::kRopeContext) {
     throw std::invalid_argument(
         "compressed attention position is outside the model context");
@@ -198,7 +200,11 @@ AttentionCoreCounts attention_core_counts_rows(AttentionCoreShape shape,
   size.middle = df::core::detail::check_attention_output_projection_shape(
       {shape.d, shape.groups, shape.o_rank, size.group_k});
 
-  size.local_rows = std::min<std::size_t>(position, kWindow - 1);
+  const std::size_t max_local = std::min<std::size_t>(position, kWindow - 1);
+  if (local_rows_override.has_value()) {
+    assert(*local_rows_override <= max_local);
+  }
+  size.local_rows = local_rows_override.value_or(max_local);
   size.source_rows = checked_sum(
       size.local_rows, 1, "compressed attention count overflows size_t");
   size.compressed_rows = visible_rows;

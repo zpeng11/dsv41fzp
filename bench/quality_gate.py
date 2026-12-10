@@ -284,72 +284,235 @@ def _hardware_info() -> dict:
     }
 
 
+def _last_logits_vector(prompt_result: dict, vocab: int):
+    last = None
+    for vec in _iter_logits_vectors(prompt_result, vocab):
+        last = vec
+    return last
+
+
+def _compute_continuation_nll(
+    client,
+    *,
+    side_name: str,
+    idx: int,
+    pid: str,
+    prompt_ids: list[int],
+    continuation_nll_tokens: int,
+    logits_start_step: int,
+    replay_window: int,
+    inline_logits: list[list[float]] | None,
+    logits_path: Path | None,
+    runner_vocab: int,
+    work_dir: Path,
+) -> tuple[float, int, int]:
+    """Compute post-warmup teacher-forced continuation NLL on the tail k tokens."""
+    if continuation_nll_tokens <= 0 or len(prompt_ids) <= continuation_nll_tokens:
+        return 0.0, 0, 0
+    cont_nll_sum = 0.0
+    cont_nll_count = 0
+    cont_non_finite = 0
+    k = continuation_nll_tokens
+    p_len = len(prompt_ids)
+    if logits_start_step == 0:
+        start_nll = p_len - 1 - k
+        for step_off, vec in enumerate(_iter_logits_vectors(
+            {"inline_logits": inline_logits or None,
+             "logits_path": logits_path if (logits_path is not None and logits_path.is_file()) else None},
+            runner_vocab,
+        )):
+            if start_nll <= step_off < p_len - 1:
+                nll_i = _step_nll(vec, prompt_ids[step_off + 1])
+                if math.isfinite(nll_i):
+                    cont_nll_sum += nll_i
+                    cont_nll_count += 1
+                else:
+                    cont_non_finite += 1
+        return cont_nll_sum, cont_nll_count, cont_non_finite
+
+    if client is None:
+        raise GateError(f"runner client required to compute CED continuation NLL for {pid}")
+    prefix_ids = prompt_ids[:-k]
+    cont_ids = prompt_ids[-k:]
+    nll_p_path = work_dir / f"{side_name}_{idx}_{pid}_nll_p.logits.bin"
+    for _ in client.generate_stream(
+        f"qg-nllp-{side_name}-{idx}",
+        prefix_ids,
+        0,
+        sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+        stop_token_ids=[],
+        reset=True,
+        include_prompt_steps=False,
+        extensions={"logits": {"path": str(nll_p_path)}},
+    ):
+        pass
+    prev_vec = _last_logits_vector(
+        {"inline_logits": None, "logits_path": nll_p_path}, runner_vocab
+    )
+    step_chunk = replay_window if replay_window > 0 else len(cont_ids)
+    cont_pos = 0
+    chunk_idx = 0
+    while cont_pos < len(cont_ids):
+        chunk = cont_ids[cont_pos:cont_pos + step_chunk]
+        if prev_vec is not None:
+            nll0 = _step_nll(prev_vec, chunk[0])
+            if math.isfinite(nll0):
+                cont_nll_sum += nll0
+                cont_nll_count += 1
+            else:
+                cont_non_finite += 1
+        nll_c_path = work_dir / f"{side_name}_{idx}_{pid}_nll_c{chunk_idx}.logits.bin"
+        c_done = None
+        for event in client.generate_stream(
+            f"qg-nllc-{side_name}-{idx}-{chunk_idx}",
+            chunk,
+            0,
+            sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+            stop_token_ids=[],
+            reset=False,
+            include_prompt_steps=False,
+            extensions={"logits": {"path": str(nll_c_path)}},
+        ):
+            if event["type"] == "done":
+                c_done = event
+        c_ext = (
+            ((c_done or {}).get("metrics") or {})
+            .get("extensions", {})
+            .get("logits", {})
+        )
+        c_start = int(c_ext.get("start_step", 0))
+        prev_vec = None
+        for step_off, vec in enumerate(_iter_logits_vectors(
+            {"inline_logits": None, "logits_path": nll_c_path}, runner_vocab
+        )):
+            prev_vec = vec
+            c_pos = c_start + step_off
+            if c_pos + 1 < len(chunk):
+                nll_i = _step_nll(vec, chunk[c_pos + 1])
+                if math.isfinite(nll_i):
+                    cont_nll_sum += nll_i
+                    cont_nll_count += 1
+                else:
+                    cont_non_finite += 1
+        cont_pos += len(chunk)
+        chunk_idx += 1
+    return cont_nll_sum, cont_nll_count, cont_non_finite
+
+
 def _run_side(side_name: str, *, runner: str, checkpoint: str, engram_tables: str,
               tokenizer, cases: list[PromptCase], max_new_tokens: int,
               capacity: int, env_overrides: dict[str, str],
-              work_dir: Path) -> dict:
+              work_dir: Path, continuation_nll_tokens: int = 0,
+              precomputed_prompts: dict[str, dict] | None = None) -> dict:
     """Execute all selected prompts on one environment side using persistent stdio + logits."""
     side_env = os.environ.copy()
     side_env.update(env_overrides)
     eos_id = tokenizer.token_to_id(codec.EOS_TOKEN)
     vocab = tokenizer.get_vocab_size()
     stop_ids = [eos_id] if eos_id is not None and 0 <= eos_id < vocab else []
+    reused = precomputed_prompts or {}
+    pending_cases = [(idx, case) for idx, case in enumerate(cases) if case.entry["id"] not in reused]
 
-    client = RunnerClient(runner, checkpoint, engram_tables, capacity, env=side_env)
     results: dict[str, dict] = {}
-    try:
-        ready = client.ready or {}
-        runner_vocab = int(ready.get("vocabulary", vocab))
-        caps = ready.get("capabilities") or {}
-        exts = caps.get("extensions")
-        has_logits_ext = isinstance(exts, (list, tuple, set)) and "logits" in exts
+    ready: dict = {}
+    runner_vocab = vocab
+    has_logits_ext = True
 
-        for idx, case in enumerate(cases):
-            pid = case.entry["id"]
-            logits_path = work_dir / f"{side_name}_{idx}_{pid}.logits.bin"
-            inline_logits: list[list[float]] = []
-            output_ids: list[int] = []
-            done_event: dict | None = None
-            req_ext = {"logits": {"path": str(logits_path)}} if has_logits_ext else None
-            for event in client.generate_stream(
-                f"qg-{side_name}-{idx}",
-                case.prompt_ids,
-                max_new_tokens,
-                sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
-                stop_token_ids=stop_ids,
-                reset=True,
-                include_prompt_steps=has_logits_ext,
-                extensions=req_ext,
-            ):
-                if event["type"] == "token":
-                    if "generated_index" in event:
-                        output_ids.append(int(event["output_token_id"]))
-                    if has_logits_ext:
-                        if "logits" in event:
-                            inline_logits.append([float(x) for x in event["logits"]])
-                        elif "logits_bits" in event:
-                            inline_logits.append([
-                                struct.unpack("<f", struct.pack("<I", int(b)))[0]
-                                for b in event["logits_bits"]
-                            ])
-                elif event["type"] == "done":
-                    done_event = event
+    for case in cases:
+        pid = case.entry["id"]
+        if pid in reused:
+            entry = dict(reused[pid])
+            if isinstance(entry.get("logits_path"), str):
+                entry["logits_path"] = Path(entry["logits_path"])
+            if not ready and isinstance(entry.get("ready"), dict):
+                ready = dict(entry["ready"])
+                runner_vocab = int(ready.get("vocabulary", runner_vocab))
+            results[pid] = entry
 
-            results[pid] = {
-                "output_token_ids": output_ids,
-                "finish_reason": done_event.get("finish_reason") if done_event else "unknown",
-                "metrics": done_event.get("metrics", {}) if done_event else {},
-                "logits_path": logits_path if (has_logits_ext and logits_path.is_file()) else None,
-                "inline_logits": inline_logits if inline_logits else None,
-            }
-    except RunnerError as error:
-        raise GateError(f"{side_name} runner failed: {error}") from error
-    finally:
-        client.close()
+    if pending_cases:
+        client = RunnerClient(runner, checkpoint, engram_tables, capacity, env=side_env)
+        try:
+            ready = client.ready or {}
+            runner_vocab = int(ready.get("vocabulary", vocab))
+            caps = ready.get("capabilities") or {}
+            exts = caps.get("extensions")
+            has_logits_ext = isinstance(exts, (list, tuple, set)) and "logits" in exts
+
+            for idx, case in pending_cases:
+                pid = case.entry["id"]
+                logits_path = work_dir / f"{side_name}_{idx}_{pid}.logits.bin"
+                inline_logits: list[list[float]] = []
+                output_ids: list[int] = []
+                done_event: dict | None = None
+                req_ext = {"logits": {"path": str(logits_path)}} if has_logits_ext else None
+                for event in client.generate_stream(
+                    f"qg-{side_name}-{idx}",
+                    case.prompt_ids,
+                    max_new_tokens,
+                    sampling={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "seed": 0},
+                    stop_token_ids=stop_ids,
+                    reset=True,
+                    include_prompt_steps=has_logits_ext,
+                    extensions=req_ext,
+                ):
+                    if event["type"] == "token":
+                        if "generated_index" in event:
+                            output_ids.append(int(event["output_token_id"]))
+                        if has_logits_ext:
+                            if "logits" in event:
+                                inline_logits.append([float(x) for x in event["logits"]])
+                            elif "logits_bits" in event:
+                                inline_logits.append([
+                                    struct.unpack("<f", struct.pack("<I", int(b)))[0]
+                                    for b in event["logits_bits"]
+                                ])
+                    elif event["type"] == "done":
+                        done_event = event
+
+                ext_logits = (
+                    ((done_event or {}).get("metrics") or {})
+                    .get("extensions", {})
+                    .get("logits", {})
+                )
+                logits_start_step = int(ext_logits.get("start_step", 0))
+                ced_meta = ((done_event or {}).get("metrics") or {}).get("ced_prefill") or {}
+                replay_window = int(ced_meta.get("replay_window", 0))
+                cont_nll_sum, cont_nll_count, cont_non_finite = (0.0, 0, 0)
+                if has_logits_ext:
+                    cont_nll_sum, cont_nll_count, cont_non_finite = _compute_continuation_nll(
+                        client,
+                        side_name=side_name,
+                        idx=idx,
+                        pid=pid,
+                        prompt_ids=case.prompt_ids,
+                        continuation_nll_tokens=continuation_nll_tokens,
+                        logits_start_step=logits_start_step,
+                        replay_window=replay_window,
+                        inline_logits=inline_logits or None,
+                        logits_path=logits_path,
+                        runner_vocab=runner_vocab,
+                        work_dir=work_dir,
+                    )
+
+                results[pid] = {
+                    "output_token_ids": output_ids,
+                    "finish_reason": done_event.get("finish_reason") if done_event else "unknown",
+                    "metrics": done_event.get("metrics", {}) if done_event else {},
+                    "logits_path": logits_path if (has_logits_ext and logits_path.is_file()) else None,
+                    "inline_logits": inline_logits if inline_logits else None,
+                    "logits_start_step": logits_start_step,
+                    "continuation_nll_sum": cont_nll_sum,
+                    "continuation_nll_count": cont_nll_count,
+                    "continuation_non_finite": cont_non_finite,
+                }
+        except RunnerError as error:
+            raise GateError(f"{side_name} runner failed: {error}") from error
+        finally:
+            client.close()
 
     transport = "stdio_extension" if has_logits_ext else "cli_logits_fallback"
     if not has_logits_ext:
-        for idx, case in enumerate(cases):
+        for idx, case in pending_cases:
             pid = case.entry["id"]
             logits_path = work_dir / f"{side_name}_{idx}_{pid}.logits.bin"
             gen_steps = max(0, len(results[pid]["output_token_ids"]) - 1)
@@ -541,9 +704,17 @@ def evaluate_gate(cases: list[PromptCase], tokenizer, baseline: dict, candidate:
         p_c_nll = 0.0
         p_nll_count = 0
 
+        b_start = int(b_res.get("logits_start_step", 0))
+        c_start = int(c_res.get("logits_start_step", 0))
+        common_start = max(b_start, c_start)
         b_iter = _iter_logits_vectors(b_res, vocab)
         c_iter = _iter_logits_vectors(c_res, vocab)
-        for step_idx, (bv, cv) in enumerate(zip(b_iter, c_iter)):
+        for _ in range(common_start - b_start):
+            next(b_iter, None)
+        for _ in range(common_start - c_start):
+            next(c_iter, None)
+        for offset, (bv, cv) in enumerate(zip(b_iter, c_iter)):
+            step_idx = common_start + offset
             if step_idx + 1 < p_len:
                 target = case.prompt_ids[step_idx + 1]
                 bn = _step_nll(bv, target)
@@ -569,6 +740,23 @@ def evaluate_gate(cases: list[PromptCase], tokenizer, baseline: dict, candidate:
             p_non_finite += s_nf
             cosine_sum += s_cos
 
+        nll_source = "prompt"
+        b_cont_cnt = int(b_res.get("continuation_nll_count", 0))
+        c_cont_cnt = int(c_res.get("continuation_nll_count", 0))
+        p_non_finite += int(b_res.get("continuation_non_finite", 0)) + int(
+            c_res.get("continuation_non_finite", 0)
+        )
+        if p_nll_count == 0 and (b_cont_cnt > 0 or c_cont_cnt > 0):
+            if b_cont_cnt != c_cont_cnt:
+                raise GateError(
+                    f"continuation NLL token count mismatch for {pid}: "
+                    f"{b_cont_cnt} != {c_cont_cnt}"
+                )
+            p_b_nll = float(b_res["continuation_nll_sum"])
+            p_c_nll = float(c_res["continuation_nll_sum"])
+            p_nll_count = b_cont_cnt
+            nll_source = "continuation"
+
         total_logits_steps += p_steps
         top1_matches += p_top1
         max_abs_error = max(max_abs_error, p_max_abs)
@@ -588,6 +776,8 @@ def evaluate_gate(cases: list[PromptCase], tokenizer, baseline: dict, candidate:
             "prompt_tokens": p_len,
             "original_prompt_tokens": case.original_prompt_tokens,
             "truncated": case.truncated,
+            "logits_start_step": common_start,
+            "nll_source": nll_source if p_nll_count else None,
             "baseline_output_tokens": b_out,
             "candidate_output_tokens": c_out,
             "greedy_agreement_rate": matched_out / compared_out if compared_out else 1.0,
@@ -805,6 +995,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-prompt-tokens", type=int)
     parser.add_argument("--max-new-tokens", type=int, default=16)
     parser.add_argument("--capacity", type=int)
+    parser.add_argument("--continuation-nll-tokens", type=int, default=0)
     parser.add_argument("--baseline-env", default="{}")
     parser.add_argument("--candidate-env", default="{}")
     parser.add_argument("--thresholds")
@@ -812,7 +1003,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    precomputed_baseline: dict[str, dict] | None = None,
+    precomputed_candidate: dict[str, dict] | None = None,
+) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.max_prompt_tokens is not None and args.max_prompt_tokens < 1:
@@ -821,6 +1017,8 @@ def main(argv: list[str] | None = None) -> int:
             raise GateError("--max-new-tokens must be >= 1")
         if args.capacity is not None and args.capacity < 1:
             raise GateError("--capacity must be >= 1")
+        if args.continuation_nll_tokens < 0:
+            raise GateError("--continuation-nll-tokens must be >= 0")
 
         baseline_env = parse_env_spec(args.baseline_env)
         candidate_env = parse_env_spec(args.candidate_env)
@@ -847,12 +1045,16 @@ def main(argv: list[str] | None = None) -> int:
                 engram_tables=args.engram_tables, tokenizer=tokenizer,
                 cases=cases, max_new_tokens=args.max_new_tokens,
                 capacity=capacity, env_overrides=baseline_env, work_dir=work_dir,
+                continuation_nll_tokens=args.continuation_nll_tokens,
+                precomputed_prompts=precomputed_baseline,
             )
             candidate = _run_side(
                 "candidate", runner=args.runner, checkpoint=args.checkpoint,
                 engram_tables=args.engram_tables, tokenizer=tokenizer,
                 cases=cases, max_new_tokens=args.max_new_tokens,
                 capacity=capacity, env_overrides=candidate_env, work_dir=work_dir,
+                continuation_nll_tokens=args.continuation_nll_tokens,
+                precomputed_prompts=precomputed_candidate,
             )
             evaluated = evaluate_gate(cases, tokenizer, baseline, candidate, thresholds)
 
@@ -883,6 +1085,14 @@ def main(argv: list[str] | None = None) -> int:
                 "baseline_env": baseline_env,
                 "candidate_env": candidate_env,
                 "thresholds": thresholds,
+                "reused_baseline_prompts": sorted(
+                    pid for pid in (precomputed_baseline or {})
+                    if any(c.entry["id"] == pid for c in cases)
+                ),
+                "reused_candidate_prompts": sorted(
+                    pid for pid in (precomputed_candidate or {})
+                    if any(c.entry["id"] == pid for c in cases)
+                ),
             },
             "baseline": {
                 "logits_transport": baseline["logits_transport"],
