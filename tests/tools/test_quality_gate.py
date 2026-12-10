@@ -467,6 +467,89 @@ if os.environ.get("QG_INJECT_PERTURB") == "1" and "--logits" in sys.argv:
         self.assertEqual(pr_e2e["nll_source"], "continuation")
         self.assertEqual(pr_e2e["nll_tokens"], 3)
 
+    def test_precomputed_prompt_reuse_matches_fresh(self) -> None:
+        from bench import p0096_ced_prefill_bench as b96
+
+        abba_dir = self.work / "abba_reuse"
+        abba_work = self.work / "abba_reuse_work"
+        old_env = dict(b96.COMMON_ENV)
+        try:
+            b96.COMMON_ENV.clear()
+            report, pre_base, pre_cand = b96._run_abba(
+                str(self.runner),
+                str(self.built["checkpoint"]),
+                str(self.built["tables"]),
+                str(self.tok_path),
+                "short_text_hello",
+                5,
+                1,
+                2,
+                2,
+                abba_dir,
+                abba_work,
+                capture_for_gate=True,
+                continuation_nll_tokens=2,
+                resume=False,
+            )
+            self.assertTrue(report["completed"])
+            self.assertIn("short_text_hello", pre_base)
+            self.assertIn("short_text_hello", pre_cand)
+
+            # Verify --resume reuses all 4 runs cleanly.
+            report2, pre_base2, pre_cand2 = b96._run_abba(
+                str(self.runner),
+                str(self.built["checkpoint"]),
+                str(self.built["tables"]),
+                str(self.tok_path),
+                "short_text_hello",
+                5,
+                1,
+                2,
+                2,
+                abba_dir,
+                abba_work,
+                capture_for_gate=True,
+                continuation_nll_tokens=2,
+                resume=True,
+            )
+            self.assertEqual(report2["runs"], report["runs"])
+            self.assertEqual(pre_base2["short_text_hello"]["continuation_nll_count"], 2)
+            self.assertEqual(pre_cand2["short_text_hello"]["continuation_nll_count"], 2)
+        finally:
+            b96.COMMON_ENV.clear()
+            b96.COMMON_ENV.update(old_env)
+
+        common_argv = [
+            "--runner", str(self.runner),
+            "--checkpoint", str(self.built["checkpoint"]),
+            "--engram-tables", str(self.built["tables"]),
+            "--tokenizer", str(self.tok_path),
+            "--prompt-ids", "short_text_hello",
+            "--max-prompt-tokens", "5",
+            "--max-new-tokens", "1",
+            "--continuation-nll-tokens", "2",
+            "--baseline-env", '{"DF_CED_PREFILL": "0"}',
+            "--candidate-env", '{"DF_CED_PREFILL": "1", "DF_CED_REPLAY_WINDOW": "2", "DF_CED_CHUNK_SIZE": "2"}',
+            "--thresholds", '{"min_greedy_agreement": 0.0, "min_top1_agreement": 0.0, "max_abs_error": 100.0, "max_rel_error": 100.0, "min_cosine_similarity": -1.0, "max_nll_delta": 10.0, "max_ppl_rel_delta": 10.0}',
+        ]
+        out_fresh = self.work / "out_reuse_fresh"
+        out_reused = self.work / "out_reuse_cached"
+        self.assertEqual(qg.main(common_argv + ["--output", str(out_fresh)]), 0)
+        self.assertEqual(
+            qg.main(
+                common_argv + ["--output", str(out_reused)],
+                precomputed_baseline=pre_base,
+                precomputed_candidate=pre_cand,
+            ),
+            0,
+        )
+        rep_fresh = json.loads((out_fresh / "report.json").read_text(encoding="utf-8"))
+        rep_reused = json.loads((out_reused / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(rep_reused["config"]["reused_baseline_prompts"], ["short_text_hello"])
+        self.assertEqual(rep_reused["config"]["reused_candidate_prompts"], ["short_text_hello"])
+        self.assertEqual(rep_reused["summary"], rep_fresh["summary"])
+        self.assertEqual(rep_reused["prompts"], rep_fresh["prompts"])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
