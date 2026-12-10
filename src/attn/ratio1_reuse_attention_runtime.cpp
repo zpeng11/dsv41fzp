@@ -53,9 +53,9 @@ void evaluate_ratio1_reuse_attention_step(
     assert(*local_rows_override <= max_local);
   }
   const std::size_t local = local_rows_override.value_or(max_local);
-  const std::size_t next =
-      std::min<std::size_t>(local + 1u, kRatio1ReuseAttentionWindow - 1);
-  assert(state.swa_bf16.size() >= next * shape.head_dim);
+  assert(state.swa_bf16.size() >=
+         std::min<std::size_t>(local + 1u, kRatio1ReuseAttentionWindow - 1) *
+             shape.head_dim);
   const Ratio1ReuseAttentionHistory history{
       state.swa_bf16.first(local * shape.head_dim), shared.main_packed,
       shared.main_scales};

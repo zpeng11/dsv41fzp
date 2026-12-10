@@ -260,6 +260,23 @@ void test_long_replay_and_isolation(const EnvCtx& ctx) {
           "stale SWA slot leaked into replay");
   assert_decoder_full_eq(block::detail::ModelAccess::decoder(*sa),
                          block::detail::ModelAccess::decoder(*sb));
+
+  // Verify P0095 in-place reset() resets decoder swa_valid_rows and matches a
+  // fresh session bit-for-bit on a subsequent CED run.
+  const std::vector<std::uint32_t> saved_rb_logits(
+      rb.last_step.logits_bits.begin(), rb.last_step.logits_bits.end());
+  sa->reset();
+  la.reset();
+  require(block::detail::DecoderGroupAccess::swa_valid_rows(
+              block::detail::ModelAccess::decoder(*sa)) == 0,
+          "reset() must clear decoder swa_valid_rows");
+  const auto ra_reset = prefill::ced_prefill(*sa, la, toks4, {true, 1, 2});
+  require(ra_reset.completed &&
+              span_eq(ra_reset.last_step.logits_bits,
+                      std::span<const std::uint32_t>(saved_rb_logits)),
+          "post-reset CED logits mismatch fresh session");
+  assert_decoder_full_eq(block::detail::ModelAccess::decoder(*sa),
+                         block::detail::ModelAccess::decoder(*sb));
 }
 
 void test_decoder_window_boundaries() {
