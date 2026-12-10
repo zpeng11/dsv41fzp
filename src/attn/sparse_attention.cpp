@@ -3,8 +3,12 @@
 #include "sparse_attention_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
+#include "../kernels/cpu/avx512_attn.h"
+#include "../kernels/cpu/avx512_bf16.h"
 #include "../platform/cpu_thread_pool.h"
+#include "../profile.h"
 #include "../quant/detail.h"
+#include "../quant/row_parallel.h"
 
 #include <algorithm>
 #include <array>
@@ -117,82 +121,152 @@ void initialize(Work work, const Counts& size) {
   std::fill_n(work.rescale_bits.begin(), size.block_values, kOne);
 }
 
-void compute(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
-             std::span<const std::int32_t> indices, std::span<const std::uint32_t> sink,
-             Work work, detail::Shape shape, const Counts& size, unsigned budget) {
-  std::array<std::uint32_t, kAttentionHeads> current_max{}, current_sum{};
-  current_max.fill(detail::kInitialMaxBits);
-  for (std::size_t block = 0; block < size.blocks; ++block) {
-    const std::size_t begin = block * kAttentionBlock;
-    const std::size_t end = std::min(begin + kAttentionBlock, size.slots);
-    for (std::size_t head = 0; head < shape.heads; ++head) {
-      const std::size_t q_base = head * shape.head_dim;
-      const std::size_t slot_base = head * size.slots;
-      const std::size_t history = head * size.blocks + block;
-      std::uint32_t maximum = current_max[head];
-      for (std::size_t slot = begin; slot < end; ++slot) {
-        if (indices[slot] == -1) {
-          continue;
+void eval_head_block(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
+                     std::span<const std::int32_t> indices, Work work, detail::Shape shape,
+                     const Counts& size, unsigned budget, std::size_t head,
+                     std::size_t block, std::uint32_t& current_max,
+                     std::uint32_t& current_sum, bool use_simd) {
+  const std::size_t begin = block * kAttentionBlock;
+  const std::size_t end = std::min(begin + kAttentionBlock, size.slots);
+  const std::size_t q_base = head * shape.head_dim;
+  const std::size_t slot_base = head * size.slots;
+  const std::size_t history = head * size.blocks + block;
+
+  auto scalar_qk_slot = [&](std::size_t slot) {
+    const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
+    std::uint32_t dot = 0;
+    for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
+      const std::uint32_t value = multiply(
+          static_cast<std::uint32_t>(q[q_base + channel]) << 16,
+          static_cast<std::uint32_t>(kv[row + channel]) << 16);
+      dot = add(dot, value);
+    }
+    work.score_bits[slot_base + slot] = multiply(dot, shape.scale_bits);
+  };
+
+  std::uint32_t maximum = current_max;
+  if (use_simd) {
+    std::array<std::size_t, kAttentionBlock> valid_slots{};
+    std::array<std::int32_t, kAttentionBlock> valid_rows{};
+    std::size_t valid_count = 0;
+    for (std::size_t slot = begin; slot < end; ++slot) {
+      if (indices[slot] != -1) {
+        valid_slots[valid_count] = slot;
+        valid_rows[valid_count] = indices[slot];
+        ++valid_count;
+      }
+    }
+    for (std::size_t off = 0; off < valid_count; off += 16) {
+      const std::size_t cnt = std::min<std::size_t>(16, valid_count - off);
+      std::array<std::uint32_t, 16> scores{};
+      if (df::kernels::cpu::sparse_attn_qk_rows_avx512(
+              q.data() + q_base, kv.data(), valid_rows.data() + off, cnt,
+              shape.head_dim, shape.scale_bits, scores.data())) {
+        for (std::size_t i = 0; i < cnt; ++i) {
+          work.score_bits[slot_base + valid_slots[off + i]] = scores[i];
         }
-        const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
-        std::uint32_t dot = 0;
-        for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
-          const std::uint32_t value = multiply(
-              static_cast<std::uint32_t>(q[q_base + channel]) << 16,
-              static_cast<std::uint32_t>(kv[row + channel]) << 16);
-          dot = add(dot, value);
-        }
-        const std::uint32_t score = multiply(dot, shape.scale_bits);
-        work.score_bits[slot_base + slot] = score;
-        if (order(score) > order(maximum)) {
-          maximum = score;
+      } else {
+        for (std::size_t i = 0; i < cnt; ++i) {
+          scalar_qk_slot(valid_slots[off + i]);
         }
       }
-      const std::uint32_t rho = detail::attention_exp(add(current_max[head], maximum ^ kSign), budget);
-      std::uint32_t sum = 0;
-      for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
-        std::uint32_t weight = 0;
-        if (slot < size.slots && indices[slot] != -1) {
-          weight = detail::attention_exp(add(work.score_bits[slot_base + slot], maximum ^ kSign), budget);
-          work.exp_bits[slot_base + slot] = weight;
-          work.weight_bf16[slot_base + slot] = df::quant::detail::bf16_rne(weight);
-        }
-        sum = add(sum, weight);
+    }
+    for (std::size_t i = 0; i < valid_count; ++i) {
+      const std::uint32_t score = work.score_bits[slot_base + valid_slots[i]];
+      if (order(score) > order(maximum)) {
+        maximum = score;
       }
-      current_sum[head] = add(multiply(current_sum[head], rho), sum);
-      for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
-        const std::size_t output = q_base + channel;
-        std::uint32_t acc = multiply(work.numerator_bits[output], rho);
-        for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
-          std::uint32_t weight = 0, value = 0;
-          if (slot < size.slots && indices[slot] != -1) {
-            weight = static_cast<std::uint32_t>(work.weight_bf16[slot_base + slot]) << 16;
-            const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
-            value = static_cast<std::uint32_t>(kv[row + channel]) << 16;
-          }
-          acc = add(acc, multiply(weight, value));
-        }
-        work.numerator_bits[output] = acc;
+    }
+  } else {
+    for (std::size_t slot = begin; slot < end; ++slot) {
+      if (indices[slot] == -1) {
+        continue;
       }
-      current_max[head] = maximum;
-      work.max_bits[history] = maximum;
-      work.rescale_bits[history] = rho;
-      work.block_sum_bits[history] = sum;
-      work.running_sum_bits[history] = current_sum[head];
+      scalar_qk_slot(slot);
+      const std::uint32_t score = work.score_bits[slot_base + slot];
+      if (order(score) > order(maximum)) {
+        maximum = score;
+      }
     }
   }
-  for (std::size_t head = 0; head < shape.heads; ++head) {
-    work.sink_exp_bits[head] = detail::attention_exp(add(sink[head], current_max[head] ^ kSign), budget);
-    const std::uint32_t denominator = add(current_sum[head], work.sink_exp_bits[head]);
-    if (denominator == 0 || (denominator & kSign) != 0) {
-      throw std::invalid_argument("sparse attention normalizer must be strictly positive");
+
+  const std::uint32_t rho = detail::attention_exp(add(current_max, maximum ^ kSign), budget);
+  std::uint32_t sum = 0;
+  for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
+    std::uint32_t weight = 0;
+    if (slot < size.slots && indices[slot] != -1) {
+      weight = detail::attention_exp(add(work.score_bits[slot_base + slot], maximum ^ kSign), budget);
+      work.exp_bits[slot_base + slot] = weight;
+      work.weight_bf16[slot_base + slot] = df::quant::detail::bf16_rne(weight);
     }
-    work.normalizer_bits[head] = denominator;
+    sum = add(sum, weight);
+  }
+  current_sum = add(multiply(current_sum, rho), sum);
+
+  if (!use_simd ||
+      !df::kernels::cpu::sparse_attn_pv_block_avx512(
+          shape.head_dim, rho, work.weight_bf16.data() + slot_base, indices.data(),
+          begin, kAttentionBlock, size.slots, kv.data(), work.numerator_bits.data() + q_base)) {
     for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
-      const std::size_t index = head * shape.head_dim + channel;
+      const std::size_t output = q_base + channel;
+      std::uint32_t acc = multiply(work.numerator_bits[output], rho);
+      for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
+        std::uint32_t weight = 0, value = 0;
+        if (slot < size.slots && indices[slot] != -1) {
+          weight = static_cast<std::uint32_t>(work.weight_bf16[slot_base + slot]) << 16;
+          const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
+          value = static_cast<std::uint32_t>(kv[row + channel]) << 16;
+        }
+        acc = add(acc, multiply(weight, value));
+      }
+      work.numerator_bits[output] = acc;
+    }
+  }
+
+  current_max = maximum;
+  work.max_bits[history] = maximum;
+  work.rescale_bits[history] = rho;
+  work.block_sum_bits[history] = sum;
+  work.running_sum_bits[history] = current_sum;
+}
+
+void eval_head_tail(std::span<const std::uint32_t> sink, Work work, detail::Shape shape,
+                    unsigned budget, std::size_t head, std::uint32_t current_max,
+                    std::uint32_t current_sum, bool use_simd) {
+  const std::size_t q_base = head * shape.head_dim;
+  work.sink_exp_bits[head] =
+      detail::attention_exp(add(sink[head], current_max ^ kSign), budget);
+  const std::uint32_t denominator = add(current_sum, work.sink_exp_bits[head]);
+  if (denominator == 0 || (denominator & kSign) != 0) {
+    throw std::invalid_argument("sparse attention normalizer must be strictly positive");
+  }
+  work.normalizer_bits[head] = denominator;
+  if (!use_simd ||
+      !df::kernels::cpu::fp32_div_scalar_avx512(
+          work.numerator_bits.data() + q_base, shape.head_dim, denominator,
+          work.normalized_bits.data() + q_base)) {
+    for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
+      const std::size_t index = q_base + channel;
       work.normalized_bits[index] = require_finite(
           df::core::detail::divide_fp32(work.numerator_bits[index], denominator));
     }
+  }
+}
+
+void compute(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
+             std::span<const std::int32_t> indices, std::span<const std::uint32_t> sink,
+             Work work, detail::Shape shape, const Counts& size, unsigned budget,
+             bool use_simd) {
+  std::array<std::uint32_t, kAttentionHeads> current_max{}, current_sum{};
+  current_max.fill(detail::kInitialMaxBits);
+  for (std::size_t block = 0; block < size.blocks; ++block) {
+    for (std::size_t head = 0; head < shape.heads; ++head) {
+      eval_head_block(q, kv, indices, work, shape, size, budget, head, block,
+                      current_max[head], current_sum[head], use_simd);
+    }
+  }
+  for (std::size_t head = 0; head < shape.heads; ++head) {
+    eval_head_tail(sink, work, shape, budget, head, current_max[head], current_sum[head], use_simd);
   }
 }
 
@@ -200,82 +274,18 @@ void compute(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv
 // and normalization. Disjoint per-head workspace slices allow parallel dispatch.
 void compute_parallel(std::span<const std::uint16_t> q, std::span<const std::uint16_t> kv,
              std::span<const std::int32_t> indices, std::span<const std::uint32_t> sink,
-             Work work, detail::Shape shape, const Counts& size, unsigned budget) {
+             Work work, detail::Shape shape, const Counts& size, unsigned budget,
+             bool use_simd) {
   df::platform::parallel_for_domain("DF_ATTENTION_PARALLEL", shape.heads, 1,
                                     [&](df::platform::ParallelRange range) {
     for (std::size_t head = range.begin; head < range.end; ++head) {
-      const std::size_t q_base = head * shape.head_dim;
-      const std::size_t slot_base = head * size.slots;
       std::uint32_t current_max = detail::kInitialMaxBits;
       std::uint32_t current_sum = 0;
       for (std::size_t block = 0; block < size.blocks; ++block) {
-        const std::size_t begin = block * kAttentionBlock;
-        const std::size_t end = std::min(begin + kAttentionBlock, size.slots);
-        const std::size_t history = head * size.blocks + block;
-        std::uint32_t maximum = current_max;
-        for (std::size_t slot = begin; slot < end; ++slot) {
-          if (indices[slot] == -1) {
-            continue;
-          }
-          const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
-          std::uint32_t dot = 0;
-          for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
-            const std::uint32_t value = multiply(
-                static_cast<std::uint32_t>(q[q_base + channel]) << 16,
-                static_cast<std::uint32_t>(kv[row + channel]) << 16);
-            dot = add(dot, value);
-          }
-          const std::uint32_t score = multiply(dot, shape.scale_bits);
-          work.score_bits[slot_base + slot] = score;
-          if (order(score) > order(maximum)) {
-            maximum = score;
-          }
-        }
-        const std::uint32_t rho = detail::attention_exp(add(current_max, maximum ^ kSign), budget);
-        std::uint32_t sum = 0;
-        for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
-          std::uint32_t weight = 0;
-          if (slot < size.slots && indices[slot] != -1) {
-            weight = detail::attention_exp(add(work.score_bits[slot_base + slot], maximum ^ kSign),
-                                           budget);
-            work.exp_bits[slot_base + slot] = weight;
-            work.weight_bf16[slot_base + slot] = df::quant::detail::bf16_rne(weight);
-          }
-          sum = add(sum, weight);
-        }
-        current_sum = add(multiply(current_sum, rho), sum);
-        for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
-          const std::size_t output = q_base + channel;
-          std::uint32_t acc = multiply(work.numerator_bits[output], rho);
-          for (std::size_t slot = begin; slot < begin + kAttentionBlock; ++slot) {
-            std::uint32_t weight = 0, value = 0;
-            if (slot < size.slots && indices[slot] != -1) {
-              weight = static_cast<std::uint32_t>(work.weight_bf16[slot_base + slot]) << 16;
-              const std::size_t row = static_cast<std::size_t>(indices[slot]) * shape.head_dim;
-              value = static_cast<std::uint32_t>(kv[row + channel]) << 16;
-            }
-            acc = add(acc, multiply(weight, value));
-          }
-          work.numerator_bits[output] = acc;
-        }
-        current_max = maximum;
-        work.max_bits[history] = maximum;
-        work.rescale_bits[history] = rho;
-        work.block_sum_bits[history] = sum;
-        work.running_sum_bits[history] = current_sum;
+        eval_head_block(q, kv, indices, work, shape, size, budget, head, block,
+                        current_max, current_sum, use_simd);
       }
-      work.sink_exp_bits[head] =
-          detail::attention_exp(add(sink[head], current_max ^ kSign), budget);
-      const std::uint32_t denominator = add(current_sum, work.sink_exp_bits[head]);
-      if (denominator == 0 || (denominator & kSign) != 0) {
-        throw std::invalid_argument("sparse attention normalizer must be strictly positive");
-      }
-      work.normalizer_bits[head] = denominator;
-      for (std::size_t channel = 0; channel < shape.head_dim; ++channel) {
-        const std::size_t index = q_base + channel;
-        work.normalized_bits[index] = require_finite(
-            df::core::detail::divide_fp32(work.numerator_bits[index], denominator));
-      }
+      eval_head_tail(sink, work, shape, budget, head, current_max, current_sum, use_simd);
     }
   });
 }
@@ -294,6 +304,7 @@ void evaluate_sparse_attention(std::span<const std::uint16_t> q,
                                SparseAttentionWorkspace work, std::span<std::uint16_t> out,
                                const SparseAttentionTrace* trace, Shape shape,
                                unsigned max_precision, bool parameters_bound) {
+  profile::DetailScope scope(profile::Component::attention_sparse);
   const Work target = trace != nullptr ? *trace : work;
   const Counts size = counts(shape, indices.size());
   assert(shape.heads != 0 && shape.heads <= kAttentionHeads && shape.head_dim != 0 &&
@@ -310,15 +321,20 @@ void evaluate_sparse_attention(std::span<const std::uint16_t> q,
   const bool selected =
       check_contents(q, kv, indices, sink, shape.head_dim, parameters_bound);
   initialize(target, size);
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
   if (selected) {
     if (df::platform::effective_workers("DF_ATTENTION_PARALLEL", shape.heads) > 1) {
-      compute_parallel(q, kv, indices, sink, target, shape, size, max_precision);
+      compute_parallel(q, kv, indices, sink, target, shape, size, max_precision, use_simd);
     } else {
-      compute(q, kv, indices, sink, target, shape, size, max_precision);
+      compute(q, kv, indices, sink, target, shape, size, max_precision, use_simd);
     }
   }
-  for (std::size_t index = 0; index < size.output; ++index) {
-    out[index] = df::quant::detail::bf16_rne(target.normalized_bits[index]);
+  if (use_simd) {
+    df::kernels::cpu::fp32_to_bf16_avx512(target.normalized_bits.data(), size.output, out.data());
+  } else {
+    for (std::size_t index = 0; index < size.output; ++index) {
+      out[index] = df::quant::detail::bf16_rne(target.normalized_bits[index]);
+    }
   }
 }
 

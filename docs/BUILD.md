@@ -117,7 +117,7 @@ DF_EXPERT_PRODUCT_LOOKUP=1 DF_EXPERT_ROW_PARALLEL=1 DF_EXPERT_ROW_WORKERS=3 \
 
 ### 3.5 CPU 层级归因与热点对照
 
-`DF_MODEL_PROFILE=1` 与 `df_model_run --metrics FILE` 同时启用逐步分项计时；其他值或未给 metrics 时不采集分项。`metrics/1` 的每步新增 `components` 数组，各项为 `layer`、`component`、`calls`、`seconds`；层号 `0..39` 对应主干层，`-1` 为模型首尾。类别覆盖 `routed_experts`、`shared_expert`、`attention_projection`、`attention_body`、`mhc`、`head` 与 `engram`。嵌套区段记录扣除子区段后的独占墙钟时间，只输出实际调用项；未归类的模型时间仍包含在 `model_seconds`。采集只累加整数 steady-clock tick，在模型调用后转换为秒；关闭分项时不读取分项时钟。[代码]（P0085）
+`DF_MODEL_PROFILE=1` 与 `df_model_run --metrics FILE` 同时启用逐步分项计时；其他值或未给 metrics 时不采集分项。`metrics/1` 的每步新增 `components` 数组，各项为 `layer`、`component`、`calls`、`seconds`；层号 `0..39` 对应主干层，`-1` 为模型首尾。类别覆盖 `routed_experts`、`shared_expert`、`attention_projection`、`attention_body`、`mhc`、`head` 与 `engram`。嵌套区段记录扣除子区段后的独占墙钟时间，只输出实际调用项；未归类的模型时间仍包含在 `model_seconds`。采集只累加整数 steady-clock tick，在模型调用后转换为秒；关闭分项时不读取分项时钟。同设 `DF_MODEL_PROFILE_DETAIL=1`（默认关闭）时另展开 `routed_{router,act_quant,fp4_gemv,swiglu}` 与 `attention_{compressor,indexer,sparse}` 子区段，保持互斥无重复计时且不改动 `metrics/1` schema（[D0067](../plan/decisions/d0067-cpu-b1-remaining-hotspots.md)）。[代码]（P0085/P0094）
 
 `bench/p0083_text_baseline.py --comparison profile` 执行一次四步归因；`--comparison hotspot --optimization-env <DF_新优化开关>` 执行 off/on/on/off 两对，要求完整 logits、steps、token、文本一致，并比较各侧两次 model/外层墙钟的中位耗时。两种模式均固定 LUT 开启、行并行 3 worker、`Hello world`、capacity=4、generate=3；hotspot 强制关闭分项计时。各次新进程、无预热、不驱逐共享页缓存；硬件、亲和、来源指纹、每次结果及中位数进入 manifest。P0085 两种模式由脚本内部持有 `/tmp/dsv41fzp-benchmark.lock`，调用时不再套外层 `flock`；既有 row/product-lookup 模式沿用 §3.4 的外层锁。[代码]
 
@@ -141,7 +141,7 @@ ENV-A、`0.1.88+dirty` 整合版四步 `Hello world`（LUT 开、新进程、不
 
 最终屏障版历史双路 58 物理核（`physical`，`0.1.86+dirty`）模型中位数 807.868→169.293 s（4.77×）、墙钟 850.723→212.288 s，归因 `routed_experts` 占 63.18%。该结果保留历史版本口径；整合树的生产源码、文本执行链及规范化 Release 编译命令与其一致，MODEL 仅验证规则变化，复用核验见 [58 核执行链](../bench/results/2026-12-03-p0087-cpu-threadpool/integration-reuse58-manifest.json)。微基准与复现命令见 [P0087 记录](../bench/results/2026-12-03-p0087-cpu-threadpool/README.md)。[实测]
 
-`DF_CPU_SIMD=1`（或 `avx512`，默认关闭）启用 `df_kernels_cpu` 16 行 AVX-512F 位精确微核（CPUID 检测回退、RAII MXCSR `0x1F80u` 保护，契约见 [D0066](../plan/decisions/d0066-cpu-simd-kernel-contract.md)），并与 `DF_CPU_THREADPOOL=1` 16 行对齐分发组合；ENV-A 58 核四步模型中位数 185.847→155.362 s（-16.40%）、logits 逐位一致，见 [P0090 记录](../bench/results/2026-12-04-p0090-cpu-avx512-b1/README.md)。[D][代码][实测]
+`DF_CPU_SIMD=1`（或 `avx512`，默认关闭）启用 `df_kernels_cpu` AVX-512F 位精确微核（CPUID 检测回退、RAII MXCSR `0x1F80u` 保护，契约见 [D0066](../plan/decisions/d0066-cpu-simd-kernel-contract.md) 与 [D0067](../plan/decisions/d0067-cpu-b1-remaining-hotspots.md)），覆盖 FP4/FP8、BF16 矩阵乘、`mhc`、`attention_body` 与 RoPE 因子缓存，并与 `DF_CPU_THREADPOOL=1` 16 行对齐分发组合；`DF_ROUTER_PARALLEL=1` 与 `DF_MHC_PARALLEL=1`（默认关闭）分别管控 `router` 与 `mhc` 并行（ENV-A 实测 `mhc` 并行开销高于收益，推荐保持 `DF_MHC_PARALLEL=0`）。ENV-A 58 核四步模型中位数：P0090 185.847→155.362 s（-16.40%，[P0090 记录](../bench/results/2026-12-04-p0090-cpu-avx512-b1/README.md)）；P0094（含 `DF_ROUTER_PARALLEL=1`）164.796→50.194 s（-69.54% / 3.28×），logits 逐位一致，见 [P0094 记录](../bench/results/2026-12-09-p0094-cpu-b1-hotspots/README.md)。[D][代码][实测]
 
 ## 4. target 契约
 
@@ -154,10 +154,10 @@ ENV-A、`0.1.88+dirty` 整合版四步 `Hello world`（LUT 开、新进程、不
 | `df_use_version_info(<target>)` | 函数 | 使 target 依赖版本刷新步骤并可包含 `df/version_info.h`；该头只应被单个 TU 包含 |
 | `df_sanitize` | INTERFACE | `DF_SANITIZE=ON` 时带 `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`（编译与链接），否则为空；挂到 platform/quant/core 生产库、对应执行器与公共消费者 |
 | `df_platform` | STATIC | 私有常驻 CPU 线程池与 Linux sysfs 亲和底座（`src/platform`，不进 `include/df/`）；私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads`；全部 scope 构建 |
-| `df_kernels_cpu` | STATIC | 私有 CPU SIMD 微核（`src/kernels/cpu`），仅此 target 施加 `-mavx512f -mavx512bw -mavx512dq -mavx512vl`（禁 `-march=`/`-mfma`），私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize`；全部 scope 构建并由 `df_quant` 私有链接 |
+| `df_kernels_cpu` | STATIC | 私有 CPU SIMD 微核（`src/kernels/cpu`），仅此 target 施加 `-mavx512f -mavx512bw -mavx512dq -mavx512vl`（禁 `-march=`/`-mfma`），私有链接 `df_cxx_baseline`、`df_strict_fp`、`df_sanitize`；全部 scope 构建并由 `df_quant`/`df_core`/`df_attn` 私有链接 |
 | `df_quant` | STATIC | 生产 quant 库（`src/quant`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_platform`、`df_kernels_cpu`、`df_cxx_baseline`、`df_strict_fp`、`df_sanitize` 与 `Threads::Threads` |
-| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
-| `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合、ratio-2 Compressor、主 KV/索引 K 双路压缩行、单 query Full Indexer、显式双路历史上的压缩注意力主体及单序列跨步编排 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
+| `df_core` | STATIC | 主干 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层及注意力前后投影 scalar（`src/core`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_quant`、`df_kernels_cpu` 与上述 baseline/strict/sanitize；quant-only scope 不构建 |
+| `df_attn` | STATIC | 单 query 无状态稀疏注意力、纯 SWA 单步组合、ratio-2 Compressor、主 KV/索引 K 双路压缩行、单 query Full Indexer、显式双路历史上的压缩注意力主体及单序列跨步编排 scalar（`src/attn`），公共头根为 `include/`，向消费者传播 C++20；私有链接 `df_core`、`df_quant`、`df_kernels_cpu` 与上述 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建 |
 | `df_block` | STATIC | layer.0 纯 SWA Block、layer.1 完整层、固定双层连续前向、固定二十层解码器 session、固定二十层编码器 session、token→logits 模型 session，以及 ratio-1/ratio-2 Full/Reuse Block scalar（`src/block`），公共头根为 `include/`，向消费者传播 C++20；链接 `df_attn`、`df_core`、`df_quant`，私有链接 baseline/strict/sanitize；正常与 core scope 构建，quant-only 不构建，不引入反向依赖 |
 
 缓存变量 `DF_TEST_SCOPE` 取 `all`（默认）、`quant` 或 `core`，其他值在 configure 时 FATAL_ERROR。core scope 注册生产 router、routed 分支、完整 MoE、mHC/RMSNorm、FFN 子层、稀疏注意力及其合成 checkpoint 测试与编译选项检查，不注册旧 oracle、quant 测试或需独立专家执行器的 router 组合测试；依赖的 `df_quant` 仍按相同选项构建。[代码]

@@ -1,6 +1,9 @@
 #include "df/core/router.h"
 
+#include "../kernels/cpu/avx512_bf16.h"
+#include "../platform/cpu_thread_pool.h"
 #include "../quant/detail.h"
+#include "../quant/row_parallel.h"
 #include "router_detail.h"
 #include "router_fixed.h"
 
@@ -130,7 +133,7 @@ RouteResult evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
   const std::span<const std::uint32_t> chosen_bias =
       image_token && bias_vl.has_value() ? *bias_vl : bias;
 
-  for (std::size_t row = 0; row < gate.n; ++row) {
+  auto scalar_linear_row = [&](std::size_t row) {
     std::uint32_t accumulator = 0;
     const std::size_t offset = row * gate.k;
     for (std::size_t column = 0; column < gate.k; ++column) {
@@ -148,20 +151,58 @@ RouteResult evaluate(std::span<const std::uint16_t> input, GateMatrix gate,
       }
     }
     linear[row] = accumulator;
-  }
-  for (std::size_t row = 0; row < gate.n; ++row) {
-    temp[row] = detail::divide_fp32(linear[row], kFp32One);
-  }
-  for (std::size_t row = 0; row < gate.n; ++row) {
-    softplus[row] = detail::softplus_fp32(temp[row], certification_bits);
-  }
-  for (std::size_t row = 0; row < gate.n; ++row) {
-    score[row] = detail::sqrt_fp32(softplus[row]);
-  }
-  for (std::size_t row = 0; row < gate.n; ++row) {
-    selection[row] = df::quant::detail::add_fp32(score[row], chosen_bias[row]);
-    if (!is_finite_fp32(selection[row])) {
-      throw std::invalid_argument("nonfinite router selection score");
+  };
+
+  const bool use_simd = trace == nullptr && df::quant::detail::avx512_simd_enabled();
+  if (trace == nullptr) {
+    df::platform::parallel_for_domain(
+        "DF_ROUTER_PARALLEL", gate.n, use_simd ? 16 : 1,
+        [&](df::platform::ParallelRange range) {
+          std::size_t row = range.begin;
+          if (use_simd) {
+            row = df::kernels::cpu::bf16_matvec_fp32_rows_avx512(
+                input.data(), gate.weight_bf16.data(), range.begin, range.end, gate.k,
+                linear.data());
+            const std::size_t fail_end = std::min(row + 16, range.end);
+            for (; row < fail_end; ++row) {
+              scalar_linear_row(row);
+            }
+          } else {
+            for (; row < range.end; ++row) {
+              scalar_linear_row(row);
+            }
+          }
+        });
+    df::platform::parallel_for_domain(
+        "DF_ROUTER_PARALLEL", gate.n, 1, [&](df::platform::ParallelRange range) {
+          for (std::size_t row = range.begin; row < range.end; ++row) {
+            temp[row] = detail::divide_fp32(linear[row], kFp32One);
+            softplus[row] = detail::softplus_fp32(temp[row], certification_bits);
+            score[row] = detail::sqrt_fp32(softplus[row]);
+            selection[row] = df::quant::detail::add_fp32(score[row], chosen_bias[row]);
+            if (!is_finite_fp32(selection[row])) {
+              throw std::invalid_argument("nonfinite router selection score");
+            }
+          }
+        });
+  } else {
+    for (std::size_t row = 0; row < gate.n; ++row) {
+      scalar_linear_row(row);
+    }
+    for (std::size_t row = 0; row < gate.n; ++row) {
+      temp[row] = detail::divide_fp32(linear[row], kFp32One);
+    }
+    for (std::size_t row = 0; row < gate.n; ++row) {
+      softplus[row] = detail::softplus_fp32(temp[row], certification_bits);
+    }
+    for (std::size_t row = 0; row < gate.n; ++row) {
+      score[row] = detail::sqrt_fp32(softplus[row]);
+    }
+    for (std::size_t row = 0; row < gate.n; ++row) {
+      selection[row] = df::quant::detail::add_fp32(score[row], chosen_bias[row]);
+      if (!is_finite_fp32(selection[row])) {
+        throw std::invalid_argument("nonfinite router selection score");
+      }
     }
   }
 

@@ -5,7 +5,11 @@
 #include "../core/mhc_detail.h"
 #include "../core/router_detail.h"
 #include "../core/router_fixed.h"
+#include "../kernels/cpu/avx512_bf16.h"
+#include "../platform/cpu_thread_pool.h"
+#include "../profile.h"
 #include "../quant/detail.h"
+#include "../quant/row_parallel.h"
 
 #include <algorithm>
 #include <cassert>
@@ -152,8 +156,9 @@ void check_contents(std::span<const std::uint16_t> input_bf16,
 void project(std::span<const std::uint16_t> input_bf16,
              std::span<const std::uint16_t> weight,
              std::span<std::uint32_t> output, std::size_t dim,
-             const char* product_message, const char* prefix_message) {
-  for (std::size_t channel = 0; channel < output.size(); ++channel) {
+             const char* product_message, const char* prefix_message,
+             bool allow_parallel) {
+  auto scalar_channel = [&](std::size_t channel) {
     const std::size_t offset = channel * dim;
     std::uint32_t accumulator = 0;
     for (std::size_t index = 0; index < dim; ++index) {
@@ -164,6 +169,31 @@ void project(std::span<const std::uint16_t> input_bf16,
           prefix_message);
     }
     output[channel] = accumulator;
+  };
+  const bool use_simd = allow_parallel && df::quant::detail::avx512_simd_enabled();
+  if (allow_parallel) {
+    df::platform::parallel_for_domain(
+        "DF_ATTENTION_PARALLEL", output.size(), use_simd ? 16 : 1,
+        [&](df::platform::ParallelRange range) {
+          std::size_t channel = range.begin;
+          if (use_simd) {
+            channel = df::kernels::cpu::bf16_matvec_fp32_rows_avx512(
+                input_bf16.data(), weight.data(), range.begin, range.end, dim,
+                output.data());
+            const std::size_t fail_end = std::min(channel + 16, range.end);
+            for (; channel < fail_end; ++channel) {
+              scalar_channel(channel);
+            }
+          } else {
+            for (; channel < range.end; ++channel) {
+              scalar_channel(channel);
+            }
+          }
+        });
+  } else {
+    for (std::size_t channel = 0; channel < output.size(); ++channel) {
+      scalar_channel(channel);
+    }
   }
 }
 
@@ -216,6 +246,7 @@ CompressorStep evaluate(
     std::span<std::uint16_t> latent_out, const detail::CompressorTrace* trace,
     detail::CompressorShape shape, unsigned max_precision,
     bool parameters_bound) {
+  profile::DetailScope scope(profile::Component::attention_compressor);
   const std::size_t dim = shape.dim;
   const std::size_t length = shape.head_dim;
   assert(dim != 0 && length != 0 && length <= kStatisticLimit);
@@ -246,10 +277,11 @@ CompressorStep evaluate(
                             : next_state.pending_kv_bits.first(length);
   const auto score = completes ? work.score_projected_bits.first(length)
                                : next_state.pending_score_bits.first(length);
+  const bool allow_parallel = trace == nullptr;
   project(input_bf16, params.wkv_weight_bf16, kv, dim,
-          "Compressor kv product", "Compressor kv prefix sum");
+          "Compressor kv product", "Compressor kv prefix sum", allow_parallel);
   project(input_bf16, params.wgate_weight_bf16, score, dim,
-          "Compressor score product", "Compressor score prefix sum");
+          "Compressor score product", "Compressor score prefix sum", allow_parallel);
   if (trace != nullptr) {
     std::copy(kv.begin(), kv.end(), trace->kv_projected_bits.begin());
     std::copy(score.begin(), score.end(), trace->score_projected_bits.begin());
@@ -260,12 +292,22 @@ CompressorStep evaluate(
 
   const auto pooled = work.pooled_bits.first(length);
   const auto norm_input = work.norm_input_bf16.first(length);
-  for (std::size_t channel = 0; channel < length; ++channel) {
-    pooled[channel] =
-        pool_channel(state.pending_kv_bits[channel],
-                     state.pending_score_bits[channel], kv[channel],
-                     score[channel], max_precision);
-    norm_input[channel] = df::quant::detail::bf16_rne(pooled[channel]);
+  auto pool_range = [&](std::size_t begin, std::size_t end) {
+    for (std::size_t channel = begin; channel < end; ++channel) {
+      pooled[channel] =
+          pool_channel(state.pending_kv_bits[channel],
+                       state.pending_score_bits[channel], kv[channel],
+                       score[channel], max_precision);
+      norm_input[channel] = df::quant::detail::bf16_rne(pooled[channel]);
+    }
+  };
+  if (allow_parallel) {
+    df::platform::parallel_for_domain(
+        "DF_ATTENTION_PARALLEL", length, 1, [&](df::platform::ParallelRange range) {
+          pool_range(range.begin, range.end);
+        });
+  } else {
+    pool_range(0, length);
   }
   if (parameters_bound) {
     df::core::detail::run_rms_norm(norm_input, params.norm_weight_bf16,

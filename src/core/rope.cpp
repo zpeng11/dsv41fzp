@@ -1,6 +1,7 @@
 #include "df/core/rope.h"
 
 #include "../quant/detail.h"
+#include "../quant/row_parallel.h"
 #include "rope_detail.h"
 
 #include <algorithm>
@@ -133,6 +134,19 @@ RopeFactors make_rope_factors(std::uint32_t position, RopeProfile profile,
   assert(position < kRopeContext);
   assert(profile == RopeProfile::kBase || profile == RopeProfile::kYarn);
   assert(max_precision != 0 && max_precision <= kMaximumPrecision);
+  struct CachedFactors {
+    bool valid = false;
+    std::uint32_t position = 0;
+    unsigned max_precision = 0;
+    RopeFactors factors{};
+  };
+  thread_local std::array<CachedFactors, 2> cache{};
+  const bool use_cache = df::quant::detail::avx512_simd_enabled();
+  const std::size_t slot = profile == RopeProfile::kBase ? 0 : 1;
+  if (use_cache && cache[slot].valid && cache[slot].position == position &&
+      cache[slot].max_precision == max_precision) {
+    return cache[slot].factors;
+  }
   RopeFactors result;
   result.frequency = rope_frequencies(profile);
   const auto encoded_position = df::quant::detail::binary_to_fp32(0, position, 0);
@@ -141,6 +155,9 @@ RopeFactors make_rope_factors(std::uint32_t position, RopeProfile profile,
     const auto rotation = rope_sincos(result.phase[pair], max_precision);
     result.cosine[pair] = rotation.cos_bits;
     result.sine[pair] = rotation.sin_bits;
+  }
+  if (use_cache) {
+    cache[slot] = {true, position, max_precision, result};
   }
   return result;
 }
