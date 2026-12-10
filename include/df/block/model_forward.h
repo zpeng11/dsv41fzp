@@ -48,6 +48,7 @@ class ModelSession {
   ModelSession& operator=(ModelSession&&) = delete;
 
   ModelStepResult step(ModelInput input);
+  void reset() noexcept;
   std::uint32_t next_position() const noexcept;
   bool valid() const noexcept;
 

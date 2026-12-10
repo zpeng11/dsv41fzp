@@ -84,6 +84,14 @@ set_tests_properties(artifact.load.parallel PROPERTIES
   PROCESSORS 8
   FAIL_REGULAR_EXPRESSION "False leaks are possible;LeakSanitizer has encountered a fatal error")
 
+df_add_python_test(artifact.session_reset_init
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_session_reset_init.py"
+  --exe "$<TARGET_FILE:df_model_runner_exec>" ${_artifact_parallel_extra})
+df_golden(artifact.session_reset_init 200)
+set_tests_properties(artifact.session_reset_init PROPERTIES
+  PROCESSORS 8
+  FAIL_REGULAR_EXPRESSION "False leaks are possible;LeakSanitizer has encountered a fatal error")
+
 df_add_python_test(artifact.model_trace
   "${CMAKE_CURRENT_SOURCE_DIR}/test_model_trace.py"
   --exe "${_artifact_df_model_runner_exec}")

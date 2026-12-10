@@ -87,6 +87,25 @@ int main(int argc, char** argv) {
                            expected[layer].scales.begin()));
       }
       require(lookup.next_position() == 2);
+      lookup.reset();
+      require(lookup.next_position() == 0);
+      const auto reset_first = lookup.step(3);
+      const auto reset_second = lookup.step(9);
+      for (std::size_t layer = 0; layer != 2; ++layer) {
+        require(std::equal(reset_first[layer].hash_ids.begin(),
+                           reset_first[layer].hash_ids.end(),
+                           first[layer].hash_ids.begin()));
+        require(std::equal(reset_first[layer].w_codes.begin(),
+                           reset_first[layer].w_codes.end(),
+                           first[layer].w_codes.begin()));
+        require(std::equal(reset_second[layer].hash_ids.begin(),
+                           reset_second[layer].hash_ids.end(),
+                           expected[layer].hash_ids.begin()));
+        require(std::equal(reset_second[layer].w_codes.begin(),
+                           reset_second[layer].w_codes.end(),
+                           expected[layer].w_codes.begin()));
+      }
+      require(lookup.next_position() == 2);
     } else {
       throw std::invalid_argument("unknown boundary suite");
     }

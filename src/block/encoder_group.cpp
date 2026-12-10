@@ -10,6 +10,7 @@
 #include "encoder_weight_borrows.h"
 #include "ffn_storage.h"
 #include "ratio2_block_detail.h"
+#include "session_init_parallel.h"
 #include "swa_block_detail.h"
 
 #include <algorithm>
@@ -262,6 +263,10 @@ struct EncoderGroupSession::Impl {
   }
 
   void validate_binding() {
+    if (detail::session_init_parallel_enabled()) {
+      validate_binding_parallel();
+      return;
+    }
     const std::size_t length = kCopies * shape.swa.d;
     std::vector<std::uint16_t> residual(length, 0);
     std::vector<std::uint32_t> pre(kCopies, 0);
@@ -289,6 +294,86 @@ struct EncoderGroupSession::Impl {
     } else {
       validate_engram_binding(weights.engram14, EngramTable::layer14);
     }
+  }
+
+  void validate_binding_parallel() {
+    detail::require_meta(max_precision != 0 && max_precision <= 12288,
+                         "encoder group precision must be in [1, 12288]");
+    std::vector<detail::ScanChunk> chunks;
+    chunks.reserve(layers().size() * 1200);
+    for (const std::size_t layer : layers()) {
+      if (layer < 2) {
+        const auto& p = weights.swa[layer];
+        detail::collect_hc(chunks, p.attention.hc, p.attention.norm_weight,
+                           shape.swa.d);
+        detail::collect_attention_core(
+            chunks, p.attention.attention.projection,
+            p.attention.attention.output_projection,
+            p.attention.attention.sink, shape.swa.d, shape.swa.q_rank,
+            shape.swa.heads, shape.swa.head_dim, shape.swa.groups,
+            shape.swa.o_rank);
+        detail::collect_ffn(chunks, p.ffn, shape.swa.d, intermediate, experts);
+      } else if (is_full(layer)) {
+        const auto& p = weights.full[full_index(layer)];
+        const auto& attn = p.attention.attention;
+        detail::collect_hc(chunks, p.attention.hc, p.attention.norm_weight,
+                           shape.full.d);
+        detail::require_meta(
+            attn.compressor.wkv_weight_bf16.size() ==
+                    detail::checked_mul(shape.full.head_dim, shape.full.d,
+                                        "compressor count overflows") &&
+                attn.compressor.wgate_weight_bf16.size() ==
+                    shape.full.head_dim * shape.full.d &&
+                attn.compressor.norm_weight_bf16.size() == shape.full.head_dim,
+            "encoder full compressor lengths do not match shape");
+        detail::append_bf16(chunks, attn.compressor.wkv_weight_bf16,
+                            "ratio2 block compressor wkv is nonfinite");
+        detail::append_bf16(chunks, attn.compressor.wgate_weight_bf16,
+                            "ratio2 block compressor wgate is nonfinite");
+        detail::append_bf16(chunks, attn.compressor.norm_weight_bf16,
+                            "ratio2 block compressor norm is nonfinite");
+        detail::require_meta(
+            attn.compressed_kv.wk_weight_bf16.size() ==
+                    detail::checked_mul(shape.full.index_head_dim,
+                                        shape.full.head_dim,
+                                        "compressed kv count overflows") &&
+                attn.compressed_kv.k_norm_weight_bf16.size() ==
+                    shape.full.index_head_dim,
+            "encoder full compressed-KV lengths do not match shape");
+        detail::append_bf16(chunks, attn.compressed_kv.wk_weight_bf16,
+                            "ratio2 block index-K wk is nonfinite");
+        detail::append_bf16(chunks, attn.compressed_kv.k_norm_weight_bf16,
+                            "ratio2 block index-K norm is nonfinite");
+        detail::collect_indexer(
+            chunks, attn.attention.indexer, shape.full.d, shape.full.q_rank,
+            shape.full.index_heads, shape.full.index_head_dim);
+        detail::collect_attention_core(
+            chunks, attn.attention.projection,
+            attn.attention.output_projection, attn.attention.sink, shape.full.d,
+            shape.full.q_rank, shape.full.heads, shape.full.head_dim,
+            shape.full.groups, shape.full.o_rank);
+        detail::collect_ffn(chunks, p.ffn, shape.full.d, intermediate, experts);
+      } else {
+        const auto& p = weights.reuse[reuse_index(layer)];
+        detail::collect_hc(chunks, p.attention.hc, p.attention.norm_weight,
+                           shape.reuse.d);
+        detail::collect_attention_core(
+            chunks, p.attention.attention.projection,
+            p.attention.attention.output_projection,
+            p.attention.attention.sink, shape.reuse.d, shape.reuse.q_rank,
+            shape.reuse.heads, shape.reuse.head_dim, shape.reuse.groups,
+            shape.reuse.o_rank);
+        detail::collect_ffn(chunks, p.ffn, shape.reuse.d, intermediate,
+                            experts);
+      }
+    }
+    if (layout == Layout::all) {
+      detail::collect_engram(chunks, weights.engram1,
+                             engram_shape(shape.engram, EngramTable::layer1));
+    }
+    detail::collect_engram(chunks, weights.engram14,
+                           engram_shape(shape.engram, EngramTable::layer14));
+    detail::parallel_scan_chunks(chunks);
   }
 
   std::span<const std::uint16_t> run_engram(std::size_t slot,
@@ -461,6 +546,23 @@ struct EncoderGroupSession::Impl {
       throw;
     }
   }
+
+  void reset() noexcept {
+    position = 0;
+    usable = true;
+    for (const std::size_t layer : layers()) {
+      if (layer < 2) {
+        swa[layer]->reset_state();
+      } else if (is_full(layer)) {
+        full[full_index(layer)]->reset_state();
+      } else {
+        reuse[reuse_index(layer)]->reset_state();
+      }
+    }
+    next_pre_.fill({});
+    layer_selected.fill({});
+    reuse_borrow.fill({});
+  }
 };
 
 EncoderGroupSession::EncoderGroupSession(EncoderGroupWeights weights,
@@ -477,6 +579,8 @@ EncoderGroupSession::~EncoderGroupSession() = default;
 EncoderGroupStepResult EncoderGroupSession::step(EncoderGroupInput input) {
   return impl_->step(input);
 }
+
+void EncoderGroupSession::reset() noexcept { impl_->reset(); }
 
 std::uint32_t EncoderGroupSession::next_position() const noexcept {
   return impl_->position;

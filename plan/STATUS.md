@@ -2,7 +2,7 @@
 
 当前能力、在办工作与阻塞。覆盖边界见 [MODEL §4](../docs/MODEL.md#4-精确性链条)，复现入口见 [BUILD §7](../docs/BUILD.md#7-测试清单)。
 
-## 当前能力（引擎 0.1.93，CPU，单序列单 token）
+## 当前能力（引擎 0.1.94，CPU，单序列单 token）
 
 - 量化基础：FP4/FP8 格式、反量化、分组点积、动态激活量化，均有 ref 与 scalar。
 - FFN：router、FP4/FP8 专家、MoE 与 mHC/RMSNorm，已通过真实对照；默认关行并行（[P0082](p0082-cpu-row-parallel.md)）与乘积查表（[P0084](p0084-cpu-hotspot-optimization.md)）通过端到端对照。
@@ -17,6 +17,7 @@
 - CPU AVX-512F 微核：`DF_CPU_SIMD=1`（[D0066](decisions/d0066-cpu-simd-kernel-contract.md)）加速 FP4/FP8 16 行，58 核模型降 16.40% 且 logits 逐位一致（[P0090](p0090-cpu-avx512-bitexact.md)，[测量](../bench/results/2026-12-04-p0090-cpu-avx512-b1/README.md)）。
 - Trace 与放置仿真：落地 `--trace`、`extensions.{trace,logits}`、`tools/trace_analyze.py` 与 `src/core/placement/`，归档真实 4 步画像（[P0091](p0091-trace-profile-placement.md)，[BUILD §3.6](../docs/BUILD.md#36-路由--engram-trace-导出与放置仿真)）。
 - 质量门禁与服务增强：`bench/quality_gate.py`、`serve/` 多轮前缀缓存增量续跑（`reset=false`）与 `POST /v1/messages`（Anthropic API）完成（[P0092](p0092-quality-gate-serving.md)，[BUILD §7.5](../docs/BUILD.md#75-按领域)）。
+- 会话重置与并行初始化：三会话与 `EngramLookup` 支持 `reset() noexcept`（`--serve-stdio` 同容量重置 < 0.2 ms），`DF_SESSION_INIT_PARALLEL=1` 58 核 14.07×，可选 `DF_ARTIFACT_PREFETCH`（[P0095](p0095-session-reset-init.md)，[测量](../bench/results/2026-12-08-p0095-session-reset-init/README.md)）。
 
 ## 在办
 

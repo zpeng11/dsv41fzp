@@ -32,6 +32,7 @@ class EngramLookup {
   EngramLookup& operator=(EngramLookup&&) = delete;
 
   std::array<EngramRows, 2> step(std::uint32_t token_id, bool active = true);
+  void reset() noexcept;
   std::uint64_t next_position() const noexcept;
 
  private:

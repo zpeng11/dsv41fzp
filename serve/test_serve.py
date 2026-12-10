@@ -145,6 +145,8 @@ class FakeRunner:
             if err.terminal:
                 self.session_valid = False
             raise err
+        if reset:
+            self.session_valid = True
         base_pos = 0 if reset else self.position
         self.position = base_pos
         out_ids = codec.encode_text(self._tokenizer, self.next_text)
@@ -752,6 +754,18 @@ class ServeHttpTests(unittest.TestCase):
         self.assertIn("df_serve_prefix_cache_misses_total 5", prom)
         self.assertIn(f"df_serve_prefix_cache_tokens_reused_total {cached_len + cached_len2}", prom)
 
+        self.assertFalse(self.runner.session_valid)
+        self.assertEqual(self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat", "temperature": 0, "messages": [m1],
+        })[0], 200)
+        self.assertTrue(self.runner.requests[-1]["reset"])
+        self.assertTrue(self.runner.session_valid)
+        self.assertEqual(self._req("POST", "/v1/chat/completions", {
+            "thinking_mode": "chat", "temperature": 0,
+            "messages": [m1, {"role": "assistant", "content": "ok"}, m2],
+        })[0], 200)
+        self.assertFalse(self.runner.requests[-1]["reset"])
+
 
 class RealRunnerPrefixCacheTests(unittest.TestCase):
     @classmethod
@@ -830,6 +844,32 @@ class RealRunnerPrefixCacheTests(unittest.TestCase):
                 self.assertEqual(snap["prefix_cache"]["hits"], 1)
                 self.assertEqual(snap["prefix_cache"]["misses"], 2)
                 self.assertEqual(snap["prefix_cache"]["tokens_reused"], 1)
+
+                # Alternating independent conversations (reset=True) + error recovery.
+                conv_b = {
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": "B"}],
+                }
+                s_b1, r_b1 = post(conv_b)
+                self.assertEqual(s_b1, 200)
+                s_err, _ = post({
+                    "model": "test-model", "thinking_mode": "chat",
+                    "temperature": 0, "max_tokens": 1,
+                    "messages": [{"role": "user", "content": "B" * 40}],
+                })
+                self.assertEqual(s_err, 400)
+                s_a, r_a = post(turn2_body)
+                s_b2, r_b2 = post(conv_b)
+                self.assertEqual((s_a, s_b2), (200, 200))
+                self.assertEqual(
+                    r_a["choices"][0]["message"]["content"],
+                    r3_fresh["choices"][0]["message"]["content"],
+                )
+                self.assertEqual(
+                    r_b2["choices"][0]["message"]["content"],
+                    r_b1["choices"][0]["message"]["content"],
+                )
             finally:
                 server.shutdown()
                 server.server_close()

@@ -66,6 +66,7 @@ class EncoderGroupSession {
   EncoderGroupSession& operator=(EncoderGroupSession&&) = delete;
 
   EncoderGroupStepResult step(EncoderGroupInput input);
+  void reset() noexcept;
   std::uint32_t next_position() const noexcept;
   bool valid() const noexcept;
 

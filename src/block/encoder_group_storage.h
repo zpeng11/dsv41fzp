@@ -136,6 +136,10 @@ class EncoderSwaStorage {
   std::span<const std::uint16_t> normalized() const { return normalized_; }
   std::uint32_t& position() { return position_; }
   std::uint32_t position() const { return position_; }
+  void reset_state() noexcept {
+    position_ = 0;
+    std::fill(window_.begin(), window_.end(), std::uint16_t{0});
+  }
 
  private:
   attn::SwaAttentionWorkspace attention_workspace() {
@@ -470,6 +474,12 @@ class EncoderFullStorage {
     return std::min<std::size_t>(position,
                                  attn::kCompressedAttentionWindow - 1);
   }
+  void reset_state() noexcept {
+    state_.next_position = 0;
+    std::fill(swa_.begin(), swa_.end(), std::uint16_t{0});
+    std::fill(pending_kv_.begin(), pending_kv_.end(), std::uint32_t{0});
+    std::fill(pending_score_.begin(), pending_score_.end(), std::uint32_t{0});
+  }
 
  private:
   attn::CompressedAttentionWorkspace attention_workspace() {
@@ -706,6 +716,10 @@ class EncoderReuseStorage {
   std::size_t local_window_rows(std::uint32_t position) const {
     return std::min<std::size_t>(position,
                                  attn::kCompressedAttentionWindow - 1);
+  }
+  void reset_state() noexcept {
+    state_.next_position = 0;
+    std::fill(swa_.begin(), swa_.end(), std::uint16_t{0});
   }
 
  private:

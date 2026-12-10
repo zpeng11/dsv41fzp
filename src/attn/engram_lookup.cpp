@@ -190,6 +190,12 @@ struct EngramLookup::Impl {
     ++position;
     return {result[0].view(), result[1].view()};
   }
+
+  void reset() noexcept {
+    position = 0;
+    history = {-1, -1, -1};
+    result = {};
+  }
 };
 
 EngramLookup::EngramLookup(const std::filesystem::path& tables,
@@ -201,6 +207,8 @@ EngramLookup::~EngramLookup() = default;
 std::array<EngramRows, 2> EngramLookup::step(std::uint32_t token_id, bool active) {
   return impl_->step(token_id, active);
 }
+
+void EngramLookup::reset() noexcept { impl_->reset(); }
 
 std::uint64_t EngramLookup::next_position() const noexcept { return impl_->position; }
 

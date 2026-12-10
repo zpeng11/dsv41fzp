@@ -494,6 +494,42 @@ void seeded_steps_observe_rolling_windows() {
   }
 }
 
+void reset_restores_active_and_invalid_sessions() {
+  Fixture fixture;
+  auto session = create(fixture, 2);
+  const std::vector<std::uint16_t> residual = residual_input(fixture);
+  const std::vector<std::uint32_t> pre = pre_input(fixture);
+  const auto first = session->step(residual, pre);
+  const std::vector<std::uint16_t> first_res(first.residual_bf16.begin(),
+                                             first.residual_bf16.end());
+  (void)session->step(residual, pre);
+  session->reset();
+  require(session->valid() && session->next_position() == 0,
+          "reset did not restore active decoder");
+  for (const auto p : Access::layer_positions(*session)) {
+    require(p == 0, "reset left nonzero decoder layer position");
+  }
+  const auto re_first = session->step(residual, pre);
+  require(std::equal(first_res.begin(), first_res.end(),
+                     re_first.residual_bf16.begin(),
+                     re_first.residual_bf16.end()) &&
+              first.next_pre_bits == re_first.next_pre_bits,
+          "reset decoder step differed from fresh session");
+
+  fixture.make_ffn_overflow(4);
+  auto failing = create(fixture, 2);
+  bool failed = false;
+  try {
+    (void)failing->step(residual, pre);
+  } catch (const std::invalid_argument&) {
+    failed = true;
+  }
+  require(failed && !failing->valid(), "expected decoder failure");
+  failing->reset();
+  require(failing->valid() && failing->next_position() == 0,
+          "reset did not recover invalidated decoder");
+}
+
 }  // namespace
 
 int main() {
@@ -506,6 +542,7 @@ int main() {
     last_layer_failure_invalidates_without_retry();
     reindex_failure_keeps_later_layers_uncommitted();
     seeded_steps_observe_rolling_windows();
+    reset_restores_active_and_invalid_sessions();
   } catch (const std::exception& error) {
     std::cerr << "decoder_group_contract: " << error.what() << '\n';
     return 1;

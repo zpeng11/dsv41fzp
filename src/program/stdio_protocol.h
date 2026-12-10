@@ -561,11 +561,19 @@ int run_serve_stdio(const std::filesystem::path& checkpoint,
       return 0.0;
     }
     PhaseTimer timer(true);
-    auto next_lookup = std::make_unique<df::attn::EngramLookup>(
-        engram_tables, artifact->engram_sources());
+    if (session && lookup && current_capacity == capacity) {
+      lookup->reset();
+      session->reset();
+      return timer.stop();
+    }
     auto next_session = Factory::create_session(artifact->weights(), capacity);
+    if (lookup) {
+      lookup->reset();
+    } else {
+      lookup = std::make_unique<df::attn::EngramLookup>(
+          engram_tables, artifact->engram_sources());
+    }
     session.swap(next_session);
-    lookup.swap(next_lookup);
     current_capacity = capacity;
     return timer.stop();
   };
