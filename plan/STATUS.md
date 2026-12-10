@@ -18,10 +18,10 @@
 - Trace 与仿真：`--trace`、`extensions.{trace,logits}`、`tools/trace_analyze.py` 与 `src/core/placement/`（[P0091](p0091-trace-profile-placement.md)，[BUILD §3.6](../docs/BUILD.md#36-路由--engram-trace-导出与放置仿真)）。
 - 质量门禁与服务：`bench/quality_gate.py`、`serve/` 前缀续跑（`reset=false`）与 `POST /v1/messages`（[P0092](p0092-quality-gate-serving.md)，[BUILD §7.5](../docs/BUILD.md#75-按领域)）。
 - 会话重置与并行初始化：`reset() noexcept`（< 0.2 ms）、`DF_SESSION_INIT_PARALLEL=1`（14.07×）与 `DF_ARTIFACT_PREFETCH`（[P0095](p0095-session-reset-init.md)，[测量](../bench/results/2026-12-08-p0095-session-reset-init/README.md)）。
+- CED 预填充与有界重放：`df_prefill` 默认关 `DF_CED_PREFILL=1`（[D0069](decisions/d0069-ced-prefill-bounded-replay.md)），短提示逐位一致、受控 58 核 `L=16/W=4` 提速 2.59×（前缀 2.79 s/tok，[P0096](p0096-ced-encoder-prefill.md)，[测量](../bench/results/2026-12-10-p0096-ced-prefill/README.md)）。
 
 ## 在办
 
 | 工作项 | 状态 | 下一步或阻塞 |
 | --- | --- | --- |
 | [P0005 — 部署资质检查与首台验证](p0005-hardware-qualification.md) | draft | 缺目标机与 CUDA 探针构建环境 |
-| [P0096 — CED 编码器预填充（DF_CED_PREFILL）](p0096-ced-encoder-prefill.md) | active | 真实权重质量门禁与长提示词 AB/BA |

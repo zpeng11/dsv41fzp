@@ -1,0 +1,227 @@
+{
+  "schema": "df.quality_gate.report/1",
+  "timestamp_utc": "2026-12-10T03:28:08Z",
+  "version": "0.1.95+dirty",
+  "git_sha": "658edbfa57e47eacab4e45b2c93e6fb296d87506",
+  "dirty": true,
+  "repo": {
+    "version": "0.1.95+dirty",
+    "version_base": "0.1.95",
+    "git_sha": "658edbfa57e47eacab4e45b2c93e6fb296d87506",
+    "dirty": true
+  },
+  "hardware": {
+    "hostname": "aibox-ra9367567100-6bd5f6d458-l48b9",
+    "system": "Linux",
+    "release": "5.15.0-72-generic",
+    "machine": "x86_64",
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8350C CPU @ 2.60GHz",
+    "cpu_count_online": 116,
+    "cpu_count_affinity": 58,
+    "mem_total_kib": 1009345576
+  },
+  "manifest": {
+    "path": "/root/dsv41fzp-p0096-ced-encoder-prefill/bench/prompts/manifest.json",
+    "schema": "df.bench.prompts.manifest/1",
+    "version": 1
+  },
+  "config": {
+    "runner": "/root/dsv41fzp-p0096-ced-encoder-prefill/build/cpu-release/src/program/df_model_run",
+    "checkpoint": "/mnt/pfs/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/2cba9e42aa026125f3ed06c6d98c1db82f7ca027",
+    "engram_tables": "/root/dsv41fzp/scratch/p0079-validation/engram_tables.bin",
+    "tokenizer": "/root/dsv41fzp-p0096-ced-encoder-prefill/third_party/reference/tokenizer.json",
+    "categories": [],
+    "prompt_ids": [
+      "code_cpp_algorithm"
+    ],
+    "max_prompt_tokens": 16,
+    "max_new_tokens": 4,
+    "capacity": 20,
+    "baseline_env": {
+      "DF_CPU_THREADPOOL": "1",
+      "DF_CPU_THREADS": "58",
+      "DF_CPU_AFFINITY": "physical",
+      "DF_EXPERT_PRODUCT_LOOKUP": "1",
+      "DF_CPU_SIMD": "1",
+      "DF_EXPERT_ROW_PARALLEL": "1",
+      "DF_PROJECTION_ROW_PARALLEL": "1",
+      "DF_HEAD_PARALLEL": "1",
+      "DF_ATTENTION_PARALLEL": "1",
+      "DF_SHARED_EXPERT_PARALLEL": "1",
+      "DF_ENGRAM_PARALLEL": "1",
+      "DF_ROUTER_PARALLEL": "1",
+      "DF_ARTIFACT_LOAD_PARALLEL": "1",
+      "DF_SESSION_INIT_PARALLEL": "1",
+      "DF_CED_PREFILL": "0"
+    },
+    "candidate_env": {
+      "DF_CPU_THREADPOOL": "1",
+      "DF_CPU_THREADS": "58",
+      "DF_CPU_AFFINITY": "physical",
+      "DF_EXPERT_PRODUCT_LOOKUP": "1",
+      "DF_CPU_SIMD": "1",
+      "DF_EXPERT_ROW_PARALLEL": "1",
+      "DF_PROJECTION_ROW_PARALLEL": "1",
+      "DF_HEAD_PARALLEL": "1",
+      "DF_ATTENTION_PARALLEL": "1",
+      "DF_SHARED_EXPERT_PARALLEL": "1",
+      "DF_ENGRAM_PARALLEL": "1",
+      "DF_ROUTER_PARALLEL": "1",
+      "DF_ARTIFACT_LOAD_PARALLEL": "1",
+      "DF_SESSION_INIT_PARALLEL": "1",
+      "DF_CED_PREFILL": "1",
+      "DF_CED_REPLAY_WINDOW": "4",
+      "DF_CED_CHUNK_SIZE": "4"
+    },
+    "thresholds": {
+      "min_greedy_agreement": 0.0,
+      "min_top1_agreement": 0.0,
+      "max_abs_error": 100.0,
+      "max_rel_error": 100.0,
+      "min_cosine_similarity": 0.9,
+      "max_nll_delta": 1.0,
+      "max_ppl_delta": null,
+      "max_ppl_rel_delta": 1.0,
+      "min_needle_retention": 1.0,
+      "min_dsml_retention": 1.0,
+      "min_needle_hit_rate": null,
+      "min_dsml_valid_rate": null
+    },
+    "reused_baseline_prompts": [
+      "code_cpp_algorithm"
+    ],
+    "reused_candidate_prompts": [
+      "code_cpp_algorithm"
+    ]
+  },
+  "baseline": {
+    "logits_transport": "stdio_extension",
+    "ready": {
+      "engine_version": "0.1.95",
+      "git_sha": "658edbfa57e47eacab4e45b2c93e6fb296d87506",
+      "dirty": false,
+      "capabilities": {
+        "sampling": [
+          "greedy",
+          "temperature",
+          "top_p",
+          "top_k",
+          "seed"
+        ],
+        "stop_token_ids": true,
+        "session_continue": true,
+        "session_reset": true,
+        "cancel": true,
+        "profile": true,
+        "trace_hooks": [
+          "routing",
+          "engram"
+        ],
+        "extensions": [
+          "trace",
+          "logits"
+        ]
+      }
+    }
+  },
+  "candidate": {
+    "logits_transport": "stdio_extension",
+    "ready": {
+      "engine_version": "0.1.95",
+      "git_sha": "658edbfa57e47eacab4e45b2c93e6fb296d87506",
+      "dirty": false,
+      "capabilities": {
+        "sampling": [
+          "greedy",
+          "temperature",
+          "top_p",
+          "top_k",
+          "seed"
+        ],
+        "stop_token_ids": true,
+        "session_continue": true,
+        "session_reset": true,
+        "cancel": true,
+        "profile": true,
+        "trace_hooks": [
+          "routing",
+          "engram"
+        ],
+        "extensions": [
+          "trace",
+          "logits"
+        ]
+      }
+    }
+  },
+  "summary": {
+    "verdict": "FAIL",
+    "failed_checks": [
+      "max_rel_error=453662 > 100.0",
+      "min_cosine_similarity=0.866825 < 0.9"
+    ],
+    "prompts_evaluated": 1,
+    "greedy_tokens_compared": 4,
+    "greedy_tokens_matched": 0,
+    "greedy_agreement_rate": 0.0,
+    "logits_steps_compared": 1,
+    "top1_matched": 0,
+    "top1_agreement_rate": 0.0,
+    "max_abs_error": 10.314891815185547,
+    "max_rel_error": 453662.4442013129,
+    "min_cosine_similarity": 0.8668254373749911,
+    "mean_cosine_similarity": 0.8668254373749911,
+    "non_finite_logits_count": 0,
+    "nll_tokens_evaluated": 4,
+    "baseline_mean_nll": 4.223132906272286,
+    "candidate_mean_nll": 4.427791030554007,
+    "nll_delta": 0.20465812428172114,
+    "baseline_perplexity": 68.24696104580202,
+    "candidate_perplexity": 83.74621959766425,
+    "perplexity_delta": 15.499258551862226,
+    "perplexity_rel_delta": 0.22710547567766917,
+    "needle_prompts": 0,
+    "baseline_needle_hits": 0,
+    "candidate_needle_hits": 0,
+    "baseline_needle_hit_rate": null,
+    "candidate_needle_hit_rate": null,
+    "dsml_prompts": 0,
+    "baseline_dsml_valid": 0,
+    "candidate_dsml_valid": 0,
+    "baseline_dsml_valid_rate": null,
+    "candidate_dsml_valid_rate": null
+  },
+  "prompts": [
+    {
+      "id": "code_cpp_algorithm",
+      "category": "code",
+      "prompt_tokens": 16,
+      "original_prompt_tokens": 140,
+      "truncated": true,
+      "logits_start_step": 15,
+      "nll_source": "continuation",
+      "baseline_output_tokens": [
+        6019,
+        11699,
+        32,
+        24216
+      ],
+      "candidate_output_tokens": [
+        41401,
+        30363,
+        2366,
+        6019
+      ],
+      "greedy_agreement_rate": 0.0,
+      "logits_steps_compared": 1,
+      "top1_agreement_rate": 0.0,
+      "max_abs_error": 10.314891815185547,
+      "max_rel_error": 453662.4442013129,
+      "min_cosine_similarity": 0.8668254373749911,
+      "non_finite_logits_count": 0,
+      "nll_tokens": 4,
+      "baseline_mean_nll": 4.223132906272286,
+      "candidate_mean_nll": 4.427791030554007
+    }
+  ]
+}
