@@ -18,8 +18,8 @@ followups: []
 - [ ] **小尺寸结构、位精确与安全验证（`tests/prefill/`，0 Python 推理）**：
   - `L <= W`（含 `L = 1, 2, W` 与 `reset=false` 续接）：`DF_CED_PREFILL=1` vs 默认 40 层 C++ 完整 logits、编码器/解码器状态与八模式 MXCSR 逐位一致；
   - `L > W`（含 `W = 1, 4, 128, 256`）：编码器 0–19 全状态及层 20 全部 `0..L-1` 槽 `main_packed/scales`、`index_packed/scales` 相对 40 层 C++ 逐位一致；验证重放起点 `-1` 局部无效槽掩码、非初始化 SWA 槽零读取、满窗无缝衔接 decode、chunk 取消与失败失效原子性。
-- [ ] **真实权重质量门禁（`bench/quality_gate.py`，D0062 Tier B2，0 Python 推理）**：支持 `extensions.logits.start_step` 对齐与 post-warmup continuation NLL；在冻结 `bench/prompts/` 6 项语料上对比默认 40 层 C++（关）与 `DF_CED_PREFILL=1`（开）：短提示词（`L <= 128`）完整 logits 逐位一致；长提示词（`L > 128`）`non_finite == 0`、`long_context_needle_4k` needle（`cobalt thimble 7319`）保持率 100%、`chat_dsml_tools` DSML 有效率保持率 100%、continuation NLL 偏差 `<= 0.05` / 相对 PPL 偏差 `<= 5%`、`min_cosine_similarity >= 0.99`，归档至 `bench/results/<日期>-p0096-ced-prefill/`。
-- [ ] **长提示词 AB/BA 性能实测**：持独占锁在 ENV-A 按 AB/BA（`DF_CED_PREFILL=0/1/1/0`）测量冻结长提示词（含 `long_context_needle_4k`，5339 tok），验证 `L >= 4096` 预填充加速 `>= 1.65×` 且 decode 单步耗时无退化，归档至 `bench/results/<日期>-p0096-ced-prefill/`（含 `version`、`git_sha`、`dirty` 与硬件环境）。
+- [ ] **真实权重受控质量门禁（`bench/quality_gate.py`，D0062 分钟级门禁，0 Python 推理）**：支持 `extensions.logits.start_step` 对齐、post-warmup continuation NLL 与 AB/BA 复用；按用户确认的减负方案，在真实 checkpoint 上验证短提示词 `short_text_hello`（`L <= W`）完整 logits 逐位一致（`max_abs == 0`、`cosine == 1.0`、`greedy_agreement == 1.0`），并验证 `L > W` 受控切片（`code_cpp_algorithm`，`L=16, W=4`）`non_finite == 0`、continuation NLL 与 logits 相似度及 `reset: true` 后逐位一致，归档至 `bench/results/<日期>-p0096-ced-prefill/`；全长 608 tok `chat_dsml_tools` 与 5,339 tok `long_context_needle_4k`（默认 `W=128`）质量门禁登记为剩余义务，待后续批量 prefill / GPU 后端落地后执行。
+- [ ] **真实权重受控 AB/BA 性能实测**：持双独占锁于 ENV-A 58 核（`0.1.95` + P0094/P0095）按 AB/BA（`DF_CED_PREFILL=0/1/1/0`）测量 `code_cpp_algorithm` 受控长于窗口切片（`L=16, W=4, max_new=4`），验证 `prompt_seconds` 加速 `>= 1.65×` 且跳过前缀单 token 显著低于 40 层、decode 无退化，归档至 `bench/results/<日期>-p0096-ced-prefill/`（含 `version`、`git_sha`、`dirty` 与硬件环境）。
 - [ ] **黄金回归**：`prefill.*`、全量 Debug/Release CTest、`cpu-asan-core` 覆盖 `^(prefill\.|block\.|artifact\.)` 零泄漏/零 UB，以及 `python3 tools/check_repo.py --strict` 零错误。
 
 ## 证据

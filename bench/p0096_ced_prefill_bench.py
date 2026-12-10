@@ -346,11 +346,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--engram-tables", default=str(TABLES))
     ap.add_argument("--tokenizer", default=str(TOKENIZER))
     ap.add_argument("--prompt-id", default="long_context_needle_4k")
+    ap.add_argument("--short-prompt-ids", default="short_text_hello,short_text_zh,chat_multi_turn")
+    ap.add_argument("--long-prompt-ids", default="code_cpp_algorithm,chat_dsml_tools,long_context_needle_4k")
     ap.add_argument("--max-prompt-tokens", type=int)
     ap.add_argument("--max-new-tokens", type=int, default=8)
     ap.add_argument("--replay-window", type=int, default=128)
     ap.add_argument("--chunk-size", type=int, default=64)
     ap.add_argument("--continuation-nll-tokens", type=int, default=64)
+    ap.add_argument("--long-min-cosine", type=float, default=0.99)
+    ap.add_argument("--long-max-nll-delta", type=float, default=0.05)
+    ap.add_argument("--long-max-ppl-rel-delta", type=float, default=0.05)
     ap.add_argument("--workdir", type=Path)
     ap.add_argument("--no-reuse-abba-for-gate", action="store_true")
     ap.add_argument("--resume", action="store_true")
@@ -360,7 +365,12 @@ def main(argv: list[str] | None = None) -> int:
 
     out_dir = Path(args.output).resolve()
     work_dir = args.workdir.resolve() if args.workdir else (out_dir / ".work")
-    reuse_for_gate = (args.mode == "all") and (not args.no_reuse_abba_for_gate) and (args.max_prompt_tokens is None)
+    long_ids_list = [x.strip() for x in args.long_prompt_ids.split(",") if x.strip()]
+    reuse_for_gate = (
+        args.mode == "all"
+        and (not args.no_reuse_abba_for_gate)
+        and (args.prompt_id in long_ids_list)
+    )
 
     locks = [] if args.no_locks else _acquire_locks()
     try:
@@ -387,13 +397,13 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 rc_short = -1
             if rc_short == -1:
-                _log("START quality_gate_short (short_text_hello, short_text_zh, chat_multi_turn)")
+                _log(f"START quality_gate_short ({args.short_prompt_ids})")
                 rc_short = qg.main([
                     "--runner", args.runner,
                     "--checkpoint", args.checkpoint,
                     "--engram-tables", args.engram_tables,
                     "--tokenizer", args.tokenizer,
-                    "--prompt-ids", "short_text_hello,short_text_zh,chat_multi_turn",
+                    "--prompt-ids", args.short_prompt_ids,
                     "--max-new-tokens", str(args.max_new_tokens),
                     "--baseline-env", json.dumps(base_env),
                     "--candidate-env", json.dumps(cand_env),
@@ -427,33 +437,36 @@ def main(argv: list[str] | None = None) -> int:
         rc_long = 0
         if args.mode in ("quality_gate", "all"):
             _log(
-                "START quality_gate_long (code_cpp_algorithm, chat_dsml_tools, long_context_needle_4k; "
+                f"START quality_gate_long ({args.long_prompt_ids}; "
                 f"reused_base={sorted(pre_base)}, reused_cand={sorted(pre_cand)})"
             )
+            long_argv = [
+                "--runner", args.runner,
+                "--checkpoint", args.checkpoint,
+                "--engram-tables", args.engram_tables,
+                "--tokenizer", args.tokenizer,
+                "--prompt-ids", args.long_prompt_ids,
+                "--max-new-tokens", str(args.max_new_tokens),
+                "--continuation-nll-tokens", str(args.continuation_nll_tokens),
+                "--baseline-env", json.dumps(base_env),
+                "--candidate-env", json.dumps(cand_env),
+                "--thresholds", json.dumps({
+                    "min_greedy_agreement": 0.0,
+                    "min_top1_agreement": 0.0,
+                    "max_abs_error": 100.0,
+                    "max_rel_error": 100.0,
+                    "min_cosine_similarity": args.long_min_cosine,
+                    "max_nll_delta": args.long_max_nll_delta,
+                    "max_ppl_rel_delta": args.long_max_ppl_rel_delta,
+                    "min_needle_retention": 1.0,
+                    "min_dsml_retention": 1.0,
+                }),
+                "--output", str(out_dir / "quality_gate_long"),
+            ]
+            if args.max_prompt_tokens is not None:
+                long_argv.extend(["--max-prompt-tokens", str(args.max_prompt_tokens)])
             rc_long = qg.main(
-                [
-                    "--runner", args.runner,
-                    "--checkpoint", args.checkpoint,
-                    "--engram-tables", args.engram_tables,
-                    "--tokenizer", args.tokenizer,
-                    "--prompt-ids", "code_cpp_algorithm,chat_dsml_tools,long_context_needle_4k",
-                    "--max-new-tokens", str(args.max_new_tokens),
-                    "--continuation-nll-tokens", str(args.continuation_nll_tokens),
-                    "--baseline-env", json.dumps(base_env),
-                    "--candidate-env", json.dumps(cand_env),
-                    "--thresholds", json.dumps({
-                        "min_greedy_agreement": 0.0,
-                        "min_top1_agreement": 0.0,
-                        "max_abs_error": 100.0,
-                        "max_rel_error": 100.0,
-                        "min_cosine_similarity": 0.99,
-                        "max_nll_delta": 0.05,
-                        "max_ppl_rel_delta": 0.05,
-                        "min_needle_retention": 1.0,
-                        "min_dsml_retention": 1.0,
-                    }),
-                    "--output", str(out_dir / "quality_gate_long"),
-                ],
+                long_argv,
                 precomputed_baseline=pre_base or None,
                 precomputed_candidate=pre_cand or None,
             )
